@@ -9,4 +9,4 @@ region                     = "asia-east2"
 state_snapshot_bucket_name = "total-velocity-507606-q2-state-snapshots"
 ingestion_enabled          = true
 ingestion_image            = "asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server@sha256:17358f8dea2553a08c21551240fac40da0351d61b2e54ac253a61bb375c03a42"
-backend_secret_reload_ts  = "1795798559"
+backend_secret_reload_ts   = "1795798559"

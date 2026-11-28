@@ -88,14 +88,14 @@ Apply 之後如果再做一次檢查，只係事後預警，唔能自動撤回�
 
 1. 倉庫擁有者開啟 `main` 保護：要 pull request、要指定 CI 檢查通過、唔好直接推上 `main`。
 2. 喺 GitHub 建立 `gcp-apply` Environment，寫入指定確認人。
-3. 用 Workload Identity Federation（GitHub OIDC 連到 Google Cloud），唔好把服務帳戶金鑰存進 GitHub。CI 計劃用只讀／可以跑 plan 嘅權限；apply 用另外一組更窄、只畀呢個 Environment 用嘅權限。
+3. 用 Workload Identity Federation（GitHub OIDC 連到 Google Cloud），唔好把服務帳戶金鑰存進 GitHub。CI 計劃用只讀／可以跑 plan 嘅權限；apply 用另外一組更窄、只畀呢個 Environment 用嘅權限。設定步驟見 [WIF_SETUP.md](WIF_SETUP.md)。
 4. 落地 `ci/terraform-ci.tfvars`（內容見第 3 節）。`.gitignore` 仍然忽略一般嘅 `*.tfvars`，但會用例外規則把呢份非密鑰檔入庫。本地真正嘅 `terraform.tfvars` 同密鑰檔繼續忽略。
 
 ## 7. 建議實作次序
 
 1. 把呢份設計同 `ci/terraform-ci.tfvars` 併入 `main`。
 2. 完成第 6 節嘅保護、Environment 同雲端身份聯合。
-3. 新增 `.github/workflows/ci.yml`：按第 2、3 節喺 pull request 跑測試同只讀計劃，唔 apply。
+3. 新增 `.github/workflows/ci.yml`：按第 2、3 節喺 pull request 跑測試同只讀計劃，唔 apply。WIF 未備好之前，雲端檔案有改但計劃跑唔成就要失敗關閉，見 [WIF_SETUP.md](WIF_SETUP.md)。
 4. 新增 `.github/workflows/apply.yml`：只喺 `main`、經 `gcp-apply` 確認後，先再計劃、確認一致，先至 apply。
 5. 再加 AI 審查。
 6. 之後先設計示範用預覽路徑；正式 Cloud Run、密鑰同映像庫唔好被示範路徑改到。
