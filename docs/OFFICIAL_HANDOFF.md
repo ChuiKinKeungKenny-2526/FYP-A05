@@ -73,9 +73,9 @@ Environment `gcp-apply`（id `28895476687`）：
 
 常設物件 list 同 get 就係呢兩位而家嘅專案 Owner 使用者，只喺呢個備份桶。member 必須係 `user:`，唔好係服務帳戶。Plan 同 apply 服務帳戶仍然冇物件讀取。呢份文件唔改 IAM。
 
-Owner 名單如果變咗，先跑 `gcloud projects get-iam-policy total-velocity-507606-q2`，核對邊啲 `user:` 仍然有 `roles/owner`，再按新名單改桶層綁定。唔好把專案層級嘅 `roles/owner`、`roles/editor` 或 `roles/viewer` 寫返呢個桶政策。唔好喺專案層級授予 `objectViewer`。唔好用 `roles/storage.admin` 或 Editor。唔好俾 `fyp-terraform-plan`、`fyp-terraform-apply`、應用程式 runtime 服務帳戶，或者備份工作帳戶（除咗現有 `roles/storage.objectCreator`）物件 get、list 或 create。
+Owner 名單如果變咗，先跑 `gcloud projects get-iam-policy total-velocity-507606-q2`，核對邊啲 `user:` 仍然有 `roles/owner`，再改 `secret_backup.tf` 入面嗰條桶層 `objectViewer` binding，經官方 apply 套用。唔好把專案層級嘅 `roles/owner`、`roles/editor` 或 `roles/viewer` 寫返呢個桶政策。唔好喺專案層級授予 `objectViewer`。唔好用 `roles/storage.admin` 或 Editor。唔好俾 `fyp-terraform-plan`、`fyp-terraform-apply`、應用程式 runtime 服務帳戶，或者備份工作帳戶（除咗現有 `roles/storage.objectCreator`）物件 get、list 或 create。
 
-`secret_backup.tf` 嘅桶政策係權威，源碼而家只得備份工作帳戶嘅 `objectCreator`。之後嘅官方 apply 可能把呢兩條人手加上嘅 `objectViewer` 寫走。如果綁定之後唔見咗，用 `gcloud storage buckets add-iam-policy-binding` 補返同一個 `user:` 同 `roles/storage.objectViewer`。唔好用一份新政策覆蓋成個桶，亦要留低 `objectCreator`。
+`secret_backup.tf` 而家分開記錄呢兩條 binding。備份工作帳戶嘅 `roles/storage.objectCreator` 維持原樣。兩位 `user:` 嘅 `roles/storage.objectViewer` 用一條只權威於呢個角色嘅桶層 binding，所以之後嘅官方 apply 唔會整桶覆蓋，亦唔會寫走 `objectCreator`。舊嘅整桶政策資源以 `destroy = false` 脫離 state，官方 apply 唔會刪走已經生效嘅政策。呢張改動本身唔改 live IAM（呢兩條 binding 2026-11-29 20:52 香港時間已經喺桶上）。合併之後仍然要經官方 apply，Terraform state 先包含佢哋。套用之後 Terraform 就係呢兩條 binding 嘅來源；如果唔見咗，之後嘅官方 apply 會補返。唔好用一份新政策覆蓋成個桶。
 
 還原只喺官方密鑰遺失或者需要復原時先做。專案擁有者用自己已經有嘅桶層 `objectViewer`（上述兩位其中一位）。唔好用 plan 或 apply 服務帳戶，亦唔好再加暫時授權。
 
@@ -162,4 +162,4 @@ Plan 服務帳戶 `fyp-terraform-plan` 有自訂角色 `projects/total-velocity-
 
 冇開桶、更新桶、`setIamPolicy`，亦冇物件權限。
 
-唔好再授予 plan 或 apply 對備份桶嘅物件 get 或 list。備份工作帳戶可以建立物件，唔好再俾佢物件 get 或 list。桶政策唔好寫入專案層級嘅 `roles/owner`、`roles/editor` 或 `roles/viewer`，亦唔好俾 apply、plan 或應用程式 runtime 服務帳戶讀物件。唔好用 `roles/storage.admin` 或 Editor，亦唔好喺專案層級授予 `objectViewer`。常設人類物件讀取已經係第 3 節嗰兩位而家嘅專案 Owner 使用者、桶層 `roles/storage.objectViewer`，2026-11-29 20:52（香港時間）起生效。如果之後唔見咗，用 `add-iam-policy-binding` 補返，唔好覆蓋成個桶政策。
+唔好再授予 plan 或 apply 對備份桶嘅物件 get 或 list。備份工作帳戶可以建立物件，唔好再俾佢物件 get 或 list。桶政策唔好寫入專案層級嘅 `roles/owner`、`roles/editor` 或 `roles/viewer`，亦唔好俾 apply、plan 或應用程式 runtime 服務帳戶讀物件。唔好用 `roles/storage.admin` 或 Editor，亦唔好喺專案層級授予 `objectViewer`。常設人類物件讀取係第 3 節嗰兩位而家嘅專案 Owner 使用者、桶層 `roles/storage.objectViewer`，2026-11-29 20:52（香港時間）起已經生效，並且寫喺 `secret_backup.tf`。呢次源碼改動唔改 live IAM；合併後要官方 apply，綁定先入 Terraform state。之後如果唔見咗，官方 apply 會補返同一對 `user:`。唔好覆蓋成個桶政策。
