@@ -1,6 +1,8 @@
 project_id                 = "YOUR_GCP_PROJECT_ID"
 region                     = "asia-east2"
-# backend_image is optional: leave it out to use the live digest (variables.tf: backend_image_digest).
+# backend_image is optional: leave it out to use the official digest (variables.tf: backend_image_digest).
+# That pin is dest-ea9a7d6 / sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7.
+# It is already in Artifact Registry. It is not the live Cloud Run image until a later official apply.
 # backend_image            = "asia-east2-docker.pkg.dev/YOUR_GCP_PROJECT_ID/hkparking/server@sha256:..."
 state_snapshot_bucket_name = "YOUR_GLOBALLY_UNIQUE_LOWERCASE_BUCKET_NAME"
 
