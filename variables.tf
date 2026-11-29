@@ -124,8 +124,8 @@ variable "firestore_enable_ttl" {
 
 variable "backend_traffic_revision" {
   type        = string
-  description = "Cloud Run revision that holds 100% of traffic live (and the tag below). Live: backend-ai-service-00008-vef."
-  default     = "backend-ai-service-00008-vef"
+  description = "Official pin for the Cloud Run revision that holds 100% of traffic and the tag below. Pin: backend-ai-service-00009-tfb. Live traffic is unchanged until a later official apply."
+  default     = "backend-ai-service-00009-tfb"
 }
 
 variable "backend_traffic_tag" {
