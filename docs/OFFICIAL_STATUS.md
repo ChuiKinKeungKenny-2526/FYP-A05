@@ -39,7 +39,7 @@
 - 已講定嘅擷取排程仍未套用。而家係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘；之前講定嘅係繁忙時段每 5 分鐘、夜間每 1 小時、其餘每 15 分鐘。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
 - `history/` 階梯不變（30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除）。`raw/` 擷取原文 90 日後刪除，覆蓋 `raw/td_carpark/` 同 `raw/td_meters/`。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。規則已寫入 Terraform；今次未 apply，線上儲存桶要等官方 apply 先改。
 - 原文欄位精簡仍待研究。
-- 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。合併計劃相關改動之後嘅 PR 留言，同 `scripts/dispatch-official-apply.sh`，都只係帶人去呢一步。
+- 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。普通合併入 `main` 而家必須通過狀態檢查 `ci`。管理員靜默繞過仍然暫時開住（`enforce_admins` 仍然係 false）。合併計劃相關改動之後嘅 PR 留言，同 `scripts/dispatch-official-apply.sh`，都只係帶人去呢一步。
 - 而家範圍唔包括 history workers、官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
 - 兩條 Secret Manager 密鑰（`hkparking-internal-api-key`、`hkparking-crowd-ip-hash-secret`）未銷毀版本嘅每日備份已寫入 Terraform：獨立桶 `total-velocity-507606-q2-secret-backups`（asia-east2、統一桶層存取、禁止公開、物件版本、約 90 日生命週期、冇保留鎖）、專用服務帳戶、Cloud Run Job、香港時間 02:00 排程。未官方 apply，雲端未有呢個備份，亦未寫入任何密鑰內容。備份桶政策只留備份執行帳戶嘅物件建立權。正式 apply 身份同計劃身份唔會因此讀到密鑰內容或呢個桶嘅物件。第一次 apply 仍要專案擁有者先授予開桶同設定桶 IAM、而且唔包含物件讀取嘅窄權限，否則會喺開桶失敗。見 [`CICD_DESIGN.md`](CICD_DESIGN.md)。
