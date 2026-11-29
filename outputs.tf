@@ -17,3 +17,13 @@ output "ingestion_job_name" {
   value       = var.ingestion_enabled ? google_cloud_run_v2_job.ingestion[0].name : null
   description = "Cloud Run job that archives raw TD feeds and publishes processed snapshots."
 }
+
+output "secret_backup_bucket" {
+  value       = google_storage_bucket.secret_backups.name
+  description = "GCS bucket for Secret Manager version backups. Not the state snapshot bucket."
+}
+
+output "secret_backup_job" {
+  value       = google_cloud_run_v2_job.secret_backup.name
+  description = "Cloud Run job that copies undestroyed secret versions into the backup bucket."
+}

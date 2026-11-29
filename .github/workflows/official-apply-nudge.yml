@@ -26,6 +26,7 @@ name: Official apply nudge
       - "**/.terraform.lock.hcl"
       - "*/.terraform.lock.hcl"
       - "ci/terraform-ci.tfvars"
+      - "jobs/secret_backup/backup.py"
 
 permissions:
   contents: read
@@ -69,7 +70,7 @@ jobs:
 
           plan_input() {
             case "$1" in
-              *.tf|.terraform.lock.hcl|*/.terraform.lock.hcl|ci/terraform-ci.tfvars)
+              *.tf|.terraform.lock.hcl|*/.terraform.lock.hcl|ci/terraform-ci.tfvars|jobs/secret_backup/backup.py)
                 return 0
                 ;;
               *)

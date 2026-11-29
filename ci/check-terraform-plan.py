@@ -3,6 +3,9 @@
 
 This script never applies a plan. It only inspects `terraform show -json` output.
 The pull-request terraform job runs it after a read-only plan; it does not apply.
+
+It also rejects plans that let the official apply or plan identity read secret
+versions, or that open the secret-backup bucket to anyone except the backup job.
 """
 
 from __future__ import annotations
@@ -22,9 +25,34 @@ FORBIDDEN_DESTROY = (
     "google_service_account.ingestion_scheduler",
     "google_storage_bucket_iam_member.ingestion_writer",
     "google_cloud_run_v2_job_iam_member.ingestion_scheduler",
+    "google_storage_bucket.secret_backups",
+    "google_storage_bucket_iam_policy.secret_backups",
+    "google_service_account.secret_backup",
+    "google_service_account.secret_backup_scheduler",
+    "google_service_account_iam_member.secret_backup_apply_act_as",
+    "google_service_account_iam_member.secret_backup_scheduler_apply_act_as",
+    "google_cloud_run_v2_job.secret_backup",
+    "google_cloud_scheduler_job.secret_backup",
+    "google_cloud_run_v2_job_iam_member.secret_backup_scheduler",
+    "google_secret_manager_secret_iam_member.secret_backup_api_key_accessor",
+    "google_secret_manager_secret_iam_member.secret_backup_api_key_viewer",
+    "google_secret_manager_secret_iam_member.secret_backup_crowd_hash_accessor",
+    "google_secret_manager_secret_iam_member.secret_backup_crowd_hash_viewer",
 )
 
 CLOUD_RUN_BACKEND = "google_cloud_run_v2_service.backend"
+
+BACKUP_BUCKET_NAME = "total-velocity-507606-q2-secret-backups"
+APPLY_SA_TOKEN = "fyp-terraform-apply@"
+PLAN_SA_TOKEN = "fyp-terraform-plan@"
+APP_SA_TOKEN = "serverless-app-sa@"
+BACKUP_RUNTIME_TOKEN = "fyp-secret-backup@"
+BACKUP_SCHEDULER_TOKEN = "fyp-secret-backup-scheduler@"
+SECRET_PAYLOAD_ROLES = {
+    "roles/secretmanager.secretAccessor",
+    "roles/secretmanager.admin",
+    "roles/secretmanager.secretVersionManager",
+}
 
 
 def _address_matches(address: str, base: str) -> bool:
@@ -92,11 +120,185 @@ def _traffic_revisions(resource: Any) -> list[str]:
     return revisions
 
 
+def _is_apply_or_plan(member: str) -> bool:
+    return APPLY_SA_TOKEN in member or PLAN_SA_TOKEN in member
+
+
+def _is_backup_runtime(member: str) -> bool:
+    return BACKUP_RUNTIME_TOKEN in member and BACKUP_SCHEDULER_TOKEN not in member
+
+
+def _grants_from_change(change: dict[str, Any]) -> list[tuple[str, str]]:
+    after = _after(change)
+    if not isinstance(after, dict):
+        return []
+    grants: list[tuple[str, str]] = []
+    role = after.get("role")
+    member = after.get("member")
+    if isinstance(role, str) and isinstance(member, str):
+        grants.append((role, member))
+    members = after.get("members")
+    if isinstance(role, str) and isinstance(members, list):
+        for item in members:
+            if isinstance(item, str):
+                grants.append((role, item))
+    policy_raw = after.get("policy_data")
+    if isinstance(policy_raw, str) and policy_raw:
+        try:
+            policy = json.loads(policy_raw)
+        except json.JSONDecodeError:
+            return grants
+        if isinstance(policy, dict):
+            for binding in policy.get("bindings") or []:
+                if not isinstance(binding, dict):
+                    continue
+                binding_role = binding.get("role")
+                for item in binding.get("members") or []:
+                    if isinstance(binding_role, str) and isinstance(item, str):
+                        grants.append((binding_role, item))
+    return grants
+
+
+def _is_backup_bucket_iam(change: dict[str, Any]) -> bool:
+    typ = str(change.get("type") or "")
+    address = str(change.get("address") or "")
+    if "google_storage_bucket_iam_" not in typ and "google_storage_bucket_iam_" not in address:
+        return False
+    after = _after(change)
+    bucket = ""
+    if isinstance(after, dict) and after.get("bucket") is not None:
+        bucket = str(after.get("bucket"))
+    if bucket == BACKUP_BUCKET_NAME or "secret-backups" in bucket:
+        return True
+    return "secret_backup" in address or "secret-backup" in address
+
+
+def _access_failures(plan: dict[str, Any]) -> list[str]:
+    failures: list[str] = []
+    for change in plan.get("resource_changes") or []:
+        if not isinstance(change, dict):
+            continue
+        address = str(change.get("address") or "")
+        typ = str(change.get("type") or "")
+        actions = _actions(change)
+        after = _after(change)
+
+        if "google_project_iam_custom_role" in address or typ == "google_project_iam_custom_role":
+            if _includes_delete(actions):
+                continue
+            permissions = after.get("permissions") if isinstance(after, dict) else None
+            if not isinstance(permissions, list):
+                failures.append(
+                    f"{address}: custom role permissions could not be inspected, so the check fails closed."
+                )
+                continue
+            if "secretmanager.versions.access" in permissions:
+                failures.append(
+                    f"{address}: custom role would include secretmanager.versions.access."
+                )
+            continue
+
+        if (
+            address.startswith("google_project_iam_member")
+            or address.startswith("google_project_iam_binding")
+            or address.startswith("google_project_iam_policy")
+            or typ in {
+                "google_project_iam_member",
+                "google_project_iam_binding",
+                "google_project_iam_policy",
+            }
+        ):
+            for role, member in _grants_from_change(change):
+                if role in SECRET_PAYLOAD_ROLES or role == "roles/secretmanager.viewer":
+                    failures.append(
+                        f"{address}: project-level {role} for {member} is too broad for secret backup."
+                    )
+            continue
+
+        if address.startswith("google_secret_manager_secret_iam_") or typ.startswith(
+            "google_secret_manager_secret_iam_"
+        ):
+            if _includes_delete(actions):
+                continue
+            grants = _grants_from_change(change)
+            if not grants:
+                failures.append(
+                    f"{address}: secret IAM could not be inspected, so the check fails closed."
+                )
+                continue
+            for role, member in grants:
+                if role in SECRET_PAYLOAD_ROLES or role == "roles/secretmanager.viewer":
+                    if _is_apply_or_plan(member):
+                        failures.append(
+                            f"{address}: plan would grant {role} to the official apply or plan identity."
+                        )
+                if role in SECRET_PAYLOAD_ROLES and not (
+                    _is_backup_runtime(member) or APP_SA_TOKEN in member
+                ):
+                    failures.append(
+                        f"{address}: {role} is only allowed for the app runtime and the secret-backup runtime."
+                    )
+                if role == "roles/secretmanager.viewer" and not _is_backup_runtime(member):
+                    failures.append(
+                        f"{address}: secret viewer is only allowed for the secret-backup runtime."
+                    )
+            continue
+
+        if _is_backup_bucket_iam(change):
+            if _includes_delete(actions):
+                continue
+            grants = _grants_from_change(change)
+            if not grants:
+                failures.append(
+                    f"{address}: backup bucket IAM could not be inspected, so the check fails closed."
+                )
+                continue
+            locked = False
+            for role, member in grants:
+                if role == "roles/storage.objectCreator" and _is_backup_runtime(member):
+                    locked = True
+                    continue
+                failures.append(
+                    f"{address}: backup bucket IAM must only grant objectCreator to the secret-backup runtime ({role} {member})."
+                )
+            if not locked:
+                failures.append(
+                    f"{address}: backup bucket IAM must grant objectCreator to the secret-backup runtime."
+                )
+            continue
+
+        if address.startswith("google_service_account_iam_member.secret_backup") or (
+            typ == "google_service_account_iam_member" and "secret_backup" in address
+        ):
+            if _includes_delete(actions):
+                continue
+            grants = _grants_from_change(change)
+            if not grants:
+                failures.append(
+                    f"{address}: secret-backup service account IAM could not be inspected, so the check fails closed."
+                )
+                continue
+            for role, member in grants:
+                if role == "roles/iam.serviceAccountTokenCreator":
+                    failures.append(
+                        f"{address}: token creator on a secret-backup account would allow reading secret versions."
+                    )
+                elif role == "roles/iam.serviceAccountUser" and APPLY_SA_TOKEN in member and PLAN_SA_TOKEN not in member:
+                    continue
+                else:
+                    failures.append(
+                        f"{address}: only the official apply identity may have serviceAccountUser on secret-backup accounts."
+                    )
+    return failures
+
+
 def evaluate(plan: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     if plan.get("errored"):
         failures.append("The plan completed with errored=true, so the check fails closed.")
         return failures
+
+    failures.extend(_access_failures(plan))
 
     changes = [
         change
@@ -111,7 +313,7 @@ def evaluate(plan: dict[str, Any]) -> list[str]:
 
         if _includes_delete(actions) and _is_forbidden_destroy(address):
             failures.append(
-                f"{address}: plan would destroy or replace a protected ingest, secret, or registry resource ({action_text})."
+                f"{address}: plan would destroy or replace a protected ingest, secret, registry, or secret-backup resource ({action_text})."
             )
             continue
 
@@ -221,6 +423,309 @@ def _self_test() -> int:
             False,
         ),
         ("errored plan", {"errored": True, "resource_changes": []}, True),
+        (
+            "registry destroy",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_artifact_registry_repository.api",
+                        "change": {"actions": ["delete"]},
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "secret-backup bucket delete",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket.secret_backups",
+                        "change": {"actions": ["delete"]},
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "secret-backup job create",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_cloud_run_v2_job.secret_backup",
+                        "type": "google_cloud_run_v2_job",
+                        "change": {"actions": ["create"], "after": {"name": "hkparking-secret-backup"}},
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "existing firestore binding",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_project_iam_member.firestore_user",
+                        "type": "google_project_iam_member",
+                        "change": {
+                            "actions": ["no-op"],
+                            "after": {
+                                "role": "roles/datastore.user",
+                                "member": "serviceAccount:serverless-app-sa@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "app secret accessor no-op",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_secret_manager_secret_iam_member.api_key_accessor",
+                        "type": "google_secret_manager_secret_iam_member",
+                        "change": {
+                            "actions": ["no-op"],
+                            "after": {
+                                "role": "roles/secretmanager.secretAccessor",
+                                "member": "serviceAccount:serverless-app-sa@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "backup runtime secret accessor",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_secret_manager_secret_iam_member.secret_backup_api_key_accessor",
+                        "type": "google_secret_manager_secret_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "role": "roles/secretmanager.secretAccessor",
+                                "member": "serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "apply identity secret accessor",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_secret_manager_secret_iam_member.secret_backup_api_key_accessor",
+                        "type": "google_secret_manager_secret_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "role": "roles/secretmanager.secretAccessor",
+                                "member": "serviceAccount:fyp-terraform-apply@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "plan identity secret accessor",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_secret_manager_secret_iam_member.crowd_hash_key_accessor",
+                        "type": "google_secret_manager_secret_iam_member",
+                        "change": {
+                            "actions": ["update"],
+                            "after": {
+                                "role": "roles/secretmanager.secretAccessor",
+                                "member": "serviceAccount:fyp-terraform-plan@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "project-level secret accessor",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_project_iam_member.secret_accessor",
+                        "type": "google_project_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "role": "roles/secretmanager.secretAccessor",
+                                "member": "serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "custom role versions.access",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_project_iam_custom_role.apply_secrets",
+                        "type": "google_project_iam_custom_role",
+                        "change": {
+                            "actions": ["update"],
+                            "after": {"permissions": ["secretmanager.versions.access"]},
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "locked backup bucket policy",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_policy.secret_backups",
+                        "type": "google_storage_bucket_iam_policy",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "policy_data": json.dumps(
+                                    {
+                                        "bindings": [
+                                            {
+                                                "role": "roles/storage.objectCreator",
+                                                "members": [
+                                                    "serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com"
+                                                ],
+                                            }
+                                        ]
+                                    }
+                                ),
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "project viewer on backup bucket",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_policy.secret_backups",
+                        "type": "google_storage_bucket_iam_policy",
+                        "change": {
+                            "actions": ["update"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "policy_data": json.dumps(
+                                    {
+                                        "bindings": [
+                                            {
+                                                "role": "roles/storage.legacyObjectReader",
+                                                "members": ["projectViewer:total-velocity-507606-q2"],
+                                            }
+                                        ]
+                                    }
+                                ),
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "apply identity backup bucket access",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_creator",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectCreator",
+                                "member": "serviceAccount:fyp-terraform-apply@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "app runtime backup bucket access",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_reader",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectViewer",
+                                "member": "serviceAccount:serverless-app-sa@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "apply act-as on backup runtime",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_service_account_iam_member.secret_backup_apply_act_as",
+                        "type": "google_service_account_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "role": "roles/iam.serviceAccountUser",
+                                "member": "serviceAccount:fyp-terraform-apply@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "token creator on backup runtime",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_service_account_iam_member.secret_backup_token",
+                        "type": "google_service_account_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "role": "roles/iam.serviceAccountTokenCreator",
+                                "member": "serviceAccount:fyp-terraform-apply@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
     ]
     failed = 0
     for name, plan, expect_fail in cases:
