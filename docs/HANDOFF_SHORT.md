@@ -1,4 +1,4 @@
-# 交接（極短）— 完整app
+# 交接（極短）— 官方 main
 
 **現況以本節為準（2026-11-09）。下面各 Phase 係歷史，衝突時以本節同 `docs/REAL_MODE_HANDOFF.md` 文首為準。** 架構：`docs/CODE_MAP.md`。風險證據：`docs/testing/r9_ui_handoff_risk_2026-11-09.txt`。GPX：`docs/testing/gpx/README.md`。
 

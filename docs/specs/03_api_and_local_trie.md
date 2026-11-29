@@ -1,6 +1,6 @@
 # 03 — REST／本地字典樹／重試／在線即送與待確認本機保留（客戶端）
 
-來源：實作版 Doc **v2.9.1** PART 1 §一（重試）／§三（字典樹）／§四（稀缺、低水位、眾包客戶端處理）、PART 2 §四。Doc 已失效；本檔已按 2026-11-09 現況更正，冇更正嘅段落屬歷史。全部 REST 呼叫由原生 `net/ApiClient.kt` 發出（行程期間不經 Flutter）。本檔**不含**打分公式數學、BQ／ETL／Terraform／Firestore schema 細節。
+來源：實作版 Doc **v2.9.1** PART 1 §一（重試）／§三（字典樹）／§四（稀缺、低水位、眾包客戶端處理）、PART 2 §四。Doc 已失效；本檔已按 2026-11-09 現況更正，冇更正嘅段落屬歷史。行程期間推薦、鎖定同釋放由原生 `net/ApiClient.kt` 發出；確認同步同行程反饋由 Dart `TodayTripSync`（`lib/core/trip/today_trip_sync.dart`）經 Cloud Run REST 送出，唔經舊 Kotlin overlay 入口。本檔**不含**打分公式數學、BQ／ETL／Terraform／Firestore schema 細節。
 
 ## 1. 通用 Header
 
@@ -137,7 +137,7 @@
 
 ## 8. 無 Firestore SDK
 
-客戶端**不**嵌入 Firestore SDK；全部經 Cloud Run REST（原生 `ApiClient.kt`）。Security Rules 禁止前端直連（雲端責任；App 只需遵守「只打 REST」）。
+客戶端**不**嵌入 Firestore SDK；全部經 Cloud Run REST（行程期間推薦／鎖定／釋放走原生 `ApiClient.kt`；確認同步同行程反饋走 Dart `TodayTripSync`）。Security Rules 禁止前端直連（雲端責任；App 只需遵守「只打 REST」）。
 
 ## Phase 3b 補充：Contract v2（改目的地釋放舊鎖）— 2026-11-08
 
