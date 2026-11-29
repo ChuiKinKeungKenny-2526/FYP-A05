@@ -19,6 +19,8 @@ SENTINEL_API = b"SENTINEL_PAYLOAD_DO_NOT_LOG_API_9f3c"
 SENTINEL_CROWD = b"SENTINEL_PAYLOAD_DO_NOT_LOG_CROWD_9f3c"
 TOKEN = "TEST_TOKEN_DO_NOT_LOG"
 PROJECT = "total-velocity-507606-q2"
+# Official project number. List responses use this in version resource names.
+PROJECT_NUMBER = "883749621896"
 BUCKET = "total-velocity-507606-q2-secret-backups"
 API_SECRET = "hkparking-internal-api-key"
 CROWD_SECRET = "hkparking-crowd-ip-hash-secret"
@@ -45,9 +47,9 @@ def _upload_json(payload: bytes, *, size: int | None = None, md5: str | None = N
     return json.dumps({"size": str(len(payload) if size is None else size), "md5Hash": digest}).encode("utf-8")
 
 
-def _version(secret: str, version_id: str, state: str) -> dict:
+def _version(secret: str, version_id: str, state: str, project: str = PROJECT) -> dict:
     return {
-        "name": f"projects/{PROJECT}/secrets/{secret}/versions/{version_id}",
+        "name": f"projects/{project}/secrets/{secret}/versions/{version_id}",
         "state": state,
     }
 
@@ -196,6 +198,112 @@ class BackupTests(unittest.TestCase):
         failures, logs = _run(http)
         self.assertTrue(any("unexpected version state" in item for item in failures))
         self.assertNotIn(SENTINEL_API.decode(), logs)
+
+    def test_accepts_project_id_and_project_number_version_names(self):
+        for project_segment in (PROJECT, PROJECT_NUMBER):
+            with self.subTest(project=project_segment):
+                pages = {
+                    API_SECRET: [[
+                        _version(API_SECRET, "2", "ENABLED", project_segment),
+                        _version(API_SECRET, "1", "DISABLED", project_segment),
+                        _version(API_SECRET, "3", "DESTROYED", project_segment),
+                    ]],
+                    CROWD_SECRET: [[
+                        _version(CROWD_SECRET, "2", "ENABLED", project_segment),
+                        _version(CROWD_SECRET, "1", "DISABLED", project_segment),
+                    ]],
+                }
+                http = FakeHttp(pages)
+                failures, logs = _run(http)
+                self.assertEqual(failures, [])
+                access_urls = [call[1] for call in http.calls if call[1].endswith(":access")]
+                self.assertEqual(
+                    access_urls,
+                    [
+                        f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{API_SECRET}/versions/2:access",
+                        f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{API_SECRET}/versions/1:access",
+                        f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{CROWD_SECRET}/versions/2:access",
+                        f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{CROWD_SECRET}/versions/1:access",
+                    ],
+                )
+                names = []
+                for call in http.calls:
+                    if call[0] != "POST":
+                        continue
+                    query = urllib.parse.parse_qs(urllib.parse.urlsplit(call[1]).query)
+                    names.append(query["name"][0])
+                self.assertEqual(
+                    names,
+                    [
+                        f"{API_SECRET}/2/{STAMP}",
+                        f"{API_SECRET}/1/{STAMP}",
+                        f"{CROWD_SECRET}/2/{STAMP}",
+                        f"{CROWD_SECRET}/1/{STAMP}",
+                    ],
+                )
+                list_urls = [call[1] for call in http.calls if "/versions?" in call[1]]
+                self.assertTrue(list_urls)
+                for url in list_urls:
+                    self.assertIn(f"/projects/{PROJECT}/secrets/", url)
+                    self.assertNotIn(PROJECT_NUMBER, url)
+                self.assertNotIn(PROJECT_NUMBER, logs)
+                self.assertNotIn("projects/", logs)
+                self._assert_logs_are_safe(logs, http)
+
+    def test_skips_destroyed_alias_and_copies_numeric_version(self):
+        pages = {
+            API_SECRET: [[
+                {
+                    "name": f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/latest",
+                    "state": "DESTROYED",
+                },
+                _version(API_SECRET, "2", "ENABLED", PROJECT_NUMBER),
+            ]],
+            CROWD_SECRET: [[_version(CROWD_SECRET, "1", "DISABLED")]],
+        }
+        http = FakeHttp(pages)
+        failures, logs = _run(http)
+        self.assertEqual(failures, [])
+        access_urls = [call[1] for call in http.calls if call[1].endswith(":access")]
+        self.assertEqual(
+            access_urls,
+            [
+                f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{API_SECRET}/versions/2:access",
+                f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{CROWD_SECRET}/versions/1:access",
+            ],
+        )
+        self.assertNotIn("latest", logs)
+        self._assert_logs_are_safe(logs, http)
+
+    def test_rejects_unsafe_version_names(self):
+        names = [
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/latest",
+            f"projects/{PROJECT}/secrets/{API_SECRET}/versions/latest",
+            f"projects/{PROJECT_NUMBER}/secrets/{CROWD_SECRET}/versions/1",
+            f"projects/other-project/secrets/{API_SECRET}/versions/2",
+            f"projects/{PROJECT}-evil/secrets/{API_SECRET}/versions/2",
+            f"projects/{PROJECT_NUMBER}extra/secrets/{API_SECRET}/versions/2",
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/2/extra",
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/../{CROWD_SECRET}/versions/1",
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/2/../1",
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/../{CROWD_SECRET}/versions/1",
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/",
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/2%2F..%2F1",
+            f"projects/{PROJECT_NUMBER}/secrets/{API_SECRET}/versions/2\n",
+            "2",
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                http = FakeHttp({
+                    API_SECRET: [[{"name": name, "state": "ENABLED"}]],
+                    CROWD_SECRET: [[]],
+                })
+                failures, logs = _run(http)
+                self.assertTrue(any("unexpected version id" in item and API_SECRET in item for item in failures))
+                self.assertFalse(any(call[1].endswith(":access") for call in http.calls))
+                self.assertNotIn(name, logs)
+                self.assertNotIn(name, "\n".join(failures))
+                self._assert_logs_are_safe(logs + "\n".join(failures), http)
 
     def test_main_missing_env(self):
         stdout = StringIO()
