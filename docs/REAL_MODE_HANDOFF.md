@@ -25,7 +25,7 @@
 - UI 待辦：底欄壓住 Navigation SDK ETA／留白過大；推薦卡曾出現 `BOTTOM OVERFLOWED BY 9.0 PIXELS`。交 UI，未改佈局。
 - 行程反饋：畫面仍組 flat JSON 做本機判斷。對外 HTTP 只送 `session_id`、`trip_timestamp`、`feedback`。確認同步要明確成功先送；404／409／422 拒絕後不送、不標已提交，重開仍然有效。舊紀錄沒有 `confirmSyncSent` 時不當作已同步。升級前已同步但未交反饋的舊列，可能不能再提交；沒有補送或恢復。HTTP 失敗顯示「未能確認提交結果」，不表示伺服器一定未收到，也不會變成「已提交反饋」。反饋沒有自動補送。這句只由 widget 測試覆蓋，模擬器 fixture 固定成功，不能當成模擬器已驗。
 - 舊 overlay 三個行程入口 `getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`／「舊入口已停用」，不假成功。不再 flush、不改正式 prefs、不發 HTTP。正常今日行程仍走 Dart `TripRuntime`。`onTodayTripsChanged` 事件保留。定位、語音、前台服務沒有停。`docs/specs/` 同 `.ai/` 嘅舊段落已加「已停用（2026-11-09）」標註，原文冇刪。
-- 雲端（`15aab20`，未改、未部署）仍接受重複提交，不驗證 feedback 內容，不強制香港午夜截止。這三項未完成。車場身份不在這條 request 裡核對。
+- 行程反饋：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。香港午夜截止仍然未做。trip-report 仍然冇 `target_carpark_id`。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 - 未驗 live API。模擬器反饋用 debug 測試注入（`hkp_feedback_fixture`），不接觸生產 API，不能當成線上通過。未驗：藍牙熄匙先至有「可能已泊入」、橫向、成功空推薦（`parse=ok cards=0`）。手動結束唔係泊妥。
 - Navigation SDK 導航語言未驗證為粵語。模擬器出現英文 Then／街名。App 自己嘅粵語 TTS 唔可以當 SDK 係粵語。
 - 舊 Kotlin 殼（包括 `FloatingBubbleService.kt`、`CorePorts.kt` 嘅 `SttVoiceInput` stub）同驗收身份開關刻意保留，唔係本輪可刪清單。
@@ -54,20 +54,19 @@ App 當時喺 `完整app` 工作樹。雲端紀錄見下面各節，**今輪冇�
 - Image 係喺 `vacancy1`（同一 Python 依賴）上面加一層 app code（crane），因為 `<DEPLOY_ACCOUNT>` 冇 Cloud Build bucket `<GCP_PROJECT_ID>_cloudbuild` 權限；之後正規做法係畀佢嗰個 bucket 權限再 `gcloud builds submit`。
 
 ## 2b. 舊後端（11/5）唔兼容嘅原因
-Cloud Run `backend-ai-service`（asia-east2）而家 100% traffic 喺 `<PREVIOUS_REVISION>`（2026-11-05 23:27 HKT，image `<REGISTRY_PATH>:vacancy1`，cloud commit `3ce525f`）。
+截至 2026-11-05 23:27 HKT，Cloud Run `backend-ai-service`（asia-east2）當時 100% traffic 喺 `<PREVIOUS_REVISION>`（image `<REGISTRY_PATH>:vacancy1`，cloud commit `3ce525f`）。呢句係當日紀錄，唔係而家嘅官方現況。官方映像 pin 係 tag `dest-15aab20`（見 `variables.tf` 同 `docs/TERRAFORM_LIVE_SYNC.md`）。本輪冇打 GCP，唔宣稱正在跑嘅 revision。
 舊 request model `extra="forbid"`，唔識 `destination_epoch`、`lock_revision`、`idempotency_key`、`session_started_at`、`contract_version`；release `reason` 而家係 enum → 新 App 嘅 commit／release／sync 好大機會 422。
 
 ## 3. 部署步驟（參考；今次已做）
 1. 雲端分支 commit → `gcloud builds submit server --tag <REGISTRY_PATH>:<新tag>`
 2. `gcloud run deploy backend-ai-service --region asia-east2 --image <上面> --no-traffic --tag cand`
    → 用 cand URL 跑 smoke（recommend → commit → release）。
-3. 按需刷新：加 env `SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true`；service account 要喺 state bucket 有寫權限
-   （而家得 `roles/storage.objectViewer`）＝**IAM 改動，要另外批**。唔開就係用 bucket 入面嘅舊 snapshot，**唔好當佢係即時數據**。
+3. 按需刷新：官方 pin 已經係 `SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true`，runtime service account 已經有 `roles/storage.objectUser`（`cloud_run.tf` 嘅 `snapshot_runtime_writer_live`，同 `roles/storage.objectViewer` 一齊）。唔使再為官方項目申請呢個寫權。本輪冇打 GCP 覆核 Cloud Run。唔開呢個 env 就係用 bucket 入面嘅舊 snapshot，**唔好當佢係即時數據**。
 4. `gcloud run services update-traffic backend-ai-service --region asia-east2 --to-latest`
 5. Rollback：`gcloud run services update-traffic backend-ai-service --region asia-east2 --to-revisions <PREVIOUS_REVISION>=100`
    注意：新版寫入嘅 Firestore 文件有新欄位；舊版係 extra=forbid，讀 session 文件可能有問題（未驗證）→ rollback 之後先清 test session。
 
-## 4. Maps／Navigation key（要 Kenny 批）
+## 4. Maps／Navigation key（要指定確認人批）
 - box 上有 key 檔：`/workspace/MAPS_API_KEY.txt`（唔好 commit、唔好印出嚟）。限制睇唔到：project 嘅 API Keys API 未開。
 - 要加嘅 Android 限制（保留原有）：package `com.hkparking.copilot.acceptance.r3`，SHA-1 `6F:2D:34:FB:E5:86:75:38:E0:C1:1F:37:D3:B4:D4:78:37:FA:22:3F`（debug cert，同 r3／r4 一樣）。
 - APK 入面一定會有 Maps key（Android SDK 嘅設計），所以要靠 package＋SHA-1 限制保護。

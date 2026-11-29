@@ -1,6 +1,6 @@
 # CODE_MAP — 完整app（v2：Dart 行程狀態機＋Kotlin 平台橋）
 
-> 基準：GitHub 分支 `完整app` 最新 tip（2026-11-09 已包含行程反饋修正、舊入口停用同文件整理；上一個基準係 91edc3e）。`ed80f5a` 係更早 baseline，唔再當現況。數值以源碼為準，本檔**只指位置同關係，唔複製數值**。
+> 官方現況樹係分支 `main`。`完整app` 係歷史合併來源（2026-11-09 tip 已包含行程反饋修正、舊入口停用同文件整理；上一個基準係 91edc3e），唔好再喺舊分支 `完整app` 開工。`ed80f5a` 係更早 baseline，唔再當現況。數值以源碼為準，本檔**只指位置同關係，唔複製數值**。
 > 改任何參數前：睇「改動影響」欄，並跑對應測試。
 
 ## 1. 擁有權
@@ -54,7 +54,7 @@ Kotlin 平台職責（FGS、定位、TTS、熄匙）**保留喺原生**，唔搬
 | `APPROACH_SPEED_THRESHOLD_KMH`、`ENGINE_OFF_MAX_SPEED_KMH` | 到場低速、熄匙最高速 | km/h | 定位速度一律 km/h（`DartBridgeRuntime.kt:150-157` → `trip_platform_channel.dart:121-126`） | 同上 |
 | `GPS_FIX_STALE_S`、`VALID_FIX_MAX_ACCURACY_M` | fix 過期、有效精度 | s／m | 影響所有距離觸發 | `distance_tracker_test` |
 | `LOC_INTERVAL_*`、`LOC_PRIORITY_*` | 分層取樣（>1 km／≤1 km／≤150 m） | ms | Kotlin `applySamplingTier` 執行 | `trip_controller_test` |
-| `API_TIMEOUT_MS`、`API_MAX_ATTEMPTS`、`API_RETRY_INTERVAL_MS`、`RATE_LIMIT_*` | API 重試 | ms／次 | 雲端 p95 預算 | `api_client_test`、`native_config_mirror_test` |
+| `API_TIMEOUT_MS`、`API_MAX_ATTEMPTS`、`API_RETRY_INTERVAL_MS`、`RATE_LIMIT_*` | API 重試 | ms／次 | 改會影響客戶端等候同重試時間；唔好當成雲端 SLA 或 p95 保證 | `api_client_test`、`native_config_mirror_test` |
 | `SCORE_WEIGHT_*`、`SCORE_D_MAX_M` | **只係鏡像**；計分喺雲端 `server/app/config.py` | — | 改要兩邊一致 | `native_config_mirror_test` |
 | `lib/core/constants/app_config.dart` | 教學頁數、今日行程重設時間（HKT）、評分 tag | — | — | `today_trip_*_test` |
 

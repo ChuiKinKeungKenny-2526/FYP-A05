@@ -2,6 +2,8 @@
 
 呢個倉庫嘅統一版本，係 App 分支 `完整app`（commit `a594445`）同雲端分支 `feature/scheduler`（commit `858fb45`）合併後嘅起點。之後嘅改動應該由官方分支 `main` 開出。舊嘅 `完整app` 同 `feature/scheduler` 只作歷史參考，唔好再用舊副本直接改或者 apply。
 
+官方現況、完整度（最後一步做唔做得到）同未驗證項目，見 [`OFFICIAL_STATUS.md`](OFFICIAL_STATUS.md)。
+
 呢次統一有意保留以下已知差距，之後先獨立更新，唔好當成已經定稿。
 
 ## 資料擷取排程

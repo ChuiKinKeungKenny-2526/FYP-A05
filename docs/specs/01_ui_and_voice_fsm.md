@@ -194,7 +194,7 @@ STT 不可用（播報＋手動／純手動）：
 
 - 經 bridge `getTodayTrips()` 讀原生 `TodayTripStore`；`onTodayTripsChanged()` 時刷新。**已停用（2026-11-09）**：`getTodayTrips` 回 `LEGACY_ENTRY_DISABLED`。現況今日行程讀 Dart `TodayTripStore`。
 - 候選「可能已泊入 X」→ 司機一撳確認（`confirmParkedCandidate(sessionId)`）→ 原生送 `/v1/sync/outbox`（`DRIVER_CONFIRMED`），伺服器設 `ratable = true`，先開放 3 格反饋（`submitTripReport`）。**已停用（2026-11-09）**：呢兩個 method 唔再轉交 Kotlin，不發 sync 或 trip-report。現況確認同反饋走 Dart `TodayTripSync`。反饋 HTTP 係 nested `{session_id, trip_timestamp, feedback:{rating_tag, perk_status_tag, perk_notes}}`。
-- 確認時離線：原生本機保留，網絡恢復自動送出；香港時間 00:00（`AppConfig.todayTripsResetTimeHkt`）與今日行程一併清除。確認同步嘅本機保留仍然係現況；反饋冇自動補送。雲端未擋重複提交、未驗內容、未做午夜截止、未檢查 `target_carpark_id`。
+- 確認時離線：原生本機保留，網絡恢復自動送出；香港時間 00:00（`AppConfig.todayTripsResetTimeHkt`）與今日行程一併清除。確認同步嘅本機保留仍然係現況；反饋冇自動補送。`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。香港午夜截止仍然未做。trip-report 仍然冇 `target_carpark_id`。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 
 ## 11. 資料新鮮度（stale／degraded）
 
