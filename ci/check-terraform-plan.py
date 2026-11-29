@@ -5,9 +5,10 @@ This script never applies a plan. It only inspects `terraform show -json` output
 The pull-request terraform job runs it after a read-only plan; it does not apply.
 
 An in-place update of google_cloud_run_v2_service.backend is allowed only when
-the sole service change is the container image, that image is a digest-pinned
-hkparking/server reference, traffic is unchanged, and no other Cloud Run
-setting changes. The plan identity already has project roles/viewer, which
+the sole configured change is the container image, that image is a known
+digest-pinned hkparking/server reference, traffic is unchanged, and no other
+Cloud Run setting changes. Computed outputs such as latest_ready_revision may
+be unknown or refreshed. The plan identity already has project roles/viewer, which
 includes artifactregistry.dockerimages.get, so the real plan check also
 requires a read-only confirm that the digest exists in hkparking and fails
 closed when it does not. This script does not grant IAM.
@@ -67,6 +68,40 @@ HKPARKING_SERVER_DIGEST = re.compile(
 # The self-test fixtures also use the dict form template.containers[0].image.
 _IMAGE_PATH = re.compile(
     r"^template(?:\[\d+\])?(?:\.template(?:\[\d+\])?)?\.containers\[\d+\]\.image$"
+)
+# A wholly unknown template or container hides the image, so it is not a proven pin.
+_IMAGE_UNKNOWN_PREFIX = re.compile(
+    r"^template(?:\[\d+\])?(?:\.template(?:\[\d+\])?)?(?:\.containers(?:\[\d+\])?)?$"
+)
+# Output-only Cloud Run status. These are not service settings. The provider
+# marks them computed and a new revision often leaves them unknown or refreshed.
+# Optional+Computed config (traffic, ingress, scaling, probes, resources, env)
+# is intentionally absent: unknown or changed values there still fail.
+_COMPUTED_OUTPUT_ROOTS = frozenset(
+    {
+        "id",
+        "uid",
+        "etag",
+        "generation",
+        "observed_generation",
+        "reconciling",
+        "create_time",
+        "update_time",
+        "delete_time",
+        "expire_time",
+        "creator",
+        "last_modifier",
+        "latest_created_revision",
+        "latest_ready_revision",
+        "conditions",
+        "terminal_condition",
+        "traffic_statuses",
+        "effective_annotations",
+        "effective_labels",
+        "terraform_labels",
+        "uri",
+        "urls",
+    }
 )
 
 BACKUP_BUCKET_NAME = "total-velocity-507606-q2-secret-backups"
@@ -172,14 +207,74 @@ def _traffic_revisions(resource: Any) -> list[str]:
     return revisions
 
 
-def _has_unknown(value: Any) -> bool:
-    if value is True:
+def _path_attrs(path: str) -> list[str]:
+    return re.findall(r"[A-Za-z_][A-Za-z0-9_]*", path)
+
+
+def _is_computed_output_path(path: str) -> bool:
+    """True for status Terraform refreshes when a revision is created, not for config."""
+    attrs = _path_attrs(path)
+    if not attrs:
+        return False
+    if attrs[0] in _COMPUTED_OUTPUT_ROOTS:
         return True
+    # template.revision is the generated revision name. traffic.revision is targeting.
+    return attrs == ["template", "revision"]
+
+
+def _unknown_paths(value: Any, path: str = "") -> list[str]:
+    if value is True:
+        return [path or "/"]
+    found: list[str] = []
     if isinstance(value, dict):
-        return any(_has_unknown(item) for item in value.values())
-    if isinstance(value, list):
-        return any(_has_unknown(item) for item in value)
-    return False
+        for key, item in value.items():
+            child = f"{path}.{key}" if path else str(key)
+            found.extend(_unknown_paths(item, child))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            found.extend(_unknown_paths(item, f"{path}[{index}]"))
+    return found
+
+
+def _unknown_covers_image(path: str) -> bool:
+    if path in {"", "/"}:
+        return True
+    if _IMAGE_PATH.fullmatch(path):
+        return True
+    return _IMAGE_UNKNOWN_PREFIX.fullmatch(path) is not None
+
+
+def _configured_unknown_failure(address: str, unknown: Any) -> str | None:
+    for path in _unknown_paths(unknown):
+        if _unknown_covers_image(path):
+            return (
+                f"{address}: container image is unknown after apply, "
+                "so this is not a proven digest pin."
+            )
+        if _is_computed_output_path(path):
+            continue
+        return (
+            f"{address}: configured Cloud Run field {path} is unknown after apply; "
+            "only computed outputs may be unknown on an image pin."
+        )
+    return None
+
+
+def _configured_sensitive_failure(address: str, before: Any, after: Any) -> str | None:
+    if before == after:
+        return None
+    configured = [
+        path
+        for path, _old, _new in _diff_entries(before, after)
+        if not _is_computed_output_path(path)
+    ]
+    if not configured:
+        return None
+    shown = ", ".join(configured[:8])
+    return (
+        f"{address}: plan changes sensitive Cloud Run values ({shown}); "
+        "an image pin must not change secrets or other settings."
+    )
 
 
 def _diff_entries(before: Any, after: Any, path: str = "") -> list[tuple[str, Any, Any]]:
@@ -299,10 +394,11 @@ def _backend_service_failure(
 ) -> str | None:
     """Return a failure for a backend service change, or None when it is an allowed pin.
 
-    Allowed only for actions == ["update"] where the only before/after difference is
-    one container image, that image is a digest-pinned hkparking/server reference,
-    traffic and every other setting are unchanged, and the digest lookup confirms
-    the image is already in the registry.
+    Allowed only for actions == ["update"] where the only configured difference is
+    one container image, that image is a known digest-pinned hkparking/server
+    reference, traffic and every other setting are unchanged, and the digest
+    lookup confirms the image is already in the registry. Computed outputs such
+    as latest_ready_revision may be unknown or refreshed.
     """
     address = str(change.get("address") or CLOUD_RUN_BACKEND)
     actions = _actions(change)
@@ -311,21 +407,27 @@ def _backend_service_failure(
     body = change.get("change") or {}
     if actions != ["update"]:
         return _backend_rejection(address, actions, before, after)
-    if _has_unknown(body.get("after_unknown")):
-        return (
-            f"{address}: plan leaves Cloud Run fields unknown after apply, "
-            "so this is not a proven image-only pin."
-        )
     if not isinstance(before, dict) or not isinstance(after, dict):
         return f"{address}: Cloud Run before/after could not be inspected, so the check fails closed."
-    if body.get("before_sensitive") != body.get("after_sensitive"):
-        return (
-            f"{address}: plan changes sensitive Cloud Run values; "
-            "an image pin must not change secrets or other settings."
-        )
+    unknown_failure = _configured_unknown_failure(address, body.get("after_unknown"))
+    if unknown_failure:
+        return unknown_failure
+    sensitive_failure = _configured_sensitive_failure(
+        address, body.get("before_sensitive"), body.get("after_sensitive")
+    )
+    if sensitive_failure:
+        return sensitive_failure
     diffs = _diff_entries(before, after)
-    image_diffs = [entry for entry in diffs if _IMAGE_PATH.fullmatch(entry[0])]
-    other = [entry for entry in diffs if not _IMAGE_PATH.fullmatch(entry[0])]
+    image_diffs = []
+    other = []
+    for entry in diffs:
+        path = entry[0]
+        if _is_computed_output_path(path):
+            continue
+        if _IMAGE_PATH.fullmatch(path):
+            image_diffs.append(entry)
+        else:
+            other.append(entry)
     if other or len(image_diffs) != 1:
         return _backend_rejection(address, actions, before, after, other or diffs)
     _path, _old, new_image = image_diffs[0]
@@ -681,6 +783,7 @@ def _self_test() -> int:
         after_image: str,
         *,
         actions: list[str] | None = None,
+        mutate_before: Callable[[dict[str, Any]], None] | None = None,
         mutate_after: Callable[[dict[str, Any]], None] | None = None,
         after_unknown: Any = None,
         before_sensitive: Any = None,
@@ -688,6 +791,8 @@ def _self_test() -> int:
     ) -> dict[str, Any]:
         before = backend_resource(before_image)
         after = backend_resource(after_image)
+        if mutate_before is not None:
+            mutate_before(before)
         if mutate_after is not None:
             mutate_after(after)
         change: dict[str, Any] = {
@@ -708,6 +813,39 @@ def _self_test() -> int:
                 }
             ]
         }
+
+    def _stamp_computed_outputs(resource: dict[str, Any], revision: str | None) -> None:
+        """Set output-only fields to a known revision, or clear them as a refreshed plan would."""
+        resource["latest_ready_revision"] = revision
+        resource["latest_created_revision"] = revision
+        resource["etag"] = None if revision is None else f"etag-{revision}"
+        resource["generation"] = None if revision is None else 8
+        resource["observed_generation"] = None if revision is None else 8
+        resource["reconciling"] = None if revision is None else False
+        resource["create_time"] = None if revision is None else "2026-01-01T00:00:00Z"
+        resource["update_time"] = None if revision is None else "2026-01-02T00:00:00Z"
+        resource["uri"] = None if revision is None else "https://backend.example.run.app"
+        resource["urls"] = None if revision is None else ["https://backend.example.run.app"]
+        resource["conditions"] = (
+            None if revision is None else [{"state": "CONDITION_SUCCEEDED", "type": "Ready"}]
+        )
+        resource["terminal_condition"] = (
+            None if revision is None else {"state": "CONDITION_SUCCEEDED", "type": "Ready"}
+        )
+        resource["traffic_statuses"] = (
+            None
+            if revision is None
+            else [
+                {
+                    "percent": 100,
+                    "revision": revision,
+                    "tag": "",
+                    "type": "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION",
+                    "uri": "https://backend.example.run.app",
+                }
+            ]
+        )
+        resource["template"][0]["revision"] = revision
 
     cases: list[tuple[str, dict[str, Any], bool]] = [
         ("empty plan", {"resource_changes": []}, False),
@@ -1434,11 +1572,53 @@ def _self_test() -> int:
             True,
         ),
         (
-            "cloud run pin with unknown field",
+            "cloud run pin with unknown computed outputs",
             backend_plan(
                 old_image,
                 new_image,
-                after_unknown={"latest_ready_revision": True},
+                mutate_before=lambda resource: _stamp_computed_outputs(
+                    resource, "backend-ai-service-00008-vef"
+                ),
+                mutate_after=lambda resource: _stamp_computed_outputs(resource, None),
+                after_unknown={
+                    "latest_ready_revision": True,
+                    "latest_created_revision": True,
+                    "etag": True,
+                    "generation": True,
+                    "conditions": True,
+                    "create_time": True,
+                    "update_time": True,
+                    "observed_generation": True,
+                    "reconciling": True,
+                    "terminal_condition": True,
+                    "uri": True,
+                    "urls": True,
+                    "traffic_statuses": True,
+                    "template": [{"revision": True}],
+                },
+            ),
+            False,
+        ),
+        (
+            "cloud run unknown image",
+            backend_plan(
+                old_image,
+                new_image,
+                after_unknown={"template": [{"containers": [{"image": True}]}]},
+            ),
+            True,
+        ),
+        (
+            "cloud run unknown ingress",
+            backend_plan(old_image, new_image, after_unknown={"ingress": True}),
+            True,
+        ),
+        (
+            "cloud run unknown traffic",
+            backend_plan(
+                old_image,
+                new_image,
+                after_unknown={"traffic": [{"revision": True, "percent": True}]},
             ),
             True,
         ),
