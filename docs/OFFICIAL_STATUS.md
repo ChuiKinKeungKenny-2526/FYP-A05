@@ -12,7 +12,9 @@
 - 官方映像 pin 係 `variables.tf` 嘅 `backend_image_digest`（Artifact Registry tag `dest-15aab20`，commit `15aab20`）。`server/main.py` 報告 API 版本 `2.11.0`，呢個字串唔係映像 tag。
 - 官方入口係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。
 - 官方 Terraform pin：`CAPACITY_BOOTSTRAP_ENABLED=true`、`SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true`；runtime service account 同時有 `roles/storage.objectViewer` 同 `roles/storage.objectUser`（`cloud_run.tf` 嘅 `snapshot_runtime_writer_live`）。`config.py` 喺冇環境變數時，按需刷新預設仍然係 false。
-- 把程式推上 GitHub 唔會自動改雲端。官方 `main` 已經有 pull request 檢查（`.github/workflows/ci.yml`）同計劃用 WIF。正式 apply 路徑係 `.github/workflows/apply.yml`：只可以由 `main` 以 `workflow_dispatch` 觸發，要輸入 `APPLY`，並經 GitHub Environment `gcp-apply` 批准；唔會因 `push` 或 `pull_request` 自動 apply。
+- 把程式推上 GitHub 唔會自動改雲端。官方 `main` 已經有 pull request 檢查（`.github/workflows/ci.yml`）同計劃用 WIF。正式 apply 路徑係 `.github/workflows/apply.yml`：只可以由 `main` 以 `workflow_dispatch` 觸發，要輸入 `APPLY`，並經 GitHub Environment `gcp-apply` 批准；唔會因 `push` 或 `pull_request` 自動 apply。名單上嘅 reviewer 可以批准自己觸發嘅 run。
+- 合併入 `main`、而且改咗 `*.tf`、`.terraform.lock.hcl` 或 `ci/terraform-ci.tfvars` 嘅 pull request，會由只負責留言嘅 `.github/workflows/official-apply-nudge.yml` 喺該 PR 寫低下一步：打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml ，揀分支 `main`，將 confirm 設成正好 `APPLY`，再喺該次 run 批准 `gcp-apply`。只改 App、說明文件、其他 `ci/` 檔、`terraform.tfvars.example`，或者只改 workflow、腳本或呢份說明，唔會留呢則留言。留言有固定標記，重跑唔會重複貼。呢個工作流程唔會 dispatch apply。
+- 終端機可以執行 `bash scripts/dispatch-official-apply.sh`。操作者要先輸入 `APPLY`，腳本先用 `gh` 對官方倉庫 `main` dispatch 上面同一個工作流程，並印出今次 run 嘅網址。佢唔會喺本機跑 `terraform plan` 或 `terraform apply`，亦唔會跳過 `gcp-apply` 批准。
 
 ## 元件齊、路徑打通（線上仍未驗）
 
@@ -37,7 +39,7 @@
 - 已講定嘅擷取排程仍未套用。而家係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘；之前講定嘅係繁忙時段每 5 分鐘、夜間每 1 小時、其餘每 15 分鐘。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
 - 儲存桶生命週期只覆蓋 `history/`。`raw/td_carpark/` 同 `raw/td_meters/` 而家冇生命週期，會一直堆積。
 - 原文欄位精簡仍待研究。
-- 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。
+- 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。合併計劃相關改動之後嘅 PR 留言，同 `scripts/dispatch-official-apply.sh`，都只係帶人去呢一步。
 - 而家範圍唔包括 history workers、官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
 

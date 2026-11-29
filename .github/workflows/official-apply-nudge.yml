@@ -1,0 +1,191 @@
+# Comment-only next step after a Terraform-plan change merges to main.
+# Push and merge must not auto-apply.
+#
+# This workflow only comments on the merged pull request. It does not
+# request id-token, does not use Google Cloud or Workload Identity, and
+# does not dispatch .github/workflows/apply.yml. Do not add actions: write
+# (that permission can start other workflows) and do not switch this file
+# to an untrusted pull-request target event.
+#
+# issues: write posts the pull request conversation comment (the issues
+# comments API). pull-requests: write and contents: read are the read and
+# comment access used to list changed files and keep the comment sticky.
+# Unlisted permissions, including id-token, stay disabled.
+
+name: Official apply nudge
+
+"on":
+  pull_request:
+    types: [closed]
+    branches: [main]
+    paths:
+      - "*.tf"
+      - "**.tf"
+      - "**/*.tf"
+      - ".terraform.lock.hcl"
+      - "**/.terraform.lock.hcl"
+      - "*/.terraform.lock.hcl"
+      - "ci/terraform-ci.tfvars"
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: official-apply-nudge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    name: comment
+    if: github.event.pull_request.merged == true && github.repository == 'ChuiKinKeungKenny-2526/FYP-A05'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comment when official Terraform plan inputs changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_HOST: github.com
+          GH_REPO: ChuiKinKeungKenny-2526/FYP-A05
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          # shellcheck shell=bash disable=SC2016
+          set -euo pipefail
+
+          official_repo="ChuiKinKeungKenny-2526/FYP-A05"
+          marker='<!-- official-apply-nudge -->'
+          apply_url="https://github.com/${official_repo}/actions/workflows/apply.yml"
+
+          if [[ "${GITHUB_REPOSITORY}" != "${official_repo}" ]]; then
+            echo "This nudge only comments on the official repository."
+            exit 0
+          fi
+          if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "Pull request number is missing."
+            exit 1
+          fi
+
+          plan_input() {
+            case "$1" in
+              *.tf|.terraform.lock.hcl|*/.terraform.lock.hcl|ci/terraform-ci.tfvars)
+                return 0
+                ;;
+              *)
+                return 1
+                ;;
+            esac
+          }
+
+          files_tsv="$(mktemp)"
+          matches_file="$(mktemp)"
+          body_file="$(mktemp)"
+          trap 'rm -f "${files_tsv}" "${matches_file}" "${body_file}"' EXIT
+
+          if ! gh api --paginate \
+            "repos/${official_repo}/pulls/${PR_NUMBER}/files?per_page=100" \
+            --jq '.[] | [.filename, (.previous_filename // "")] | @tsv' \
+            > "${files_tsv}"; then
+            echo "Could not list pull request files."
+            exit 1
+          fi
+
+          : > "${matches_file}"
+          while IFS="$(printf '\t')" read -r filename previous || [[ -n "${filename}${previous}" ]]; do
+            for candidate in "${filename}" "${previous}"; do
+              [[ -z "${candidate}" ]] && continue
+              if plan_input "${candidate}"; then
+                printf '%s\n' "${candidate}" >> "${matches_file}"
+              fi
+            done
+          done < "${files_tsv}"
+
+          if [[ ! -s "${matches_file}" ]]; then
+            echo "No official Terraform plan inputs changed. Not commenting."
+            exit 0
+          fi
+
+          sort -u "${matches_file}" -o "${matches_file}"
+          safe_list="$(mktemp)"
+          trap 'rm -f "${files_tsv}" "${matches_file}" "${body_file}" "${safe_list}"' EXIT
+          hidden=0
+          while IFS= read -r path || [[ -n "${path}" ]]; do
+            [[ -z "${path}" ]] && continue
+            case "${path}" in
+              *'`'*|*$'\n'*|*$'\r'*|*$'\t'*)
+                hidden=$((hidden + 1))
+                ;;
+              *)
+                printf '%s\n' "${path}" >> "${safe_list}"
+                ;;
+            esac
+          done < "${matches_file}"
+
+          {
+            printf '%s\n' "${marker}"
+            printf '%s\n' '呢張 pull request 已經合併入 `main`，而且改動咗官方 Terraform 計劃會讀嘅檔案：'
+            printf '\n'
+            if [[ -s "${safe_list}" ]]; then
+              printf '%s\n' '```text'
+              shown=0
+              while IFS= read -r path || [[ -n "${path}" ]]; do
+                [[ -z "${path}" ]] && continue
+                shown=$((shown + 1))
+                if [[ "${shown}" -le 40 ]]; then
+                  printf '%s\n' "${path}"
+                fi
+              done < "${safe_list}"
+              printf '%s\n' '```'
+              total="$(grep -c . "${safe_list}" || true)"
+              if [[ "${total}" -gt 40 ]]; then
+                printf '%s\n' '（清單只顯示頭 40 個。）'
+              fi
+            fi
+            if [[ "${hidden}" -gt 0 ]]; then
+              printf '%s\n' '有部分路徑未列入上面清單。'
+            fi
+            printf '\n'
+            printf '%s\n' '推送同合併唔會自動 apply。要將今次改動套用到官方雲端，請人手開始官方 Apply：'
+            printf '\n'
+            printf '%s\n' "1. 打開 ${apply_url}"
+            printf '%s\n' '2. 揀分支 `main`'
+            printf '%s\n' '3. 將 confirm 輸入設成正好 `APPLY`'
+            printf '%s\n' '4. 喺該次 run 批准 GitHub Environment `gcp-apply`'
+            printf '\n'
+            printf '%s\n' '名單上嘅 reviewer 可以批准自己觸發嘅 run。批准之後，工作流程先會再跑帶鎖計劃、核對同審查計劃一致，然後先至 apply。'
+            printf '\n'
+            printf '%s\n' '喺終端機亦可以執行 `bash scripts/dispatch-official-apply.sh`。腳本會再要求輸入 `APPLY`，先 dispatch 上面同一個工作流程，並印出今次 run 嘅網址。腳本唔會喺本機執行 `terraform plan` 或 `terraform apply`，亦唔會跳過 `gcp-apply` 批准。'
+          } > "${body_file}"
+
+          ids_file="$(mktemp)"
+          trap 'rm -f "${files_tsv}" "${matches_file}" "${body_file}" "${safe_list}" "${ids_file}"' EXIT
+          if ! gh api --paginate \
+            "repos/${official_repo}/issues/${PR_NUMBER}/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | select(.body | startswith("<!-- official-apply-nudge -->")) | .id' \
+            > "${ids_file}"; then
+            echo "Could not list pull request comments."
+            exit 1
+          fi
+          existing_id="$(head -n 1 "${ids_file}" | tr -d '\r')"
+
+          want="$(cat "${body_file}")"
+          if [[ -n "${existing_id}" ]]; then
+            existing_body="$(gh api "repos/${official_repo}/issues/comments/${existing_id}" --jq .body)"
+            if [[ "${existing_body}" == "${want}" ]]; then
+              echo "Sticky official-apply comment already exists on #${PR_NUMBER}."
+              exit 0
+            fi
+            jq -n --rawfile body "${body_file}" '{body:$body}' \
+              | gh api --method PATCH \
+                "repos/${official_repo}/issues/comments/${existing_id}" \
+                --input -
+            echo "Updated the sticky official-apply comment on #${PR_NUMBER}."
+            exit 0
+          fi
+
+          jq -n --rawfile body "${body_file}" '{body:$body}' \
+            | gh api --method POST \
+              "repos/${official_repo}/issues/${PR_NUMBER}/comments" \
+              --input -
+          echo "Posted the official-apply comment on #${PR_NUMBER}."
