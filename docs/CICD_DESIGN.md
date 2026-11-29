@@ -70,7 +70,9 @@ CI **唔會**執行 `terraform apply`。
 ## 4. 正式 apply（CD）
 
 - 只可以由已經合併進 `main` 嘅版本觸發。官方路徑係 `.github/workflows/apply.yml`，只接受 `workflow_dispatch`，並使用已經存在嘅 GitHub Environment `gcp-apply`。唔好加 `push` 或 `pull_request` 去自動 apply。
-- 要由團隊事先指定嘅少數確認人喺 GitHub 批准。建議至少兩名確認人，而且最好唔好由發起呢次更新嘅同一個人單獨批准自己嘅 apply。`gcp-apply` 已經開咗 Required reviewers 同 `prevent_self_review`。
+- 要由 GitHub Environment `gcp-apply` 名單上嘅 reviewer 喺該次 run 批准。Required reviewers 維持開啟。`prevent_self_review` 而家係關閉，名單上嘅 reviewer 可以批准自己觸發嘅 run。
+- 有 pull request 合併入 `main`，而且改動咗 `*.tf`、`.terraform.lock.hcl` 或 `ci/terraform-ci.tfvars` 時，`.github/workflows/official-apply-nudge.yml` 會喺該 PR 留言，附上 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml ，並寫明：揀分支 `main`、confirm 輸入正好 `APPLY`、再批准該次 run 嘅 `gcp-apply`。留言用固定標記，重跑唔會重複貼。呢個工作流程只得留言同讀取改動路徑所需嘅權限，唔申請 `id-token`，唔使用 GCP 或 WIF，亦唔會 dispatch apply。只改 App、說明文件、`ci/` 入面其他檔（包括計劃檢查腳本）、`terraform.tfvars.example`，或者只改 `.github/workflows/`、腳本或呢份說明，唔會留呢則留言。
+- 終端機可以執行 `bash scripts/dispatch-official-apply.sh`（Windows Git Bash 同一般 bash 都可以）。操作者要先輸入正好 `APPLY`，腳本先用 `gh` 對官方倉庫 `main` dispatch `.github/workflows/apply.yml`（confirm 係 `APPLY`），然後印出今次 run 嘅網址，等 reviewer 去批准 `gcp-apply`。腳本唔會喺本機執行 `terraform plan` 或 `terraform apply`，亦唔會跳過 Environment 批准。
 - 同一時間只可以有一個 apply。批准前要再跑一次 `terraform plan`，用同一份 `ci/terraform-ci.tfvars`；得同先前審查過嘅計劃一致（仍然係「冇任何改動」，或者只係今次已同意嘅改動），先至可以 apply。比較時只核對資源改動，忽略嘈雜嘅計劃中繼資料。
 - 為減少誤觸，dispatch 要輸入確認字 `APPLY`，先會進入 apply 工作；輸入其他字仍然可以跑審查計劃，但唔會 apply。
 - 呢條路徑起好之後，正式改雲要走呢個關口，唔好再用個人電腦作為預設 apply 方式。緊急情況先至例外，而且要保留當次計劃同事後紀錄。
@@ -97,7 +99,7 @@ Apply 之後如果再做一次檢查，只係事後預警，唔能自動撤回�
 1. 把呢份設計同 `ci/terraform-ci.tfvars` 併入 `main`。（已完成）
 2. 完成第 6 節嘅保護、Environment 同雲端身份聯合。（已完成；見 [WIF_SETUP.md](WIF_SETUP.md)）
 3. 新增 `.github/workflows/ci.yml`：按第 2、3 節喺 pull request 跑測試同只讀計劃，唔 apply。（已完成）
-4. `.github/workflows/apply.yml` 係官方 apply 路徑：只可以由 `main` 以 `workflow_dispatch` 觸發，經 `gcp-apply` 確認後，先再計劃、確認資源改動一致，先至 apply。把程式推上 GitHub 仍然唔會自動 apply。
+4. `.github/workflows/apply.yml` 係官方 apply 路徑：只可以由 `main` 以 `workflow_dispatch` 觸發，經 `gcp-apply` 確認後，先再計劃、確認資源改動一致，先至 apply。把程式推上 GitHub 仍然唔會自動 apply。合併後若改動咗計劃輸入，`.github/workflows/official-apply-nudge.yml` 只會喺該 PR 留言提示下一步；`scripts/dispatch-official-apply.sh` 只係由終端機 dispatch 同一個工作流程。兩者都唔會自動 apply。
 5. 再加 AI 審查。
 6. 之後先設計示範用預覽路徑；正式 Cloud Run、密鑰同映像庫唔好被示範路徑改到。
 
