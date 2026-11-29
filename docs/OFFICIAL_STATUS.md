@@ -9,7 +9,7 @@
 ## 官方基準
 
 - 官方樹係分支 `main`。`完整app` 同 `feature/scheduler` 只作歷史合併來源，唔好再喺舊分支開工。
-- 官方映像 pin 係 `variables.tf` 嘅 `backend_image_digest`（Artifact Registry tag `dest-15aab20`，commit `15aab20`）。`server/main.py` 報告 API 版本 `2.11.0`，呢個字串唔係映像 tag。
+- 官方映像 pin 係 `variables.tf` 嘅 `backend_image_digest`：Artifact Registry tag `dest-ea9a7d6`，digest `sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7`，由官方 `main` commit `ea9a7d6ae61a7e86b09740e6e62b739f5279ba92` 構建。映像已經喺 Artifact Registry `hkparking`（`asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server:dest-ea9a7d6`）。推上 registry 冇改 live Cloud Run；正在跑嘅 revision 可能仍然係先前 pin `dest-15aab20`，要等之後另一次官方 apply 先會轉。呢次只改 pin，唔可以同一輪 apply。`server/main.py` 報告 API 版本 `2.11.0`，呢個字串唔係映像 tag，亦唔好用佢做 tag。
 - 官方入口係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。
 - 官方 Terraform pin：`CAPACITY_BOOTSTRAP_ENABLED=true`、`SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true`；runtime service account 同時有 `roles/storage.objectViewer` 同 `roles/storage.objectUser`（`cloud_run.tf` 嘅 `snapshot_runtime_writer_live`）。`config.py` 喺冇環境變數時，按需刷新預設仍然係 false。
 - 把程式推上 GitHub 唔會自動改雲端。官方 `main` 已經有 pull request 檢查（`.github/workflows/ci.yml`）同計劃用 WIF。正式 apply 路徑係 `.github/workflows/apply.yml`：只可以由 `main` 以 `workflow_dispatch` 觸發，要輸入 `APPLY`，並經 GitHub Environment `gcp-apply` 批准；唔會因 `push` 或 `pull_request` 自動 apply。名單上嘅 reviewer 可以批准自己觸發嘅 run。
@@ -29,7 +29,7 @@
 
 ## 程式有，但官方 pin 或入口未齊
 
-- 行程反饋檢查：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。唔好宣稱正在跑嘅 revision 已經有呢兩項。
+- 行程反饋檢查：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。新官方 pin `dest-ea9a7d6`（commit `ea9a7d6`）由當時嘅官方 `main` 構建，映像入面有呢兩項檢查。先前 pin `dest-15aab20`（commit `15aab20`）未有。live Cloud Run 未因今次推映像而改，可能仍然跑緊舊 revision，所以唔好宣稱正在跑嘅 revision 已經有呢兩項。呢次 pin 更新唔可以同 apply 一併做。
 - 眾包黃旗（`POST /v1/feedback/crowd-report`）：API 有來源 IP 分組同雙來源排序封頂邏輯，但要求 `X-Load-Balancer-Client-IP`。官方入口冇負載平衡器，喺官方入口呼叫會因為缺呢個頭而失敗。App 而家亦未送呢條。最後一步做唔到。
 
 ## 已經官方套用

@@ -11,14 +11,14 @@ variable "region" {
 
 variable "backend_image" {
   type        = string
-  description = "Full container image URI for server/. Leave null to use the live digest pinned below (backend_image_digest)."
+  description = "Full container image URI for server/. Leave null to use the official digest pinned below (backend_image_digest). That pin is not a claim that live Cloud Run already serves it."
   default     = null
 }
 
 variable "backend_image_digest" {
   type        = string
-  description = "Image digest of hkparking/server running live on Cloud Run revision backend-ai-service-00008-vef (Artifact Registry tag dest-15aab20)."
-  default     = "sha256:578bba8d45a04cef4f8e4825e42815e0ce7eeeb004264728aff6d30b79102292"
+  description = "Official pin for hkparking/server in Artifact Registry (tag dest-ea9a7d6, built from main ea9a7d6). Already in the registry. Live Cloud Run is unchanged until a later official apply."
+  default     = "sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7"
 }
 
 variable "backend_max_concurrency" {

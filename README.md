@@ -61,7 +61,7 @@ debug APK：`flutter build apk --debug`。覆蓋安裝用 `adb install -r`，唔
 
 ## 已知限制
 
-- 行程反饋：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。trip-report 仍然冇香港時間午夜截止，body 亦冇 `target_carpark_id`。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
+- 行程反饋：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin 係 `dest-ea9a7d6`（見 [`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md)）。先前 pin `dest-15aab20` 未有呢兩項檢查。live Cloud Run 未因推映像而改，可能仍然跑緊舊 revision，所以唔好宣稱正在跑嘅 revision 已經有呢兩項。trip-report 仍然冇香港時間午夜截止，body 亦冇 `target_carpark_id`。
 - 導航 SDK 轉彎語音跟裝置語言，App 控制唔到。App 自己嘅口播先係粵語。SDK 粵語未驗。
 - release 而家用 debug 簽名（`android/app/build.gradle.kts` 嘅 release `signingConfig`）。
 - 底欄留白同推薦卡 `BOTTOM OVERFLOWED BY 9.0 PIXELS` 交 UI。
@@ -360,13 +360,20 @@ separate team decision and may incur additional charges; review the cost in
 `terraform plan` first.
 
 The official Cloud Run image pin is the digest in `variables.tf`
-(`backend_image_digest`; Artifact Registry tag `dest-15aab20`, recorded in
-`docs/TERRAFORM_LIVE_SYNC.md`). Leave `backend_image` unset to use it.
-`server/main.py` reports API version `2.11.0`; that string is not an image
-tag in this repo. Do not use `:2.9.1` or invent a `:2.11.0` tag.
+(`backend_image_digest`; Artifact Registry tag `dest-ea9a7d6`, digest
+`sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7`,
+built from official `main` commit `ea9a7d6ae61a7e86b09740e6e62b739f5279ba92`).
+The image is already in Artifact Registry `hkparking`
+(`asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server:dest-ea9a7d6`).
+Pushing it did not change live Cloud Run, which may still be serving the
+previous revision until a later official apply. Do not apply this pin in the
+same step. Current wording is in [`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md).
+Leave `backend_image` unset to use the pin. `server/main.py` reports API
+version `2.11.0`; that string is not an image tag in this repo. Do not use
+`:2.9.1` or invent a `:2.11.0` tag.
 
 ```text
-asia-east2-docker.pkg.dev/YOUR_GCP_PROJECT_ID/hkparking/server@sha256:578bba8d45a04cef4f8e4825e42815e0ce7eeeb004264728aff6d30b79102292
+asia-east2-docker.pkg.dev/YOUR_GCP_PROJECT_ID/hkparking/server@sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7
 ```
 
 To build a different image, run `gcloud builds submit server` and set
