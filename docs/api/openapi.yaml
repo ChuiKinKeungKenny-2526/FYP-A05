@@ -139,14 +139,14 @@ components:
         client_timestamp: { type: integer, format: int64, description: Unix 秒 }
     TripReportRequest:
       type: object
-      description: "App 送出形狀。雲端 15aab20 只檢查有 session_id、trip_timestamp、feedback object。feedback 內容、重複提交、香港午夜截止都未由雲端強制。"
+      description: "App 送出形狀。main 嘅 submit_trip_report 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin dest-15aab20（commit 15aab20）未有呢兩項檢查：嗰個映像只檢查有 session_id、trip_timestamp、feedback object。香港午夜截止仍然未做。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 main tip。"
       required: [session_id, trip_timestamp, feedback]
       properties:
         session_id: { type: string }
         trip_timestamp: { type: integer, format: int64, description: Unix 秒 }
         feedback:
           type: object
-          description: "App 送出前先檢查枚舉，備註最多 140 個 UTF-16 code unit。雲端唔驗證呢個 object 嘅內容，亦唔讀 carpark_id。"
+          description: "App 送出前先檢查枚舉，備註最多 140 個 UTF-16 code unit。main 嘅 submit_trip_report 會驗證呢個 object（rating_tag、perk_status_tag、perk_notes）。官方映像 pin dest-15aab20（commit 15aab20）唔驗證內容。trip-report 唔讀 carpark_id。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 main tip。"
           required: [rating_tag, perk_status_tag, perk_notes]
           properties:
             rating_tag: { type: string, enum: [GOOD, OK, BAD] }
