@@ -16,7 +16,7 @@ Terraform state bucket：`total-velocity-507606-q2-tfstate`（prefix `hkparking`
 呢個倉庫喺個人帳號底下。按 [GitHub 說明](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)，個人倉庫嘅 Environment 只可以由擁有者設定。擁有者帳號係 `ChuiKinKeungKenny-2526`。
 
 1. **`main` 分支保護（已經開咗）**  
-   用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/branches 可以核對現況。`main` 嘅經典保護規則已喺 2026-11-29 大約 15:05（香港時間）設定：必須經 pull request、至少一個批准、過時審查會被作廢、唔可以 force push 或刪除呢條分支。`enforce_admins` 仍然係 false，即管理員暫時仲可以繞過。`.github/workflows/ci.yml` 已經喺官方 `main`。尚未把必須通過嘅狀態檢查名稱 `ci` 加進分支保護，呢個可以之後先加；如果之後團隊想收緊，可以再勾選「Do not allow bypassing the above settings」（即 `enforce_admins`）。而家唔使由頭再建立呢條保護規則。只有推送權限唔夠改呢項。
+   用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/branches 可以核對現況。`main` 嘅經典保護規則已喺 2026-11-29 大約 15:05（香港時間）設定。同日晚上（2026-11-29，香港時間）核實：呢條經典保護而家要求 GitHub Actions 狀態檢查 `ci`（`app_id` 15368，即 `.github/workflows/ci.yml` 入面匯總結果嘅 `ci` job）。`strict` 係 false，合併前唔使先更新到同 `main` 一致。以下各項冇改，仍然同當日下午設定一樣：必須經 pull request；必須批准次數仍然係 1；過時審查仍然會被作廢（`dismiss_stale_reviews` 仍然係 true）；唔可以 force push，亦唔可以刪除呢條分支；必須簽署仍然係關閉；`enforce_admins` 仍然係 false，即管理員暫時仍然可以繞過。如果之後團隊想收緊，可以再勾選「Do not allow bypassing the above settings」（即 `enforce_admins`）。倉庫 ruleset `28319564` 冇改。GitHub Environment `gcp-apply` 嘅確認人名單同 `can_admins_bypass` 亦冇改。而家唔使由頭再建立呢條保護規則。只有推送權限唔夠改呢項。
 
 2. **GitHub Environment `gcp-apply`（已經存在）**  
    用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/environments 可以核對現況。名稱係 `gcp-apply`，已經開咗 Required reviewers，而且 `prevent_self_review` 為 true。現有確認人係 `ChuiKinKeungKenny-2526`、`YeeHimChow-2526`、`ChancheukMan-2526`、`CobusChan`。唔好再用工作流程去建立或覆蓋佢，亦唔好改確認人名單。`.github/workflows/apply.yml` 係官方 apply 路徑，只會喺呢個已有確認關卡嘅 Environment 批准之後先至 apply。
