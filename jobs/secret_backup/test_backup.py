@@ -28,15 +28,23 @@ NOW = datetime(2026, 11, 28, 18, 0, 0, tzinfo=timezone.utc)
 STAMP = "20261129T020000+0800"
 
 
+def _crc_uint32(payload: bytes) -> int:
+    return backup._crc32c(payload) & 0xFFFFFFFF
+
+
+def _crc_decimal(payload: bytes) -> str:
+    return str(_crc_uint32(payload))
+
+
 def _crc_b64(payload: bytes) -> str:
-    return base64.b64encode(backup._crc32c(payload).to_bytes(4, "big")).decode("ascii")
+    return base64.b64encode(_crc_uint32(payload).to_bytes(4, "big")).decode("ascii")
 
 
-def _access_json(payload: bytes, *, crc: str | None = None) -> bytes:
+def _access_json(payload: bytes, *, crc: object | None = None) -> bytes:
     body = {
         "payload": {
             "data": base64.b64encode(payload).decode("ascii"),
-            "dataCrc32c": crc if crc is not None else _crc_b64(payload),
+            "dataCrc32c": _crc_decimal(payload) if crc is None else crc,
         }
     }
     return json.dumps(body).encode("utf-8")
@@ -55,10 +63,18 @@ def _version(secret: str, version_id: str, state: str, project: str = PROJECT) -
 
 
 class FakeHttp:
-    def __init__(self, pages: dict[str, list[list[dict]]], *, access_status: int = 200, access_body: bytes | None = None):
+    def __init__(
+        self,
+        pages: dict[str, list[list[dict]]],
+        *,
+        access_status: int = 200,
+        access_body: bytes | None = None,
+        crc_as_number: bool = False,
+    ):
         self.pages = pages
         self.access_status = access_status
         self.access_body = access_body
+        self.crc_as_number = crc_as_number
         self.calls: list[tuple] = []
         self.payloads = {
             API_SECRET: SENTINEL_API,
@@ -71,7 +87,10 @@ class FakeHttp:
             if self.access_status != 200:
                 return self.access_status, self.access_body if self.access_body is not None else SENTINEL_API
             secret = API_SECRET if API_SECRET in url else CROWD_SECRET
-            return 200, _access_json(self.payloads[secret])
+            payload = self.payloads[secret]
+            if self.crc_as_number:
+                return 200, _access_json(payload, crc=_crc_uint32(payload))
+            return 200, _access_json(payload)
         if url.startswith("https://storage.googleapis.com/upload/"):
             return 200, _upload_json(body)
         if "/versions?" in url:
@@ -117,13 +136,34 @@ def _run(http: FakeHttp, **kwargs):
 class BackupTests(unittest.TestCase):
     def test_crc32c_known_vector(self):
         self.assertEqual(backup._crc32c(b"123456789"), 0xE3069283)
+        parsed = json.loads(_access_json(b"123456789", crc="3808858755"))
+        self.assertEqual(parsed["payload"]["dataCrc32c"], "3808858755")
+        self.assertEqual(int(parsed["payload"]["dataCrc32c"]), 0xE3069283)
+        self.assertEqual(backup._payload_from_access(parsed), b"123456789")
 
-    def test_copies_undestroyed_versions_only(self):
+    def test_int64_decimal_and_json_number_checksums_succeed(self):
+        decimal = json.loads(_access_json(SENTINEL_API))
+        self.assertIsInstance(decimal["payload"]["dataCrc32c"], str)
+        self.assertEqual(decimal["payload"]["dataCrc32c"], _crc_decimal(SENTINEL_API))
+        self.assertNotIn("=", decimal["payload"]["dataCrc32c"])
+        self.assertEqual(backup._payload_from_access(decimal), SENTINEL_API)
+
+        number = json.loads(_access_json(SENTINEL_API, crc=_crc_uint32(SENTINEL_API)))
+        self.assertIsInstance(number["payload"]["dataCrc32c"], int)
+        self.assertEqual(backup._payload_from_access(number), SENTINEL_API)
+
+        http = FakeHttp(_pages(), crc_as_number=True)
+        failures, logs = _run(http)
+        self.assertEqual(failures, [])
+        self.assertIn(f"backup ok secret={API_SECRET} version=2 state=ENABLED", logs)
+        self._assert_logs_are_safe(logs, http)
+
+    def test_copies_enabled_versions_and_skips_disabled_and_destroyed(self):
         http = FakeHttp(_pages())
         failures, logs = _run(http)
         self.assertEqual(failures, [])
         uploaded = [call for call in http.calls if call[0] == "POST"]
-        self.assertEqual(len(uploaded), 4)
+        self.assertEqual(len(uploaded), 2)
         names = []
         for method, url, token, body, headers in uploaded:
             self.assertEqual(token, TOKEN)
@@ -139,38 +179,134 @@ class BackupTests(unittest.TestCase):
             names,
             [
                 f"{API_SECRET}/2/{STAMP}",
-                f"{API_SECRET}/1/{STAMP}",
                 f"{CROWD_SECRET}/2/{STAMP}",
-                f"{CROWD_SECRET}/1/{STAMP}",
             ],
         )
         access_urls = [call[1] for call in http.calls if call[1].endswith(":access")]
-        self.assertEqual(len(access_urls), 4)
-        self.assertFalse(any("/versions/3:access" in url for url in access_urls))
-        self.assertIn("state=DISABLED", logs)
+        self.assertEqual(
+            access_urls,
+            [
+                f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{API_SECRET}/versions/2:access",
+                f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{CROWD_SECRET}/versions/2:access",
+            ],
+        )
+        self.assertFalse(
+            any(":enable" in call[1] or ":disable" in call[1] or ":destroy" in call[1] for call in http.calls)
+        )
+        for secret in (API_SECRET, CROWD_SECRET):
+            self.assertIn(
+                f"backup skipped secret={secret} version=1 state=DISABLED because it is not accessible",
+                logs,
+            )
+        self.assertNotIn("version=3", logs)
         self.assertIn(f"bytes={len(SENTINEL_API)}", logs)
         self._assert_logs_are_safe(logs, http)
 
     def test_access_error_body_is_not_logged(self):
         http = FakeHttp(_pages(), access_status=403, access_body=SENTINEL_API)
         failures, logs = _run(http)
-        self.assertEqual(len(failures), 4)
+        self.assertEqual(len(failures), 2)
         self.assertTrue(all("http=403" in item for item in failures))
+        access_urls = [call[1] for call in http.calls if call[1].endswith(":access")]
+        self.assertEqual(len(access_urls), 2)
+        self.assertFalse(any("/versions/1:access" in url for url in access_urls))
+        self.assertIn("state=DISABLED because it is not accessible", logs)
         self._assert_logs_are_safe(logs + "\n".join(failures), http)
         self.assertEqual([call for call in http.calls if call[0] == "POST"], [])
 
     def test_checksum_mismatch_does_not_log_payload(self):
+        wrong = str((_crc_uint32(SENTINEL_API) + 1) & 0xFFFFFFFF)
         inner = FakeHttp({API_SECRET: [[_version(API_SECRET, "2", "ENABLED")]], CROWD_SECRET: [[]]})
 
         def access_bad(method, url, token, body, headers):
             if url.endswith(":access"):
                 inner.calls.append((method, url, token, body, headers))
-                return 200, _access_json(SENTINEL_API, crc=base64.b64encode(b"\x00\x00\x00\x00").decode())
+                return 200, _access_json(SENTINEL_API, crc=wrong)
             return inner(method, url, token, body, headers)
 
         failures, logs = _run(access_bad)
         self.assertTrue(any("checksum mismatch" in item for item in failures))
-        self._assert_logs_are_safe(logs + "\n".join(failures), inner)
+        combined = logs + "\n".join(failures)
+        self.assertNotIn(wrong, combined)
+        self.assertNotIn(_crc_decimal(SENTINEL_API), combined)
+        self._assert_logs_are_safe(combined, inner)
+
+    def test_bad_checksum_forms_fail_closed_without_leaking(self):
+        payload_b64 = base64.b64encode(SENTINEL_API).decode("ascii")
+        legacy = _crc_b64(SENTINEL_API)
+        cases = [
+            ("missing", {"payload": {"data": payload_b64}}, "missing checksum"),
+            ("empty", {"payload": {"data": payload_b64, "dataCrc32c": ""}}, "missing checksum"),
+            ("legacy-base64", {"payload": {"data": payload_b64, "dataCrc32c": legacy}}, "checksum invalid"),
+            ("out-of-range", {"payload": {"data": payload_b64, "dataCrc32c": "4294967296"}}, "checksum invalid"),
+            ("negative-string", {"payload": {"data": payload_b64, "dataCrc32c": "-1"}}, "checksum invalid"),
+            ("float-string", {"payload": {"data": payload_b64, "dataCrc32c": "1.5"}}, "checksum invalid"),
+            ("bool", {"payload": {"data": payload_b64, "dataCrc32c": True}}, "checksum invalid"),
+            ("float", {"payload": {"data": payload_b64, "dataCrc32c": 1.5}}, "checksum invalid"),
+            ("negative-number", {"payload": {"data": payload_b64, "dataCrc32c": -1}}, "checksum invalid"),
+            ("too-big-number", {"payload": {"data": payload_b64, "dataCrc32c": 2**32}}, "checksum invalid"),
+        ]
+        for label, body, expected in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(backup.BackupError) as caught:
+                    backup._payload_from_access(body)
+                text = str(caught.exception)
+                self.assertIn(expected, text)
+                self.assertNotIn(SENTINEL_API.decode(), text)
+                self.assertNotIn(payload_b64, text)
+                self.assertNotIn(legacy, text)
+                self.assertNotIn("4294967296", text)
+
+    def test_all_disabled_versions_fail_closed(self):
+        pages = {
+            API_SECRET: [[
+                _version(API_SECRET, "1", "DISABLED"),
+                _version(API_SECRET, "3", "DESTROYED"),
+            ]],
+            CROWD_SECRET: [[
+                _version(CROWD_SECRET, "2", "DISABLED"),
+                _version(CROWD_SECRET, "1", "DISABLED"),
+            ]],
+        }
+        http = FakeHttp(pages)
+        failures, logs = _run(http)
+        self.assertEqual(
+            failures,
+            [
+                f"no enabled versions secret={API_SECRET}",
+                f"no enabled versions secret={CROWD_SECRET}",
+            ],
+        )
+        self.assertFalse(any(call[1].endswith(":access") for call in http.calls))
+        self.assertFalse(any(call[0] == "POST" for call in http.calls))
+        self.assertFalse(any(":enable" in call[1] for call in http.calls))
+        self.assertIn(
+            f"backup skipped secret={API_SECRET} version=1 state=DISABLED because it is not accessible",
+            logs,
+        )
+        self.assertIn(
+            f"backup skipped secret={CROWD_SECRET} version=2 state=DISABLED because it is not accessible",
+            logs,
+        )
+        self.assertIn(
+            f"backup skipped secret={CROWD_SECRET} version=1 state=DISABLED because it is not accessible",
+            logs,
+        )
+        self.assertNotIn("version=3", logs)
+        self.assertNotIn("backup ok", logs)
+        self._assert_logs_are_safe(logs + "\n".join(failures), http)
+
+        stdout = StringIO()
+        env = {
+            "PROJECT_ID": PROJECT,
+            "BACKUP_BUCKET": BUCKET,
+            "SECRET_IDS": f"{API_SECRET},{CROWD_SECRET}",
+        }
+        with patch("sys.stdout", stdout):
+            code = backup.main(environ=env, http=FakeHttp(pages), token=TOKEN, now=NOW)
+        self.assertEqual(code, 1)
+        self.assertIn("no enabled versions", stdout.getvalue())
+        self.assertNotIn(SENTINEL_API.decode(), stdout.getvalue())
 
     def test_size_mismatch_does_not_log_payload(self):
         inner = FakeHttp(_pages())
@@ -221,9 +357,7 @@ class BackupTests(unittest.TestCase):
                     access_urls,
                     [
                         f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{API_SECRET}/versions/2:access",
-                        f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{API_SECRET}/versions/1:access",
                         f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{CROWD_SECRET}/versions/2:access",
-                        f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{CROWD_SECRET}/versions/1:access",
                     ],
                 )
                 names = []
@@ -236,10 +370,16 @@ class BackupTests(unittest.TestCase):
                     names,
                     [
                         f"{API_SECRET}/2/{STAMP}",
-                        f"{API_SECRET}/1/{STAMP}",
                         f"{CROWD_SECRET}/2/{STAMP}",
-                        f"{CROWD_SECRET}/1/{STAMP}",
                     ],
+                )
+                self.assertIn(
+                    f"backup skipped secret={API_SECRET} version=1 state=DISABLED because it is not accessible",
+                    logs,
+                )
+                self.assertIn(
+                    f"backup skipped secret={CROWD_SECRET} version=1 state=DISABLED because it is not accessible",
+                    logs,
                 )
                 list_urls = [call[1] for call in http.calls if "/versions?" in call[1]]
                 self.assertTrue(list_urls)
@@ -263,14 +403,21 @@ class BackupTests(unittest.TestCase):
         }
         http = FakeHttp(pages)
         failures, logs = _run(http)
-        self.assertEqual(failures, [])
+        self.assertEqual(failures, [f"no enabled versions secret={CROWD_SECRET}"])
         access_urls = [call[1] for call in http.calls if call[1].endswith(":access")]
         self.assertEqual(
             access_urls,
             [
                 f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{API_SECRET}/versions/2:access",
-                f"{backup.SECRET_API}/projects/{PROJECT}/secrets/{CROWD_SECRET}/versions/1:access",
             ],
+        )
+        self.assertIn(
+            f"backup ok secret={API_SECRET} version=2 state=ENABLED object={API_SECRET}/2/{STAMP}",
+            logs,
+        )
+        self.assertIn(
+            f"backup skipped secret={CROWD_SECRET} version=1 state=DISABLED because it is not accessible",
+            logs,
         )
         self.assertNotIn("latest", logs)
         self._assert_logs_are_safe(logs, http)
@@ -367,6 +514,9 @@ class BackupTests(unittest.TestCase):
         self.assertNotIn("os.system", source)
         self.assertNotIn("SENTINEL", source)
         self.assertNotIn("versions access", source)
+        self.assertNotIn(":enable", source)
+        self.assertNotIn(":disable", source)
+        self.assertNotIn(":destroy", source)
         terraform = pathlib.Path(__file__).resolve().parents[2].joinpath("secret_backup.tf").read_text(encoding="utf-8")
         self.assertIn(BUCKET, terraform)
         self.assertIn("roles/storage.objectCreator", terraform)
@@ -410,6 +560,8 @@ class BackupTests(unittest.TestCase):
             base64.b64encode(SENTINEL_CROWD).decode(),
             TOKEN,
             _crc_b64(SENTINEL_API),
+            _crc_decimal(SENTINEL_API),
+            _crc_decimal(SENTINEL_CROWD),
             base64.b64encode(hashlib.md5(SENTINEL_API).digest()).decode(),
         ]
         for item in banned:
