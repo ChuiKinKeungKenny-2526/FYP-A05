@@ -245,7 +245,8 @@ The same downloaded responses feed the existing snapshot processor, without down
    and the two region pointers in `manifest.json`.
 
 The schedules start after apply. Expect 240 executions and up to 960 raw objects per day.
-Raw and processed snapshots currently have **no automatic expiry**; storage grows over time.
+Raw archives under `raw/` are deleted after 90 days. The `history/` ladder is unchanged.
+Live snapshots, `regions/`, `static/`, and `manifest.json` are unaffected.
 Cloud Run, Scheduler, network and storage operations may incur charges. Agree on retention
 and monitor actual costs before leaving this enabled long term.
 
@@ -413,8 +414,9 @@ does not apply. Official apply is the `gcp-apply` process above;
 DATA.GOV.HK scheduled ingestion is opt-in as described above. The current scope does not include history workers,
 official POI data, Gemini perk reconciliation, or the 7-day/14-day chronic
 hotspot escalation flow. The one-hour crowd-report penalty and two-source
-ranking cap are implemented by the API. Terraform defines GCS lifecycle
-retention only for objects under `history/` (Nearline after 30 days, Coldline
-after 90 days, Archive after 365 days, deletion after 730 days); review the
-plan and deletion impact before applying it. This does not create history
+ranking cap are implemented by the API. The `history/` lifecycle ladder is unchanged
+(Nearline after 30 days, Coldline after 90 days, Archive after 365 days, deletion
+after 730 days). Objects under `raw/` are deleted after 90 days. Live snapshots,
+`regions/`, `static/`, and `manifest.json` are unaffected. Review the plan and
+deletion impact before applying it. This does not create history
 workers, a scheduler, or BigQuery resources.
