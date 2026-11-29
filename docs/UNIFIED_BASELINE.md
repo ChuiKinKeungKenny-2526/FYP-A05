@@ -2,7 +2,7 @@
 
 呢個倉庫嘅統一版本，係 App 分支 `完整app`（commit `a594445`）同雲端分支 `feature/scheduler`（commit `858fb45`）合併後嘅起點。之後嘅改動應該由官方分支 `main` 開出。舊嘅 `完整app` 同 `feature/scheduler` 只作歷史參考，唔好再用舊副本直接改或者 apply。
 
-官方現況、完整度（最後一步做唔做得到）同未驗證項目，見 [`OFFICIAL_STATUS.md`](OFFICIAL_STATUS.md)。
+官方現況、完整度（最後一步做唔做得到）同未驗證項目，見 [`OFFICIAL_STATUS.md`](OFFICIAL_STATUS.md)。官方 apply 後備同密鑰還原見 [`OFFICIAL_HANDOFF.md`](OFFICIAL_HANDOFF.md)。
 
 呢次統一有意保留以下已知差距，之後先獨立更新，唔好當成已經定稿。
 
@@ -14,7 +14,7 @@
 - 夜間 01:00–06:00：每 60 分鐘（01:00、02:00、03:00、04:00、05:00、06:00）。呢段窗口入面其餘分鐘唔排
 - 其餘時間：每 15 分鐘，而且唔包括上面繁忙同夜間嗰啲時刻（06:15 喺 06:00 夜間之後；07:15 然後 07:30 繁忙；09:45 喺 09:30 繁忙之後；17:15 然後 17:30 繁忙；20:15 喺 20:00 繁忙之後；00:00–00:45 係離峰，然後 01:00 夜間）
 
-現有 `parking-data-ingest`（日間離峰 10:00–16:45）同 `parking-data-ingest-overnight`（夜間 01:00–06:00）只改排程、唔改名。其餘時段由新嘅 Cloud Scheduler 工作覆蓋。線上 Cloud Scheduler 要等今次改動經官方 apply 之後先會變；未 apply 之前，線上仍然係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘。
+現有 `parking-data-ingest`（日間離峰 10:00–16:45）同 `parking-data-ingest-overnight`（夜間 01:00–06:00）只改排程、唔改名。其餘時段由新嘅 Cloud Scheduler 工作覆蓋。上面講定嘅香港時間窗口已經生效：2026-11-29 20:22（香港時間）官方 apply [`46261781438`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46261781438)（`main` `02ace77`）套用咗 13 項新增、2 個排程更新、0 項銷毀。線上有 15 個 ENABLED 嘅 `parking-data-ingest*` 工作，原本兩個名稱保留，時區 `Asia/Hong_Kong`。
 
 ## 原始資料生命週期
 

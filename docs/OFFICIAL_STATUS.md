@@ -2,7 +2,7 @@
 
 本文件記錄官方倉庫喺分支 `main` 嘅現況完整度：元件齊唔齊、最後一步做唔做得到。唔係施工說明，亦唔係要把未做嘅功能即刻整完。未標明可以完成嘅項目，唔好當成已經就緒。
 
-統一起點當日有意保留、之後先獨立更新嘅擷取同儲存差距，仍然見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
+統一起點見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。擷取排程、`raw/` 生命週期同密鑰備份已經套用，見下面「已經官方套用」。原文欄位精簡仍未確認。
 
 記錄日期：2026-11-29（香港時間）。本輪冇打 GCP，唔宣稱 Cloud Run 正在跑嘅 revision 已經係 `main` tip。
 
@@ -32,17 +32,20 @@
 - 行程反饋檢查：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。唔好宣稱正在跑嘅 revision 已經有呢兩項。
 - 眾包黃旗（`POST /v1/feedback/crowd-report`）：API 有來源 IP 分組同雙來源排序封頂邏輯，但要求 `X-Load-Balancer-Client-IP`。官方入口冇負載平衡器，喺官方入口呼叫會因為缺呢個頭而失敗。App 而家亦未送呢條。最後一步做唔到。
 
+## 已經官方套用
+
+- 擷取排程已經係講定嘅香港時間窗口，而且已經套用（2026-11-29 20:22 香港時間，官方 apply [`46261781438`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46261781438)，`main` `02ace77`：13 項新增、2 個排程更新、0 項銷毀）。時段端點包含在內，同一分鐘唔會重疊：繁忙 07:30–09:30 同 17:30–20:00 每 5 分鐘、夜間 01:00–06:00 每 60 分鐘、其餘時間每 15 分鐘（唔包括上述繁忙同夜間時刻）。線上有 15 個 ENABLED 嘅 `parking-data-ingest*` 工作，原本兩個名稱保留，時區 `Asia/Hong_Kong`。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
+- `history/` 階梯不變（30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除）。`raw/` 擷取原文嘅 Delete age 90 已於 2026-11-29 19:21（香港時間）由官方 apply [`46256716961`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46256716961)（`main` `03a488a`）套用，覆蓋 `raw/td_carpark/` 同 `raw/td_meters/`。當時已存在嘅 raw 物件全部未滿 90 日，所以第一次 apply 冇即時刪走佢哋。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。
+- 兩條 Secret Manager 密鑰（`hkparking-internal-api-key`、`hkparking-crowd-ip-hash-secret`）嘅備份資源已經套用。每日香港時間 02:00（`hkparking-secret-backup`），桶 `gs://total-velocity-507606-q2-secret-backups`（asia-east2）。第一次成功備份係 2026-11-29 19:07（香港時間），execution `hkparking-secret-backup-hsgtb`；兩條密鑰嘅 disabled version 1 被跳過，唔喺桶入面。物件名、還原、格式規則同已經授予嘅桶層角色見 [`OFFICIAL_HANDOFF.md`](OFFICIAL_HANDOFF.md)。
+
 ## 未整好，所以最後一步做唔到
 
 - 官方入口冇 Cloud Armor 或同等邊緣限流。客戶端收到 429 時會等候後只重試一次，呢個只係客戶端行為。
 - 行程反饋冇香港時間午夜截止；body 亦冇 `target_carpark_id`。
-- 擷取排程嘅官方 Terraform 已經係講定嘅香港時間窗口（端點包含在內，同一分鐘唔會重疊）：繁忙 07:30–09:30 同 17:30–20:00 每 5 分鐘、夜間 01:00–06:00 每 60 分鐘、其餘時間每 15 分鐘（唔包括上述繁忙同夜間時刻）。線上 Cloud Scheduler 要等今次改動經官方 apply 先會變；未 apply 之前，線上仍然係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
-- `history/` 階梯不變（30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除）。`raw/` 擷取原文 90 日後刪除，覆蓋 `raw/td_carpark/` 同 `raw/td_meters/`。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。規則已寫入 Terraform；今次未 apply，線上儲存桶要等官方 apply 先改。
 - 原文欄位精簡仍待研究。
-- 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。2026-11-29 大約 20:29（香港時間）起，普通合併同管理員合併入 `main` 都要有必須嘅批准審查，同埋通過狀態檢查 `ci`（`enforce_admins` 而家係 true）。`gcp-apply` 唔再容許管理員跳過 Environment 批准（`can_admins_bypass` 而家係 false）；名單上嘅 reviewer 仍然可以批准自己觸發嘅 apply run。合併計劃相關改動之後嘅 PR 留言，同 `scripts/dispatch-official-apply.sh`，都只係帶人去呢一步。
+- 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。2026-11-29 大約 20:29（香港時間）起，普通合併同管理員合併入 `main` 都要有必須嘅批准審查，同埋通過狀態檢查 `ci`（`enforce_admins` 而家係 true）。`gcp-apply` 唔再容許管理員跳過 Environment 批准（`can_admins_bypass` 而家係 false）；名單上嘅 reviewer 仍然可以批准自己觸發嘅 apply run。合併計劃相關改動之後嘅 PR 留言，同 `scripts/dispatch-official-apply.sh`，都只係帶人去呢一步。留言或腳本失效時嘅後備，同密鑰還原，見 [`OFFICIAL_HANDOFF.md`](OFFICIAL_HANDOFF.md)。
 - 而家範圍唔包括 history workers、官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
-- 兩條 Secret Manager 密鑰（`hkparking-internal-api-key`、`hkparking-crowd-ip-hash-secret`）未銷毀版本嘅每日備份已寫入 Terraform：獨立桶 `total-velocity-507606-q2-secret-backups`（asia-east2、統一桶層存取、禁止公開、物件版本、約 90 日生命週期、冇保留鎖）、專用服務帳戶、Cloud Run Job、香港時間 02:00 排程。未官方 apply，雲端未有呢個備份，亦未寫入任何密鑰內容。備份桶政策只留備份執行帳戶嘅物件建立權。正式 apply 身份同計劃身份唔會因此讀到密鑰內容或呢個桶嘅物件。第一次 apply 仍要專案擁有者先授予開桶同設定桶 IAM、而且唔包含物件讀取嘅窄權限，否則會喺開桶失敗。見 [`CICD_DESIGN.md`](CICD_DESIGN.md)。
 
 ## 有咗，但未驗證
 
