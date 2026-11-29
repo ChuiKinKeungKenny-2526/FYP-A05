@@ -38,12 +38,12 @@ jobs:
       TF_INPUT: "0"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.17.2"
           terraform_wrapper: false
@@ -61,7 +61,7 @@ jobs:
           echo "Plan WIF repository variables are present; continuing with a read-only plan."
 
       - name: Authenticate to Google Cloud (plan WIF)
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
@@ -87,7 +87,7 @@ jobs:
 
       - name: Upload reviewed terraform plan
         if: always() && !cancelled()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: apply-review-plan
           path: |
@@ -127,24 +127,24 @@ jobs:
           echo "Apply confirmation and WIF variables are present."
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
 
       - name: Download reviewed terraform plan
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: apply-review-plan
           path: reviewed-plan
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.17.2"
           terraform_wrapper: false
 
       - name: Authenticate to Google Cloud (apply WIF)
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_APPLY_SERVICE_ACCOUNT }}
@@ -172,7 +172,7 @@ jobs:
 
       - name: Upload locked terraform plan
         if: always() && !cancelled()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: apply-locked-plan
           path: |
