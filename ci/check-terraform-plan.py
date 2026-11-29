@@ -2,6 +2,7 @@
 """Fail a Terraform plan that is unsafe to merge, per docs/CICD_DESIGN.md.
 
 This script never applies a plan. It only inspects `terraform show -json` output.
+The pull-request terraform job runs it after a read-only plan; it does not apply.
 """
 
 from __future__ import annotations
