@@ -7,6 +7,13 @@ byte size only. Payloads, checksums, tokens, and response bodies are not logged.
 Object names are {secret_id}/{version_id}/{timestamp}. The timestamp is Hong
 Kong local time (UTC+8, no daylight saving) so a 02:00 schedule is readable.
 Destroyed versions are skipped. Enabled and disabled versions are copied.
+
+A version name must be projects/{project}/secrets/{secret}/versions/{digits}.
+The project segment may be the configured project id or an all-digit project
+number. Secret Manager list responses use the project number even when the
+request used the project id. The secret segment must be the secret being
+listed. Aliases such as latest, empty ids, and extra path segments are
+rejected. Access still uses the configured project id and the numeric version id.
 """
 
 import base64
@@ -175,6 +182,25 @@ def fetch_token(http: Http) -> str:
     return token
 
 
+def _parse_version_name(name: str, project: str, secret: str) -> str:
+    """Return the numeric version id from a Secret Manager version resource name.
+
+    Accept only projects/{project}/secrets/{this secret}/versions/{digits}.
+    The project segment is the configured project id or an all-digit project
+    number. Any other project string, a different secret, or a non-numeric
+    version segment (including latest and path segments) is rejected.
+    """
+    match = re.fullmatch(
+        r"^projects/(?:" + re.escape(project) + r"|[0-9]+)/secrets/"
+        + re.escape(secret)
+        + r"/versions/([0-9]+)$",
+        name,
+    )
+    if match is None:
+        raise BackupError(f"unexpected version id secret={secret}")
+    return match.group(1)
+
+
 def _list_versions(http: Http, token: str, project: str, secret: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     page = ""
@@ -201,10 +227,7 @@ def _list_versions(http: Http, token: str, project: str, secret: str) -> list[tu
                 continue
             if state not in ("ENABLED", "DISABLED") or not isinstance(name, str):
                 raise BackupError(f"unexpected version state secret={secret}")
-            version_id = name.rstrip("/").split("/")[-1]
-            expected = f"projects/{project}/secrets/{secret}/versions/{version_id}"
-            if name != expected or not version_id.isdigit():
-                raise BackupError(f"unexpected version id secret={secret}")
+            version_id = _parse_version_name(name, project, secret)
             found.append((version_id, state))
         next_page = parsed.get("nextPageToken") or ""
         if not isinstance(next_page, str):
