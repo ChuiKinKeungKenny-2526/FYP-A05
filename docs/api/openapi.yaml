@@ -159,7 +159,7 @@ components:
         status: { type: string, example: OK }
   responses:
     RateLimited:
-      description: Cloud Armor 超限；App 等候後只重試一次
+      description: HTTP 429／速率限制；App 等候後只重試一次。官方部署冇 Cloud Armor；上面係客戶端收到 429 時的行為。
       headers:
         Retry-After: { $ref: "#/components/headers/RetryAfter" }
       content:
