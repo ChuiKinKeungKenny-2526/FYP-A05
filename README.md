@@ -14,7 +14,7 @@ cloud infrastructure plus FastAPI backend.
 
 香港用車時嘅泊車副駕 App。Flutter 負責畫面同行程狀態；Android 原生 Kotlin 負責前台服務、定位、語音同平台橋。
 
-交接基準係 GitHub 分支 `完整app` 最新 tip（2026-11-09 已包含行程反饋修正、舊入口停用同文件整理；上一個基準係 91edc3e）。
+官方交接基準係分支 `main`。2026-11-09 喺 `完整app` 做過嘅行程反饋修正、舊入口停用同文件整理已經併入官方樹；`完整app` 唔再當現況。
 
 舊「project kit／context package」說明（`hk_parking_client_context`、`hk_parking_project_kit_v291`、`git init`、Pi／Gemini、Google Doc v2.9.1）已搬去 [`docs/archive/README_project_kit_v291.md`](docs/archive/README_project_kit_v291.md)。
 
