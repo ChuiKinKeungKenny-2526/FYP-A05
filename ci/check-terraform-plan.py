@@ -4,6 +4,14 @@
 This script never applies a plan. It only inspects `terraform show -json` output.
 The pull-request terraform job runs it after a read-only plan; it does not apply.
 
+An in-place update of google_cloud_run_v2_service.backend is allowed only when
+the sole service change is the container image, that image is a digest-pinned
+hkparking/server reference, traffic is unchanged, and no other Cloud Run
+setting changes. The plan identity already has project roles/viewer, which
+includes artifactregistry.dockerimages.get, so the real plan check also
+requires a read-only confirm that the digest exists in hkparking and fails
+closed when it does not. This script does not grant IAM.
+
 It also rejects plans that let the official apply or plan identity read secret
 versions, or that open the secret-backup bucket beyond the backup job's
 objectCreator and the two standing user: objectViewer members.
@@ -12,7 +20,11 @@ objectCreator and the two standing user: objectViewer members.
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 # Destroy or replace of these addresses must fail the check.
@@ -44,6 +56,18 @@ FORBIDDEN_DESTROY = (
 )
 
 CLOUD_RUN_BACKEND = "google_cloud_run_v2_service.backend"
+# Official server image pin. A mutable tag, a tag-only reference, or any other
+# repository path (including an ingest image name) does not match.
+HKPARKING_SERVER_DIGEST = re.compile(
+    r"^asia-east2-docker\.pkg\.dev/"
+    r"(?P<project>[a-z][a-z0-9-]{4,28}[a-z0-9])/"
+    r"hkparking/server@sha256:(?P<digest>[0-9a-f]{64})$"
+)
+# Terraform JSON stores blocks as lists (template[0].containers[0].image).
+# The self-test fixtures also use the dict form template.containers[0].image.
+_IMAGE_PATH = re.compile(
+    r"^template(?:\[\d+\])?(?:\.template(?:\[\d+\])?)?\.containers\[\d+\]\.image$"
+)
 
 BACKUP_BUCKET_NAME = "total-velocity-507606-q2-secret-backups"
 APPLY_SA_TOKEN = "fyp-terraform-apply@"
@@ -100,21 +124,37 @@ def _after(change: dict[str, Any]) -> Any:
     return change.get("change", {}).get("after")
 
 
+def _containers_of(block: dict[str, Any]) -> list[Any]:
+    """Prefer nested template.containers when present, otherwise this block's containers."""
+    inner = block.get("template")
+    if isinstance(inner, dict) and "containers" in inner:
+        containers = inner.get("containers") or []
+        return containers if isinstance(containers, list) else []
+    if isinstance(inner, list):
+        nested: list[Any] = []
+        for item in inner:
+            if isinstance(item, dict) and "containers" in item:
+                containers = item.get("containers") or []
+                if isinstance(containers, list):
+                    nested.extend(containers)
+        if nested:
+            return nested
+    containers = block.get("containers") or []
+    return containers if isinstance(containers, list) else []
+
+
 def _container_images(resource: Any) -> list[str]:
     images: list[str] = []
     if not isinstance(resource, dict):
         return images
-    template = resource.get("template") or {}
-    containers = []
+    template = resource.get("template")
+    blocks: list[dict[str, Any]] = []
     if isinstance(template, dict):
-        # Cloud Run v2: template.containers or template.template.containers
-        if "containers" in template:
-            containers = template.get("containers") or []
-        inner = template.get("template") or {}
-        if isinstance(inner, dict) and "containers" in inner:
-            containers = inner.get("containers") or []
-    if isinstance(containers, list):
-        for container in containers:
+        blocks.append(template)
+    elif isinstance(template, list):
+        blocks.extend(item for item in template if isinstance(item, dict))
+    for block in blocks:
+        for container in _containers_of(block):
             if isinstance(container, dict) and container.get("image"):
                 images.append(str(container["image"]))
     return images
@@ -130,6 +170,185 @@ def _traffic_revisions(resource: Any) -> list[str]:
             if isinstance(item, dict) and item.get("revision"):
                 revisions.append(str(item["revision"]))
     return revisions
+
+
+def _has_unknown(value: Any) -> bool:
+    if value is True:
+        return True
+    if isinstance(value, dict):
+        return any(_has_unknown(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_unknown(item) for item in value)
+    return False
+
+
+def _diff_entries(before: Any, after: Any, path: str = "") -> list[tuple[str, Any, Any]]:
+    """Paths whose before and after values differ. List length changes are one entry."""
+    if before == after:
+        return []
+    if isinstance(before, dict) and isinstance(after, dict):
+        entries: list[tuple[str, Any, Any]] = []
+        for key in sorted(set(before) | set(after)):
+            child = f"{path}.{key}" if path else str(key)
+            if key not in before or key not in after:
+                entries.append((child, before.get(key), after.get(key)))
+            else:
+                entries.extend(_diff_entries(before[key], after[key], child))
+        return entries
+    if isinstance(before, list) and isinstance(after, list):
+        if len(before) != len(after):
+            return [(path or "/", before, after)]
+        entries = []
+        for index, (left, right) in enumerate(zip(before, after)):
+            entries.extend(_diff_entries(left, right, f"{path}[{index}]"))
+        return entries
+    return [(path or "/", before, after)]
+
+
+def _digest_failure_from_gcloud(digest: str, returncode: int, stdout: str, stderr: str) -> str | None:
+    """Return None when describe confirmed this digest, otherwise a fail-closed reason."""
+    if returncode == 0 and digest in (stdout or ""):
+        return None
+    blob = f"{stdout or ''}\n{stderr or ''}"
+    compact = " ".join(blob.split())
+    if len(compact) > 400:
+        compact = compact[:400] + "..."
+    if re.search(r"PERMISSION_DENIED|permission denied|forbidden", blob, re.IGNORECASE):
+        return (
+            "Artifact Registry denied the plan identity's read of this digest; "
+            "failing closed. This check does not grant new IAM"
+            + (f" ({compact})" if compact else "")
+        )
+    if re.search(r"NOT_FOUND|does not exist|not found", blob, re.IGNORECASE):
+        return f"digest {digest} is not in Artifact Registry hkparking; failing closed"
+    if returncode == 0:
+        return (
+            f"Artifact Registry describe succeeded but did not return digest {digest}; failing closed"
+        )
+    return (
+        "could not confirm the digest exists in Artifact Registry hkparking; failing closed"
+        + (f" ({compact})" if compact else f" (gcloud exit {returncode})")
+    )
+
+
+def _registry_digest_failure(image: str) -> str | None:
+    """Read-only check that a digest-pinned server image already exists. None means it does."""
+    match = HKPARKING_SERVER_DIGEST.fullmatch(image)
+    if match is None:
+        return "image is not a digest-pinned hkparking/server reference; failing closed"
+    digest = "sha256:" + match.group("digest")
+    env = os.environ.copy()
+    env["CLOUDSDK_CORE_DISABLE_PROMPTS"] = "1"
+    try:
+        result = subprocess.run(
+            [
+                "gcloud",
+                "artifacts",
+                "docker",
+                "images",
+                "describe",
+                image,
+                "--format=value(image_summary.digest)",
+                "--quiet",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        return (
+            "gcloud is not available, so the digest could not be confirmed in "
+            "Artifact Registry hkparking; failing closed"
+        )
+    except subprocess.TimeoutExpired:
+        return "Artifact Registry digest lookup timed out; failing closed"
+    return _digest_failure_from_gcloud(digest, result.returncode, result.stdout, result.stderr)
+
+
+def _backend_rejection(
+    address: str,
+    actions: list[str],
+    before: Any,
+    after: Any,
+    diffs: list[tuple[str, Any, Any]] | None = None,
+) -> str:
+    action_text = ",".join(actions) or "unknown"
+    reasons = [f"plan would change the official Cloud Run service ({action_text})"]
+    before_images = _container_images(before)
+    after_images = _container_images(after)
+    if before_images != after_images:
+        reasons.append(f"image {before_images} -> {after_images}")
+    before_traffic = _traffic_revisions(before)
+    after_traffic = _traffic_revisions(after)
+    if before_traffic != after_traffic:
+        reasons.append(f"traffic revision {before_traffic} -> {after_traffic}")
+    if diffs:
+        shown = ", ".join(path for path, _old, _new in diffs[:8])
+        reasons.append(f"changed fields: {shown}")
+    if "update" in actions or "create" in actions:
+        reasons.append("only an in-place hkparking/server sha256 digest pin is allowed")
+    return f"{address}: " + "; ".join(reasons) + "."
+
+
+def _backend_service_failure(
+    change: dict[str, Any],
+    digest_lookup: Callable[[str], str | None] | None,
+) -> str | None:
+    """Return a failure for a backend service change, or None when it is an allowed pin.
+
+    Allowed only for actions == ["update"] where the only before/after difference is
+    one container image, that image is a digest-pinned hkparking/server reference,
+    traffic and every other setting are unchanged, and the digest lookup confirms
+    the image is already in the registry.
+    """
+    address = str(change.get("address") or CLOUD_RUN_BACKEND)
+    actions = _actions(change)
+    before = _before(change)
+    after = _after(change)
+    body = change.get("change") or {}
+    if actions != ["update"]:
+        return _backend_rejection(address, actions, before, after)
+    if _has_unknown(body.get("after_unknown")):
+        return (
+            f"{address}: plan leaves Cloud Run fields unknown after apply, "
+            "so this is not a proven image-only pin."
+        )
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return f"{address}: Cloud Run before/after could not be inspected, so the check fails closed."
+    if body.get("before_sensitive") != body.get("after_sensitive"):
+        return (
+            f"{address}: plan changes sensitive Cloud Run values; "
+            "an image pin must not change secrets or other settings."
+        )
+    diffs = _diff_entries(before, after)
+    image_diffs = [entry for entry in diffs if _IMAGE_PATH.fullmatch(entry[0])]
+    other = [entry for entry in diffs if not _IMAGE_PATH.fullmatch(entry[0])]
+    if other or len(image_diffs) != 1:
+        return _backend_rejection(address, actions, before, after, other or diffs)
+    _path, _old, new_image = image_diffs[0]
+    if not isinstance(new_image, str) or HKPARKING_SERVER_DIGEST.fullmatch(new_image) is None:
+        shown = new_image if isinstance(new_image, str) else repr(new_image)
+        return (
+            f"{address}: after image {shown} is not a digest-pinned hkparking/server image "
+            "of the form asia-east2-docker.pkg.dev/<project>/hkparking/server@sha256:<hex>. "
+            "Mutable tags, tag-only references, and ingest images are rejected."
+        )
+    if _container_images(after) != [new_image]:
+        return (
+            f"{address}: image pin must be the only container image on the official service "
+            f"(after images {_container_images(after)})."
+        )
+    lookup = digest_lookup if digest_lookup is not None else _registry_digest_failure
+    try:
+        registry_failure = lookup(new_image)
+    except Exception as exc:
+        return f"{address}: Artifact Registry digest lookup failed ({exc}); failing closed."
+    if registry_failure:
+        return f"{address}: {registry_failure}."
+    return None
 
 
 def _is_apply_or_plan(member: str) -> bool:
@@ -355,7 +574,17 @@ def _access_failures(plan: dict[str, Any]) -> list[str]:
     return failures
 
 
-def evaluate(plan: dict[str, Any]) -> list[str]:
+def evaluate(
+    plan: dict[str, Any],
+    *,
+    digest_lookup: Callable[[str], str | None] | None = None,
+) -> list[str]:
+    """Return merge-check failures. digest_lookup=None uses the read-only registry check.
+
+    Self-tests pass a stub so they do not call Artifact Registry. A real plan
+    leaves it unset: the plan identity's roles/viewer can read hkparking, and a
+    digest that is missing or unconfirmed fails closed.
+    """
     failures: list[str] = []
     if plan.get("errored"):
         failures.append("The plan completed with errored=true, so the check fails closed.")
@@ -396,25 +625,90 @@ def evaluate(plan: dict[str, Any]) -> list[str]:
             continue
 
         if _is_backend_service(address):
-            reasons = [
-                f"plan would change the official Cloud Run service ({action_text})",
-            ]
-            before_images = _container_images(_before(change))
-            after_images = _container_images(_after(change))
-            if before_images != after_images:
-                reasons.append(f"image {before_images} -> {after_images}")
-            before_traffic = _traffic_revisions(_before(change))
-            after_traffic = _traffic_revisions(_after(change))
-            if before_traffic != after_traffic:
-                reasons.append(f"traffic revision {before_traffic} -> {after_traffic}")
-            if "update" in actions or "create" in actions:
-                reasons.append("this would force or retarget a service revision")
-            failures.append(f"{address}: " + "; ".join(reasons) + ".")
+            failure = _backend_service_failure(change, digest_lookup)
+            if failure:
+                failures.append(failure)
 
     return failures
 
 
 def _self_test() -> int:
+    project = "total-velocity-507606-q2"
+    old_digest = "a" * 64
+    new_digest = "b" * 64
+    old_image = f"asia-east2-docker.pkg.dev/{project}/hkparking/server@sha256:{old_digest}"
+    new_image = f"asia-east2-docker.pkg.dev/{project}/hkparking/server@sha256:{new_digest}"
+
+    def backend_resource(image: str) -> dict[str, Any]:
+        return {
+            "ingress": "INGRESS_TRAFFIC_ALL",
+            "template": [
+                {
+                    "max_instance_request_concurrency": 160,
+                    "scaling": [{"max_instance_count": 10, "min_instance_count": 0}],
+                    "containers": [
+                        {
+                            "image": image,
+                            "env": [
+                                {"name": "PROJECT_ID", "value": project},
+                                {"name": "SECRET_RELOAD_TS", "value": "1795798559"},
+                            ],
+                            "resources": [
+                                {"cpu_idle": False, "limits": {"cpu": "2", "memory": "2Gi"}}
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "traffic": [
+                {
+                    "percent": 100,
+                    "revision": "backend-ai-service-00008-vef",
+                    "tag": "",
+                    "type": "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION",
+                },
+                {
+                    "percent": 0,
+                    "revision": "backend-ai-service-00008-vef",
+                    "tag": "cand",
+                    "type": "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION",
+                },
+            ],
+        }
+
+    def backend_plan(
+        before_image: str,
+        after_image: str,
+        *,
+        actions: list[str] | None = None,
+        mutate_after: Callable[[dict[str, Any]], None] | None = None,
+        after_unknown: Any = None,
+        before_sensitive: Any = None,
+        after_sensitive: Any = None,
+    ) -> dict[str, Any]:
+        before = backend_resource(before_image)
+        after = backend_resource(after_image)
+        if mutate_after is not None:
+            mutate_after(after)
+        change: dict[str, Any] = {
+            "actions": actions or ["update"],
+            "before": before,
+            "after": after,
+        }
+        if after_unknown is not None:
+            change["after_unknown"] = after_unknown
+        if before_sensitive is not None or after_sensitive is not None:
+            change["before_sensitive"] = before_sensitive
+            change["after_sensitive"] = after_sensitive
+        return {
+            "resource_changes": [
+                {
+                    "address": "google_cloud_run_v2_service.backend",
+                    "change": change,
+                }
+            ]
+        }
+
     cases: list[tuple[str, dict[str, Any], bool]] = [
         ("empty plan", {"resource_changes": []}, False),
         (
@@ -1033,10 +1327,177 @@ def _self_test() -> int:
             },
             True,
         ),
+        (
+            "cloud run pin-only digest",
+            backend_plan(old_image, new_image),
+            False,
+        ),
+        (
+            "cloud run image plus env",
+            backend_plan(
+                old_image,
+                new_image,
+                mutate_after=lambda resource: resource["template"][0]["containers"][0]["env"][1].update(
+                    {"value": "1800000000"}
+                ),
+            ),
+            True,
+        ),
+        (
+            "cloud run image plus cpu",
+            backend_plan(
+                old_image,
+                new_image,
+                mutate_after=lambda resource: resource["template"][0]["containers"][0]["resources"][0][
+                    "limits"
+                ].update({"cpu": "4"}),
+            ),
+            True,
+        ),
+        (
+            "cloud run image plus ingress",
+            backend_plan(
+                old_image,
+                new_image,
+                mutate_after=lambda resource: resource.update({"ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY"}),
+            ),
+            True,
+        ),
+        (
+            "cloud run traffic revision change",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=lambda resource: resource["traffic"][0].update(
+                    {"revision": "backend-ai-service-00009-abc"}
+                ),
+            ),
+            True,
+        ),
+        (
+            "cloud run image plus traffic",
+            backend_plan(
+                old_image,
+                new_image,
+                mutate_after=lambda resource: resource["traffic"][0].update(
+                    {"revision": "backend-ai-service-00009-abc"}
+                ),
+            ),
+            True,
+        ),
+        (
+            "cloud run traffic percent change",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=lambda resource: (
+                    resource["traffic"][0].update({"percent": 90}),
+                    resource["traffic"][1].update({"percent": 10}),
+                ),
+            ),
+            True,
+        ),
+        (
+            "cloud run backend replace",
+            backend_plan(old_image, new_image, actions=["delete", "create"]),
+            True,
+        ),
+        (
+            "cloud run backend delete",
+            backend_plan(old_image, new_image, actions=["delete"]),
+            True,
+        ),
+        (
+            "cloud run backend create",
+            backend_plan(old_image, new_image, actions=["create"]),
+            True,
+        ),
+        (
+            "cloud run mutable tag",
+            backend_plan(old_image, f"asia-east2-docker.pkg.dev/{project}/hkparking/server:dest-ea9a7d6"),
+            True,
+        ),
+        (
+            "cloud run tag-only digest",
+            backend_plan(
+                old_image,
+                f"asia-east2-docker.pkg.dev/{project}/hkparking/server:sha256:{new_digest}",
+            ),
+            True,
+        ),
+        (
+            "cloud run ingest image",
+            backend_plan(
+                old_image,
+                f"asia-east2-docker.pkg.dev/{project}/hkparking/ingest@sha256:{new_digest}",
+            ),
+            True,
+        ),
+        (
+            "cloud run pin with unknown field",
+            backend_plan(
+                old_image,
+                new_image,
+                after_unknown={"latest_ready_revision": True},
+            ),
+            True,
+        ),
+        (
+            "cloud run pin with sensitive change",
+            backend_plan(
+                old_image,
+                new_image,
+                before_sensitive={"template": [{"containers": [{"env": [{"value": False}]}]}]},
+                after_sensitive={"template": [{"containers": [{"env": [{"value": True}]}]}]},
+            ),
+            True,
+        ),
+        (
+            "cloud run digest missing from registry",
+            backend_plan(old_image, new_image),
+            True,
+        ),
     ]
+    # Self-test runs before WIF auth, so it must not call Artifact Registry.
+    # The real plan path leaves digest_lookup unset and fail-closes on gcloud.
+    digest_present: Callable[[str], str | None] = lambda _image: None
+
+    def digest_missing(_image: str) -> str | None:
+        return f"digest sha256:{new_digest} is not in Artifact Registry hkparking; failing closed"
+
     failed = 0
+    parser_cases = [
+        ("gcloud digest present", _digest_failure_from_gcloud(f"sha256:{new_digest}", 0, f"sha256:{new_digest}\n", ""), None),
+        (
+            "gcloud digest absent",
+            _digest_failure_from_gcloud(f"sha256:{new_digest}", 1, "", "ERROR: NOT_FOUND: Requested entity was not found."),
+            "not in Artifact Registry",
+        ),
+        (
+            "gcloud digest denied",
+            _digest_failure_from_gcloud(f"sha256:{new_digest}", 1, "", "ERROR: PERMISSION_DENIED: caller does not have permission"),
+            "does not grant new IAM",
+        ),
+        (
+            "gcloud digest unconfirmed",
+            _digest_failure_from_gcloud(f"sha256:{new_digest}", 1, "", "ERROR: transport closed"),
+            "could not confirm",
+        ),
+    ]
+    for name, got, expect_snippet in parser_cases:
+        if expect_snippet is None:
+            ok = got is None
+        else:
+            ok = isinstance(got, str) and expect_snippet in got
+        if not ok:
+            print(f"SELF-TEST FAIL: {name}: got {got!r}", file=sys.stderr)
+            failed += 1
+        else:
+            print(f"SELF-TEST OK: {name}")
+
     for name, plan, expect_fail in cases:
-        failures = evaluate(plan)
+        lookup = digest_missing if name == "cloud run digest missing from registry" else digest_present
+        failures = evaluate(plan, digest_lookup=lookup)
         got_fail = bool(failures)
         if got_fail != expect_fail:
             print(f"SELF-TEST FAIL: {name}: expected fail={expect_fail}, got {failures}", file=sys.stderr)
