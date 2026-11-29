@@ -53,14 +53,14 @@ backend_secret_reload_ts  = "1795798559"
 
 有人**故意**改咗現況（例如換咗擷取映像、或者改咗 Cloud Run 範本上嘅 `SECRET_RELOAD_TS`），要同一張 pull request 或者隨即更新 `ci/terraform-ci.tfvars`，並喺說明寫明日期同原因。呢份檔唔係可以盲目前 apply 嘅許可；每次正式 apply 前都要再跑一次計劃確認。
 
-後端服務映像用 `variables.tf` 嘅 `backend_image_digest` 釘住 Artifact Registry `hkparking` 入面嘅 `server` 映像，形式係 `asia-east2-docker.pkg.dev/<project>/hkparking/server@sha256:<64位小寫十六進制>`。官方更新路徑係：先 build 並 push 一張映像入已經存在嘅 `hkparking`，再用 pull request 只改呢個 digest，之後先經官方 apply。另一條分開嘅路徑係：新 revision 已經 Ready 之後，先用另一張 pull request 只改 `backend_traffic_revision`，把流量指去嗰個 revision。呢兩種變更唔可以同一張 pull request。合併檢查 `ci/check-terraform-plan.py` 容許 `google_cloud_run_v2_service.backend` 嘅就地 update，但只限下面兩種之一。
+後端服務映像用 `variables.tf` 嘅 `backend_image_digest` 釘住 Artifact Registry `hkparking` 入面嘅 `server` 映像，形式係 `asia-east2-docker.pkg.dev/<project>/hkparking/server@sha256:<64位小寫十六進制>`。官方更新路徑有三條，而且要分開。第一條：先 build 並 push 一張映像入已經存在嘅 `hkparking`，再用 pull request 只改呢個 digest，之後先經官方 apply。第二條：新 revision 已經 Ready 之後，先用另一張 pull request 只改 `backend_traffic_revision`，把流量指去嗰個 revision。第三條：只用另一張 pull request 改官方 Cloud Run 旋鈕，即 `backend_secret_reload_ts`（環境變數 `SECRET_RELOAD_TS` 嘅值）、`backend_snapshot_on_demand_refresh_enabled`、`backend_capacity_bootstrap_enabled`、`backend_max_concurrency` 入面一項或者多項。呢三條唔可以同一張 pull request，亦唔可以同一份計劃。合併檢查 `ci/check-terraform-plan.py` 容許 `google_cloud_run_v2_service.backend` 嘅就地 update，但只限下面三種之一。
 
 只改映像 digest（pin-only）要全部成立：
 
 - 動作只係 `update`（唔係 delete、create 或 replace）
 - 計劃前後比較入面，唯一已設定變更係容器映像。計算／輸出欄位未知，或者因為新修訂而被重新計算，唔算額外變更
 - `traffic` 同修訂目標唔變（revision、percent、tag、分配類型）
-- 冇其他 Cloud Run 服務或 template 設定變更，包括環境變數（例如 `SECRET_RELOAD_TS`）、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe
+- 冇其他 Cloud Run 服務或 template 設定變更，包括環境變數（例如 `SECRET_RELOAD_TS`）、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe。官方旋鈕要走下面嘅 knob-only，唔可以同呢次 digest 一齊改
 - 變更後嘅映像必須係上面嗰種 digest pin。可變 tag、只得 tag 嘅參考（包括 `server:sha256:…`）、以及 `hkparking/server` 以外嘅映像（包括 ingest 映像）都唔通過
 
 只改 traffic 指向嘅 revision 名（traffic-revision-only）要全部成立。官方 Terraform 用同一個 `backend_traffic_revision` 填 100% 同 0% tag 兩個 traffic block，所以兩個 block 都只係把 revision 名改成同一個新 revision，先至係容許情況：
@@ -69,13 +69,23 @@ backend_secret_reload_ts  = "1795798559"
 - 容器映像唔變，亦唔可以同一次變更
 - 每個 traffic block 嘅 percent、tag 唔變（官方 tag 仍然係 `cand`）。分配類型仍然係 `TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION`，唔容許改去 `LATEST`
 - 變更之後，每個 traffic block 都指向同一個 revision 名。檢查唔會把某一個 revision 名寫死成唯一允許目標
-- 冇其他 Cloud Run 服務或 template 設定變更，包括環境變數、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe
+- 冇其他 Cloud Run 服務或 template 設定變更，包括環境變數、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe。官方旋鈕要走下面嘅 knob-only，唔可以同呢次 traffic 一齊改
 - 計算／輸出欄位（例如 `latest_ready_revision`）可以未知或者被重新計算，同 pin-only 一樣
 - 變更後每個 traffic block 點名嘅 revision，都要經只讀查詢確認已經存在而且 Ready。查詢唔到、revision 唔存在、或者未 Ready，檢查失敗關閉
 
-檢查比較 Terraform JSON 嘅 before 同 after。兩種容許更新都可以同時有 Cloud Run 計算／輸出欄位變成未知，或者被重新計算。呢啲唔係服務設定，包括 `latest_ready_revision`、`latest_created_revision`、`etag`、`generation`、`conditions`、`create_time`、`update_time`、`observed_generation`、`reconciling`、`terminal_condition`、`uri`／`urls`、`traffic_statuses`，以及 template 上自動產生嘅 revision 名。容器 `image` 本身未知就唔通過。任何已設定欄位未知都唔通過，包括 traffic、環境變數、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe，同埋呢啲欄位嘅 sensitive 標記。
+只改官方旋鈕（knob-only）要全部成立。可以同時改下面一項或者多項，但唔可以有其他已設定變更，亦唔可以同 pin-only 或者 traffic-revision-only 放喺同一份計劃：
 
-計劃身份 `fyp-terraform-plan` 已經有專案 `roles/viewer`（見 [WIF_SETUP.md](WIF_SETUP.md)）。呢個角色包含 `artifactregistry.dockerimages.get`，亦可以 describe Cloud Run revision（`run.revisions.get`）。合併檢查喺只讀計劃之後：pin-only 用呢個身份跑 `gcloud artifacts docker images describe`，確認該 digest 已經存在於 `hkparking`；traffic-revision-only 用 `gcloud run revisions describe`，地區用計劃入面個服務嘅 location，確認每個目標 revision 已經存在而且 Ready。查詢成功先至算通過。digest 唔存在、revision 唔存在或未 Ready、權限被拒、或者查詢失敗（包括跑唔到 gcloud，或者計劃冇有效 location），檢查失敗關閉。呢項唔擴 IAM，亦唔改計劃身份。`--self-test` 可以注入假查詢，唔會打 Artifact Registry 或 Cloud Run；真正嘅 pull request 計劃檢查先會查。
+- 動作只係 `update`（唔係 delete、create 或 replace）
+- 容器映像唔變。每個 traffic block 嘅 revision、percent、tag、分配類型都唔變
+- 只可以改呢四項對應嘅已設定值：環境變數 `SECRET_RELOAD_TS` 嘅值（`backend_secret_reload_ts`）、環境變數 `SNAPSHOT_ON_DEMAND_REFRESH_ENABLED` 嘅值（`backend_snapshot_on_demand_refresh_enabled`）、環境變數 `CAPACITY_BOOTSTRAP_ENABLED` 嘅值（`backend_capacity_bootstrap_enabled`）、template 嘅 `max_instance_request_concurrency`（`backend_max_concurrency`）
+- 環境變數要仍然叫同一個名。唔可以改名、加環境變數、刪環境變數，或者改其他環境變數同密鑰
+- 唔可以改 CPU、記憶體、`cpu_idle`、ingress、縮放（min／max instances）、VPC、probe，或者其他 Cloud Run 服務或 template 設定
+- 計算／輸出欄位（例如 `latest_ready_revision`）可以未知或者被重新計算，同另外兩條路徑一樣。呢四個旋鈕本身如果未知，就唔通過
+- 呢條路徑唔查 Artifact Registry，亦唔查 revision 係咪 Ready。一旦夾雜映像、traffic，或者其他設定，檢查失敗關閉
+
+檢查比較 Terraform JSON 嘅 before 同 after。三種容許更新都可以同時有 Cloud Run 計算／輸出欄位變成未知，或者被重新計算。呢啲唔係服務設定，包括 `latest_ready_revision`、`latest_created_revision`、`etag`、`generation`、`conditions`、`create_time`、`update_time`、`observed_generation`、`reconciling`、`terminal_condition`、`uri`／`urls`、`traffic_statuses`，以及 template 上自動產生嘅 revision 名。容器 `image` 本身未知就唔通過。任何已設定欄位未知都唔通過，包括 traffic、環境變數、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe，同埋呢啲欄位嘅 sensitive 標記。官方旋鈕都係已設定欄位：值可以改，但未知就唔通過。
+
+計劃身份 `fyp-terraform-plan` 已經有專案 `roles/viewer`（見 [WIF_SETUP.md](WIF_SETUP.md)）。呢個角色包含 `artifactregistry.dockerimages.get`，亦可以 describe Cloud Run revision（`run.revisions.get`）。合併檢查喺只讀計劃之後：pin-only 用呢個身份跑 `gcloud artifacts docker images describe`，確認該 digest 已經存在於 `hkparking`；traffic-revision-only 用 `gcloud run revisions describe`，地區用計劃入面個服務嘅 location，確認每個目標 revision 已經存在而且 Ready。查詢成功先至算通過。digest 唔存在、revision 唔存在或未 Ready、權限被拒、或者查詢失敗（包括跑唔到 gcloud，或者計劃冇有效 location），檢查失敗關閉。呢項唔擴 IAM，亦唔改計劃身份。knob-only 唔跑呢啲查詢。`--self-test` 可以注入假查詢，唔會打 Artifact Registry 或 Cloud Run；真正嘅 pull request 計劃檢查先會查。
 
 ### 計劃要直接失敗嘅情況
 
@@ -84,7 +94,7 @@ backend_secret_reload_ts  = "1795798559"
 - 計劃要銷毀或重建兩條 Secret Manager 密鑰外殼、或者 `hkparking` 映像庫
 - 計劃要銷毀資料擷取工作、兩個排程、擷取／排程服務帳戶，或擷取寫入儲存桶嘅權限（通常代表漏咗 `ingestion_enabled = true` 或者擷取映像釘錯）
 - 出現未喺拉請求說明清楚嘅刪除
-- 計劃銷毀、取代或新建 Cloud Run 正式服務；改 traffic 百分比或 tag；改分配類型（包括改去 `LATEST`）；幾個 traffic block 指向唔同 revision；映像同 traffic 一齊改；映像連同任何其他 Cloud Run 服務或 template 設定一齊改；容器映像未知，或者 traffic、環境變數、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe 等已設定欄位未知或有變；變更後嘅映像唔係 `asia-east2-docker.pkg.dev/<project>/hkparking/server@sha256:<hex>`（可變 tag、tag-only 或 ingest 映像）；該 digest 未能喺 `hkparking` 只讀確認存在；或者 traffic 只改 revision 名，但目標 revision 唔存在、未 Ready、或查詢未能確認。只改官方 server 映像 digest（上面嘅 pin-only 條件全部成立），或者只把每個 traffic block 嘅 revision 名改去同一個已經 Ready 嘅 revision（上面嘅 traffic-revision-only 條件全部成立），先至可以通過。計算／輸出欄位未知或被重新計算，唔使因此失敗
+- 計劃銷毀、取代或新建 Cloud Run 正式服務；改 traffic 百分比或 tag；改分配類型（包括改去 `LATEST`）；幾個 traffic block 指向唔同 revision；映像同 traffic 一齊改；映像同官方旋鈕一齊改；traffic revision 同官方旋鈕一齊改；映像連同任何其他 Cloud Run 服務或 template 設定一齊改；容器映像未知，或者 traffic、環境變數、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe 等已設定欄位未知；除咗下面三條孤立路徑之外，呢啲已設定欄位有變都要失敗，包括其他環境變數、密鑰、CPU、記憶體、`cpu_idle`、ingress、min／max instances。變更後嘅映像唔係 `asia-east2-docker.pkg.dev/<project>/hkparking/server@sha256:<hex>`（可變 tag、tag-only 或 ingest 映像）；該 digest 未能喺 `hkparking` 只讀確認存在；或者 traffic 只改 revision 名，但目標 revision 唔存在、未 Ready、或查詢未能確認。只可以通過下面三條其中一條，而且唔可以同一份計劃夾雜多於一條：只改官方 server 映像 digest（上面嘅 pin-only 條件全部成立）；只把每個 traffic block 嘅 revision 名改去同一個已經 Ready 嘅 revision（上面嘅 traffic-revision-only 條件全部成立）；或者只改官方旋鈕（上面嘅 knob-only 條件全部成立）。計算／輸出欄位未知或被重新計算，唔使因此失敗
 - 今次改咗 Terraform／雲端設定，但計劃因為權限或設定問題跑唔成（失敗關閉，唔可以當跳過）
 - 計劃授予 apply 或 plan 身份密鑰內容讀取（包括 `roles/secretmanager.secretAccessor`），把密鑰讀取放到專案層級，放寬自訂角色去包含 `secretmanager.versions.access`，或者備份桶 `total-velocity-507606-q2-secret-backups` 出現允許範圍以外嘅桶層授權。允許範圍只有兩項：備份執行帳戶嘅 `roles/storage.objectCreator`，同已經生效嘅兩位 `user:`（`user:chowenochcyn@gmail.com`、`user:goo123123jimmy@gmail.com`）嘅桶層 `roles/storage.objectViewer`。仍然要失敗：桶上有專案 Owner／Editor／Viewer、plan／apply／應用程式服務帳戶有物件 get、list 或 create、用 `google_storage_bucket_iam_policy` 覆蓋成個桶、放寬自訂角色，或者銷毀備份桶、工作或排程。舊嘅整桶政策可以以 forget（`destroy = false`）脫離 state；呢個唔係 delete，亦唔會清走 live 政策
 - 計劃銷毀密鑰備份桶、備份工作、排程或相關權限。任何 delete 本來已經失敗關閉；兩條密鑰外殼同 `hkparking` 映像庫嘅保護維持不變
@@ -107,10 +117,13 @@ CI **唔會**執行 `terraform apply`。
 
 ## 5. AI 審查（第一版稍後加，規則先定）
 
-AI 喺 Terraform 計劃出嚟之後、合併進 `main` 之前閱讀拉請求同計劃。第一版以拉請求上嘅審查意見為主：
+AI 喺 Terraform 計劃出嚟之後、合併進 `main` 之前閱讀拉請求同計劃。第一版以拉請求上嘅審查意見為主。AI 要先用自己嘅文字解釋呢份計劃改咗邊啲資源、邊啲欄位，再對照第 3 節。唔好再用舊嘅「Cloud Run 正式服務只准改映像 digest」立場否決一條已經寫明嘅孤立路徑。
 
-- 要拆資料擷取、郁到密鑰外殼或映像庫、或者除咗第 3 節容許嘅官方 server digest pin 同 traffic-revision-only 之外會改 traffic、銷毀或取代正式服務、或者連同其他 Cloud Run 設定一齊改映像：可以阻擋合併
-- 用字、風格、同非安全嘅建議：只出意見，唔卡住合併
+- 計劃解釋清楚，而且只係第 3 節其中一條孤立官方路徑：接受。三條係（1）官方 server digest pin、（2）traffic-revision-only，把每個 traffic block 指去同一個已經 Ready 嘅 revision、（3）knob-only，只改 `backend_secret_reload_ts`（環境變數 `SECRET_RELOAD_TS` 嘅值）、`backend_snapshot_on_demand_refresh_enabled`、`backend_capacity_bootstrap_enabled`、`backend_max_concurrency` 入面一項或者多項。三條要分開，唔可以同一張 pull request，亦唔可以同一份計劃。
+- 機械檢查容許咗某一條路徑，但拉請求冇解釋點解要改，或者解釋同計劃唔符：阻擋合併。容許唔等於唔使理由。
+- 同一份計劃夾雜多於一條路徑，或者改咗該條路徑以外嘅設定：阻擋合併。包括映像同 traffic 一齊改、旋鈕同映像或者 traffic 一齊改、改 traffic 百分比或 tag、改分配類型（包括改去 `LATEST`）、幾個 traffic block 指向唔同 revision、改 CPU、記憶體、`cpu_idle`、ingress、min／max instances、其他環境變數、密鑰、VPC、probe，以及銷毀、取代或新建正式服務。
+- 要拆資料擷取、郁到密鑰外殼或映像庫、或者任何 delete／replace：阻擋合併。Delete 唔會因為拉請求有描述就通過；檢查對任何 delete 都失敗關閉。
+- 用字、風格、同非安全嘅建議：只出意見，唔卡住合併。
 
 Apply 之後如果再做一次檢查，只係事後預警，唔能自動撤回已經套用嘅改動。示範用、暫時接受但未完成嘅紀錄，以拉請求為準。
 

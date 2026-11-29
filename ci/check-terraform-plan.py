@@ -4,7 +4,8 @@
 This script never applies a plan. It only inspects `terraform show -json` output.
 The pull-request terraform job runs it after a read-only plan; it does not apply.
 
-An in-place update of google_cloud_run_v2_service.backend is allowed in two cases.
+An in-place update of google_cloud_run_v2_service.backend is allowed in three
+isolated cases. A plan that mixes two of them still fails.
 
 Pin-only: the sole configured change is the container image, that image is a known
 digest-pinned hkparking/server reference, traffic is unchanged, and no other
@@ -18,10 +19,18 @@ to LATEST is rejected. The container image and every other Cloud Run setting sta
 unchanged. The real plan check describes every target revision and fails closed
 unless that revision already exists and is Ready. No revision name is hard-coded.
 
+Knobs: the sole configured changes are one or more official Cloud Run knobs, and
+nothing else. The knobs are the SECRET_RELOAD_TS env value
+(backend_secret_reload_ts), the SNAPSHOT_ON_DEMAND_REFRESH_ENABLED env value
+(backend_snapshot_on_demand_refresh_enabled), the CAPACITY_BOOTSTRAP_ENABLED env
+value (backend_capacity_bootstrap_enabled), and template
+max_instance_request_concurrency (backend_max_concurrency). The container image,
+traffic, and every other setting stay unchanged. This path does not call gcloud.
+
 Computed outputs such as latest_ready_revision may be unknown or refreshed on
-either path. The plan identity already has project roles/viewer, which includes
-artifactregistry.dockerimages.get and run.revisions.get. This script does not
-grant IAM.
+any of the three paths. The plan identity already has project roles/viewer, which
+includes artifactregistry.dockerimages.get and run.revisions.get. This script does
+not grant IAM.
 
 It also rejects plans that let the official apply or plan identity read secret
 versions, or that open the secret-backup bucket beyond the backup job's
@@ -95,6 +104,8 @@ _IMAGE_UNKNOWN_PREFIX = re.compile(
 # Optional+Computed config (ingress, scaling, probes, resources, env, and traffic
 # percent/tag/type) is intentionally absent: unknown or changed values there still
 # fail. A traffic revision name may change only on the traffic-revision-only path.
+# Official knob values may change only on the knob path. An unknown knob value
+# still fails, and the three allow paths cannot be mixed.
 _COMPUTED_OUTPUT_ROOTS = frozenset(
     {
         "id",
@@ -121,6 +132,18 @@ _COMPUTED_OUTPUT_ROOTS = frozenset(
         "urls",
     }
 )
+# Official Cloud Run knobs. Any other env name, an env rename, or another template
+# setting is not a knob. Env knobs are identified by name, not by list index.
+_KNOB_ENV_NAMES = frozenset(
+    {
+        "SECRET_RELOAD_TS",
+        "SNAPSHOT_ON_DEMAND_REFRESH_ENABLED",
+        "CAPACITY_BOOTSTRAP_ENABLED",
+    }
+)
+_TEMPLATE_PREFIX = r"template(?:\[\d+\])?(?:\.template(?:\[\d+\])?)?"
+_CONCURRENCY_PATH = re.compile(rf"^{_TEMPLATE_PREFIX}\.max_instance_request_concurrency$")
+_ENV_VALUE_PATH = re.compile(rf"^{_TEMPLATE_PREFIX}\.containers\[\d+\]\.env\[\d+\]\.value$")
 
 BACKUP_BUCKET_NAME = "total-velocity-507606-q2-secret-backups"
 APPLY_SA_TOKEN = "fyp-terraform-apply@"
@@ -605,6 +628,52 @@ def _confirm_revision_ready(
     return None
 
 
+def _path_value(resource: Any, path: str) -> Any:
+    """Walk a Terraform JSON path. A missing key or index returns None."""
+    current = resource
+    for raw in path.split("."):
+        if not raw:
+            return None
+        key, sep, index_text = raw.partition("[")
+        if not isinstance(current, dict) or key not in current:
+            return None
+        current = current[key]
+        if not sep:
+            continue
+        if not index_text.endswith("]"):
+            return None
+        try:
+            index = int(index_text[:-1])
+        except ValueError:
+            return None
+        if not isinstance(current, list) or index < 0 or index >= len(current):
+            return None
+        current = current[index]
+    return current
+
+
+def _is_official_knob_change(path: str, before: Any, after: Any, new: Any) -> bool:
+    """True when this diff is only an official knob value.
+
+    Concurrency must be template max_instance_request_concurrency, and the after
+    value must be an integer. An env diff counts only when both sides still name
+    the same official env and the changed field is that env's string value.
+    """
+    if _CONCURRENCY_PATH.fullmatch(path):
+        return isinstance(new, int) and not isinstance(new, bool)
+    if _ENV_VALUE_PATH.fullmatch(path) is None or not isinstance(new, str):
+        return False
+    env_path = path[: -len(".value")]
+    before_env = _path_value(before, env_path)
+    after_env = _path_value(after, env_path)
+    if not isinstance(before_env, dict) or not isinstance(after_env, dict):
+        return False
+    name = after_env.get("name")
+    if not isinstance(name, str) or name not in _KNOB_ENV_NAMES:
+        return False
+    return before_env.get("name") == name
+
+
 def _backend_rejection(
     address: str,
     actions: list[str],
@@ -628,7 +697,11 @@ def _backend_rejection(
     if "update" in actions or "create" in actions:
         reasons.append(
             "only an in-place hkparking/server sha256 digest pin, "
-            "or a traffic retarget onto one existing Ready revision, is allowed"
+            "a traffic retarget onto one existing Ready revision, "
+            "or an isolated official knob update "
+            "(SECRET_RELOAD_TS, SNAPSHOT_ON_DEMAND_REFRESH_ENABLED, "
+            "CAPACITY_BOOTSTRAP_ENABLED, max_instance_request_concurrency) "
+            "is allowed"
         )
     return f"{address}: " + "; ".join(reasons) + "."
 
@@ -640,7 +713,7 @@ def _backend_service_failure(
 ) -> str | None:
     """Return a failure for a backend service change, or None when it is allowed.
 
-    Allowed only for actions == ["update"], and only for one of:
+    Allowed only for actions == ["update"], and only for one isolated path:
 
     - Pin-only: the only configured difference is one container image, that image
       is a known digest-pinned hkparking/server reference, traffic and every other
@@ -651,8 +724,13 @@ def _backend_service_failure(
       tag, and allocation type stay unchanged (type stays
       TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION), and the revision lookup confirms
       that revision exists and is Ready.
+    - Knobs: the only configured differences are one or more of SECRET_RELOAD_TS,
+      SNAPSHOT_ON_DEMAND_REFRESH_ENABLED, CAPACITY_BOOTSTRAP_ENABLED env values,
+      and template max_instance_request_concurrency. Image, traffic, and every
+      other setting stay unchanged. This path does not call gcloud.
 
-    Computed outputs such as latest_ready_revision may be unknown or refreshed.
+    Mixing two paths fails closed. Computed outputs such as latest_ready_revision
+    may be unknown or refreshed.
     """
     address = str(change.get("address") or CLOUD_RUN_BACKEND)
     actions = _actions(change)
@@ -674,28 +752,31 @@ def _backend_service_failure(
     diffs = _diff_entries(before, after)
     image_diffs = []
     revision_diffs = []
+    knob_diffs = []
     other = []
     for entry in diffs:
-        path = entry[0]
+        path, _old, new = entry
         if _is_computed_output_path(path):
             continue
         if _IMAGE_PATH.fullmatch(path):
             image_diffs.append(entry)
         elif _TRAFFIC_REVISION_PATH.fullmatch(path):
             revision_diffs.append(entry)
+        elif _is_official_knob_change(path, before, after, new):
+            knob_diffs.append(entry)
         else:
             other.append(entry)
-    if not other and len(image_diffs) == 1 and not revision_diffs:
-        pin_failure = _image_pin_failure(address, image_diffs[0], after, digest_lookup)
-        return pin_failure
-    if not other and not image_diffs and revision_diffs:
+    configured = other + image_diffs + revision_diffs + knob_diffs
+    if not other and not knob_diffs and len(image_diffs) == 1 and not revision_diffs:
+        return _image_pin_failure(address, image_diffs[0], after, digest_lookup)
+    if not other and not knob_diffs and not image_diffs and revision_diffs:
         target = _revision_retarget_target(before, after)
         if target is None:
             return _backend_rejection(address, actions, before, after, revision_diffs)
         return _confirm_revision_ready(address, target, after, revision_lookup)
-    return _backend_rejection(
-        address, actions, before, after, other or image_diffs or revision_diffs or diffs
-    )
+    if not other and not image_diffs and not revision_diffs and knob_diffs:
+        return None
+    return _backend_rejection(address, actions, before, after, configured or diffs)
 
 
 def _image_pin_failure(
@@ -1033,6 +1114,21 @@ def _self_test() -> int:
                             "env": [
                                 {"name": "PROJECT_ID", "value": project},
                                 {"name": "SECRET_RELOAD_TS", "value": "1795798559"},
+                                {"name": "SNAPSHOT_ON_DEMAND_REFRESH_ENABLED", "value": "true"},
+                                {"name": "CAPACITY_BOOTSTRAP_ENABLED", "value": "true"},
+                                {
+                                    "name": "INTERNAL_API_KEY",
+                                    "value_source": [
+                                        {
+                                            "secret_key_ref": [
+                                                {
+                                                    "secret": "hkparking-internal-api-key",
+                                                    "version": "latest",
+                                                }
+                                            ]
+                                        }
+                                    ],
+                                },
                             ],
                             "resources": [
                                 {"cpu_idle": False, "limits": {"cpu": "2", "memory": "2Gi"}}
@@ -1142,6 +1238,86 @@ def _self_test() -> int:
         for block in resource["traffic"]:
             block["type"] = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
             block["revision"] = None
+
+    def _env_item(resource: dict[str, Any], env_name: str) -> dict[str, Any]:
+        for item in resource["template"][0]["containers"][0]["env"]:
+            if item.get("name") == env_name:
+                return item
+        raise KeyError(env_name)
+
+    def _secret_reload(resource: dict[str, Any]) -> None:
+        _env_item(resource, "SECRET_RELOAD_TS")["value"] = "1800000000"
+
+    def _snapshot_flag(resource: dict[str, Any]) -> None:
+        _env_item(resource, "SNAPSHOT_ON_DEMAND_REFRESH_ENABLED")["value"] = "false"
+
+    def _capacity_flag(resource: dict[str, Any]) -> None:
+        _env_item(resource, "CAPACITY_BOOTSTRAP_ENABLED")["value"] = "false"
+
+    def _concurrency(resource: dict[str, Any]) -> None:
+        resource["template"][0]["max_instance_request_concurrency"] = 80
+
+    def _knobs(resource: dict[str, Any]) -> None:
+        _secret_reload(resource)
+        _snapshot_flag(resource)
+        _capacity_flag(resource)
+        _concurrency(resource)
+
+    def _project_env(resource: dict[str, Any]) -> None:
+        _env_item(resource, "PROJECT_ID")["value"] = "other-project"
+
+    def _secret_version(resource: dict[str, Any]) -> None:
+        secret_ref = _env_item(resource, "INTERNAL_API_KEY")["value_source"][0]["secret_key_ref"][0]
+        secret_ref["version"] = "2"
+
+    def _cpu_idle(resource: dict[str, Any]) -> None:
+        resource["template"][0]["containers"][0]["resources"][0]["cpu_idle"] = True
+
+    def _memory(resource: dict[str, Any]) -> None:
+        resource["template"][0]["containers"][0]["resources"][0]["limits"]["memory"] = "4Gi"
+
+    def _cpu(resource: dict[str, Any]) -> None:
+        resource["template"][0]["containers"][0]["resources"][0]["limits"]["cpu"] = "4"
+
+    def _min_instances(resource: dict[str, Any]) -> None:
+        resource["template"][0]["scaling"][0]["min_instance_count"] = 1
+
+    def _max_instances(resource: dict[str, Any]) -> None:
+        resource["template"][0]["scaling"][0]["max_instance_count"] = 20
+
+    def _rename_reload(resource: dict[str, Any]) -> None:
+        _env_item(resource, "SECRET_RELOAD_TS")["name"] = "SECRET_RELOAD_TIME"
+
+    def _add_env(resource: dict[str, Any]) -> None:
+        resource["template"][0]["containers"][0]["env"].append({"name": "EXTRA", "value": "1"})
+
+    def _knob_and_retarget(resource: dict[str, Any]) -> None:
+        _concurrency(resource)
+        _retarget(resource)
+
+    def _knob_and_project(resource: dict[str, Any]) -> None:
+        _secret_reload(resource)
+        _project_env(resource)
+
+    def _knob_and_secret(resource: dict[str, Any]) -> None:
+        _secret_reload(resource)
+        _secret_version(resource)
+
+    def _knob_and_ingress(resource: dict[str, Any]) -> None:
+        _concurrency(resource)
+        resource["ingress"] = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+
+    def _knob_and_percent(resource: dict[str, Any]) -> None:
+        _secret_reload(resource)
+        resource["traffic"][0]["percent"] = 90
+        resource["traffic"][1]["percent"] = 10
+
+    def _knob_and_cpu_idle(resource: dict[str, Any]) -> None:
+        _concurrency(resource)
+        _cpu_idle(resource)
+
+    def _string_concurrency(resource: dict[str, Any]) -> None:
+        resource["template"][0]["max_instance_request_concurrency"] = "80"
 
     traffic_only = backend_plan(old_image, old_image, mutate_after=_retarget)
     computed_unknown = {
@@ -2047,6 +2223,172 @@ def _self_test() -> int:
             backend_plan(old_image, new_image),
             True,
         ),
+        ("cloud run knob secret reload", backend_plan(old_image, old_image, mutate_after=_secret_reload), False),
+        ("cloud run knob snapshot flag", backend_plan(old_image, old_image, mutate_after=_snapshot_flag), False),
+        ("cloud run knob capacity flag", backend_plan(old_image, old_image, mutate_after=_capacity_flag), False),
+        ("cloud run knob max concurrency", backend_plan(old_image, old_image, mutate_after=_concurrency), False),
+        ("cloud run knobs together", backend_plan(old_image, old_image, mutate_after=_knobs), False),
+        (
+            "cloud run knobs with unknown computed outputs",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_before=lambda resource: _stamp_computed_outputs(
+                    resource, "backend-ai-service-00008-vef"
+                ),
+                mutate_after=lambda resource: (
+                    _knobs(resource),
+                    _stamp_computed_outputs(resource, None),
+                ),
+                after_unknown=computed_unknown,
+            ),
+            False,
+        ),
+        (
+            "cloud run knob concurrency dict template",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_cloud_run_v2_service.backend",
+                        "change": {
+                            "actions": ["update"],
+                            "before": {
+                                "template": {
+                                    "max_instance_request_concurrency": 160,
+                                    "containers": [{"image": old_image}],
+                                }
+                            },
+                            "after": {
+                                "template": {
+                                    "max_instance_request_concurrency": 80,
+                                    "containers": [{"image": old_image}],
+                                }
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "cloud run knob secret reload dict template",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_cloud_run_v2_service.backend",
+                        "change": {
+                            "actions": ["update"],
+                            "before": {
+                                "template": {
+                                    "containers": [
+                                        {
+                                            "image": old_image,
+                                            "env": [{"name": "SECRET_RELOAD_TS", "value": "1795798559"}],
+                                        }
+                                    ]
+                                }
+                            },
+                            "after": {
+                                "template": {
+                                    "containers": [
+                                        {
+                                            "image": old_image,
+                                            "env": [{"name": "SECRET_RELOAD_TS", "value": "1800000000"}],
+                                        }
+                                    ]
+                                }
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        ("cloud run knob plus image", backend_plan(old_image, new_image, mutate_after=_concurrency), True),
+        ("cloud run knobs plus image", backend_plan(old_image, new_image, mutate_after=_knobs), True),
+        (
+            "cloud run knob plus traffic",
+            backend_plan(old_image, old_image, mutate_after=_knob_and_retarget),
+            True,
+        ),
+        (
+            "cloud run knob plus other env",
+            backend_plan(old_image, old_image, mutate_after=_knob_and_project),
+            True,
+        ),
+        ("cloud run other env only", backend_plan(old_image, old_image, mutate_after=_project_env), True),
+        (
+            "cloud run secret version change",
+            backend_plan(old_image, old_image, mutate_after=_secret_version),
+            True,
+        ),
+        (
+            "cloud run knob plus secret version",
+            backend_plan(old_image, old_image, mutate_after=_knob_and_secret),
+            True,
+        ),
+        ("cloud run cpu idle only", backend_plan(old_image, old_image, mutate_after=_cpu_idle), True),
+        ("cloud run memory only", backend_plan(old_image, old_image, mutate_after=_memory), True),
+        ("cloud run cpu only", backend_plan(old_image, old_image, mutate_after=_cpu), True),
+        (
+            "cloud run min instances only",
+            backend_plan(old_image, old_image, mutate_after=_min_instances),
+            True,
+        ),
+        (
+            "cloud run max instances only",
+            backend_plan(old_image, old_image, mutate_after=_max_instances),
+            True,
+        ),
+        (
+            "cloud run knob plus ingress",
+            backend_plan(old_image, old_image, mutate_after=_knob_and_ingress),
+            True,
+        ),
+        (
+            "cloud run knob env rename",
+            backend_plan(old_image, old_image, mutate_after=_rename_reload),
+            True,
+        ),
+        ("cloud run knob add env", backend_plan(old_image, old_image, mutate_after=_add_env), True),
+        (
+            "cloud run unknown knob value",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=_secret_reload,
+                after_unknown={
+                    "template": [{"containers": [{"env": [{}, {"value": True}]}]}]
+                },
+            ),
+            True,
+        ),
+        (
+            "cloud run knob sensitive change",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=_secret_reload,
+                before_sensitive={"template": [{"containers": [{"env": [{}, {"value": False}]}]}]},
+                after_sensitive={"template": [{"containers": [{"env": [{}, {"value": True}]}]}]},
+            ),
+            True,
+        ),
+        (
+            "cloud run knob plus traffic percent",
+            backend_plan(old_image, old_image, mutate_after=_knob_and_percent),
+            True,
+        ),
+        (
+            "cloud run knob plus cpu idle",
+            backend_plan(old_image, old_image, mutate_after=_knob_and_cpu_idle),
+            True,
+        ),
+        (
+            "cloud run knob non-string concurrency",
+            backend_plan(old_image, old_image, mutate_after=_string_concurrency),
+            True,
+        ),
     ]
     # Self-test runs before WIF auth, so it must not call Artifact Registry or Cloud Run.
     # The real plan path leaves both lookups unset and fail-closes on gcloud.
@@ -2086,6 +2428,7 @@ def _self_test() -> int:
         "cloud run traffic revision plus ingress",
         "cloud run traffic split revisions",
         "cloud run traffic revision catch-up",
+        "cloud run knob plus traffic",
     }
     traffic_only_cases = {
         "cloud run traffic revision only",
@@ -2093,6 +2436,16 @@ def _self_test() -> int:
         "cloud run traffic revision not ready",
         "cloud run traffic revision missing",
         "cloud run traffic revision unconfirmed",
+    }
+    knob_only_cases = {
+        "cloud run knob secret reload",
+        "cloud run knob snapshot flag",
+        "cloud run knob capacity flag",
+        "cloud run knob max concurrency",
+        "cloud run knobs together",
+        "cloud run knobs with unknown computed outputs",
+        "cloud run knob concurrency dict template",
+        "cloud run knob secret reload dict template",
     }
     revision_snippets = {
         "cloud run traffic revision not ready": f"revision {new_revision} is not Ready",
@@ -2244,7 +2597,7 @@ def _self_test() -> int:
     for name, plan, expect_fail in cases:
         if name == "cloud run digest missing from registry":
             digest_lookup = digest_missing
-        elif name in traffic_only_cases:
+        elif name in traffic_only_cases or name in knob_only_cases:
             digest_lookup = digest_unexpected
         else:
             digest_lookup = digest_present
