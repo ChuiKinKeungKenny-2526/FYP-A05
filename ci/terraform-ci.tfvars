@@ -12,4 +12,4 @@ ingestion_image            = "asia-east2-docker.pkg.dev/total-velocity-507606-q2
 backend_secret_reload_ts   = "1795798559"
 # Official traffic pin for the next apply (2026-11-29). Same value as variables.tf.
 # Live traffic stays on backend-ai-service-00008-vef until that apply. Tag stays cand.
-backend_traffic_revision   = "backend-ai-service-00009-tfb"
+backend_traffic_revision = "backend-ai-service-00009-tfb"
