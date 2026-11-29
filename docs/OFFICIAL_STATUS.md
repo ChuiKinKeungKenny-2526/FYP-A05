@@ -1,0 +1,51 @@
+# 官方現況同完整度
+
+本文件記錄官方倉庫喺分支 `main` 嘅現況完整度：元件齊唔齊、最後一步做唔做得到。唔係施工說明，亦唔係要把未做嘅功能即刻整完。未標明可以完成嘅項目，唔好當成已經就緒。
+
+統一起點當日有意保留、之後先獨立更新嘅擷取同儲存差距，仍然見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
+
+記錄日期：2026-11-29（香港時間）。本輪冇打 GCP，唔宣稱 Cloud Run 正在跑嘅 revision 已經係 `main` tip。
+
+## 官方基準
+
+- 官方樹係分支 `main`。`完整app` 同 `feature/scheduler` 只作歷史合併來源，唔好再喺舊分支開工。
+- 官方映像 pin 係 `variables.tf` 嘅 `backend_image_digest`（Artifact Registry tag `dest-15aab20`，commit `15aab20`）。`server/main.py` 報告 API 版本 `2.11.0`，呢個字串唔係映像 tag。
+- 官方入口係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。
+- 官方 Terraform pin：`CAPACITY_BOOTSTRAP_ENABLED=true`、`SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true`；runtime service account 同時有 `roles/storage.objectViewer` 同 `roles/storage.objectUser`（`cloud_run.tf` 嘅 `snapshot_runtime_writer_live`）。`config.py` 喺冇環境變數時，按需刷新預設仍然係 false。
+- 把程式推上 GitHub 唔會自動改雲端。官方 `main` 而家仲未有 `.github/workflows` 或 `apply.yml`。
+
+## 元件齊、路徑打通（線上仍未驗）
+
+以下路徑喺官方 `main` 嘅 App 同伺服器源碼已經接好，但未驗 live API，唔可以當成線上通過。
+
+- 推薦：`POST /v1/recommend-and-route`
+- 鎖位：`POST /v1/session/commit` 而家仲帶 `destination_epoch` 同 `idempotency_key`（App 公式 `c{epoch}-{carpark}`）。有 `destination_epoch` 時，成功回應仲有 `contract_version` 2、`lock_id`（`{session_id}:{lock_revision}`）、`lock_revision`、`destination_epoch`、`replayed`
+- 釋放：v2 終結釋放要帶 `lock_revision`；`DESTINATION_CHANGED` 要 `new_destination_epoch`。成功回應有 `ratable=false`、`released`、`result`，冇 `lock_id`
+- 司機確認泊妥：走 Dart `TodayTripSync` → `POST /v1/sync/outbox`（`DRIVER_CONFIRMED`）。舊 overlay `getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用
+- 今日行程：讀本機 Dart `TodayTripStore`；後端不設行程查詢端點
+- 行程反饋（App 路徑）：確認同步要明確成功先送；body 只係 `{session_id, trip_timestamp, feedback:{rating_tag, perk_status_tag, perk_notes}}`；反饋冇自動補送。伺服器側檢查見下一節，唔好同映像 pin 混為一談
+
+## 程式有，但官方 pin 或入口未齊
+
+- 行程反饋檢查：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。唔好宣稱正在跑嘅 revision 已經有呢兩項。
+- 眾包黃旗（`POST /v1/feedback/crowd-report`）：API 有來源 IP 分組同雙來源排序封頂邏輯，但要求 `X-Load-Balancer-Client-IP`。官方入口冇負載平衡器，喺官方入口呼叫會因為缺呢個頭而失敗。App 而家亦未送呢條。最後一步做唔到。
+
+## 未整好，所以最後一步做唔到
+
+- 官方入口冇 Cloud Armor 或同等邊緣限流。客戶端收到 429 時會等候後只重試一次，呢個只係客戶端行為。
+- 行程反饋冇香港時間午夜截止；body 亦冇 `target_carpark_id`。
+- 已講定嘅擷取排程仍未套用。而家係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘；之前講定嘅係繁忙時段每 5 分鐘、夜間每 1 小時、其餘每 15 分鐘。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
+- 儲存桶生命週期只覆蓋 `history/`。`raw/td_carpark/` 同 `raw/td_meters/` 而家冇生命週期，會一直堆積。
+- 原文欄位精簡仍待研究。
+- 官方 PR 檢查、WIF、GitHub Environment `gcp-apply` 同 `apply.yml` 都仲未上 `main`。
+- 而家範圍唔包括 history workers、官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
+- 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
+
+## 有咗，但未驗證
+
+- 未驗 live API。模擬器反饋用 debug 測試注入，唔能當成線上通過。
+- Navigation SDK 粵語未驗證。App 自己嘅粵語 TTS 唔可以當 SDK 係粵語。
+- 第三次唔同停車場嘅畫面確認已驗；真機咪「好／唔好」未驗。
+- 未驗：藍牙熄匙先至有「可能已泊入」、橫向、成功空推薦（`parse=ok cards=0`）。
+- Firestore emulator 測試通過，唔等於生產已驗。
+- 本輪冇打 GCP，未覆核正在跑嘅 Cloud Run revision，亦未覆核按需刷新同容量帳旗標喺 live 係咪同官方 pin 一致。
