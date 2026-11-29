@@ -49,7 +49,7 @@
    * 運作邏輯： 一個停車場可以同時俾好多個 Session 鎖位。當系統要計某個車場仲有無位嗰陣，會先去 GCS 嘅 snapshot.json 睇下運輸署話有幾多個位，再去 virtual_locks 用 WHERE carpark_id == 某車場 數下依家有幾多人鎖緊位，兩者相減就係真正剩低嘅車位。
  * active_sessions / virtual_locks ⟷ carpark_capacity（多對一 內嵌關係 — Phase 3c 新設計）
    * 關聯鍵： 主鍵係 carpark_id，而入面有一個 Map 欄位叫 leases.{session_id}，直接將 session_id 同埋鎖位版本號 lock_revision 塞入去。
-   * 運作邏輯： 為咗唔使每次都去 virtual_locks 數手指，新版改由 carpark_capacity 做「總帳簿」。每次有人鎖位或放位，都會喺一個 Transaction 入面同時改 active_sessions、virtual_locks 同埋 carpark_capacity 呢三張表，確保數據 100% 同步。
+   * 運作邏輯： 為咗唔使每次都去 virtual_locks 數手指，新版改由 carpark_capacity 做「總帳簿」。每次有人鎖位或放位，都會喺一個 Transaction 入面同時改 active_sessions、virtual_locks 同埋 carpark_capacity 呢三張表，令三份文件一齊更新或一齊失敗。
  * carpark_pain_points ⟷ reports 子集合（一對多 父子關係）
    * 關聯鍵： reports 直接掛喺 carpark_pain_points/{carpark_id} 下面（即係 carpark_pain_points/{carpark_id}/reports/{session_id}_{time_bucket}）。
    * 運作邏輯： 用家（session_id）去報料話某個停車場排長龍，明細會寫入下層嘅 reports 子表（一個 Session 每 5 分鐘最多產生一條記錄）。API 同時會統計最近 1 個鐘內有幾多個唔同嘅報料來源，將統計結果（例如 crowd_penalty_points 扣分）寫返上老豆張表 carpark_pain_points 度。

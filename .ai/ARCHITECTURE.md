@@ -261,10 +261,10 @@ PERKS_VERIFIED_THRESHOLD=0.8
 |---|---|---|
 | 現場即泊 GPS 水平精度 | ≤ 100m（GPS 不可用或 ＞100m 視作失敗） | 現場即泊、B-1 現場講法 |
 | Cloud Armor 限流 | 約 60 次／60 秒／IP，可調（Terraform 變數 cloud_armor_rate_limit_per_ip_per_minute），超限回 429 | LB 入口 |
-| recommend-and-route 目標延遲 | p95 ＜ 500ms | W-B.1 |
-| API SLA 告警 | p95 連續 5 分鐘 ＞ 500ms 或 5xx 錯誤率 ＞ 5% | Cloud Monitoring |
+| recommend-and-route 延遲 | 歷史設計目標 p95 ＜ 500ms；未量度，唔係現行 SLA | W-B.1 歷史規格 |
+| API 延遲／錯誤告警 | 歷史設計門檻（p95 連續 5 分鐘 ＞ 500ms 或 5xx 錯誤率 ＞ 5%）；官方未裝呢啲告警，唔當現行 SLA | 當時 Cloud Monitoring 構想 |
 | Ingestion 告警 | Ingestion Job 連續 3 次執行失敗，或 manifest source_status = degraded 持續逾 10 分鐘 | Cloud Monitoring |
-| 每日預算熔斷 | 每日 $5 美元預算警報＋Cloud Billing 預算告警（正常每日約 $1.3 美元，細項待試點量測） | 維運 |
+| 每日預算熔斷 | 歷史設計構想：每日 $5 美元預算警報＋Cloud Billing 預算告警（當時估正常每日約 $1.3 美元，細項待量測）；官方未裝，唔當現行支出上限 | 當時維運構想 |
 | 深夜節流時段 | 01:00–06:00（香港時間），抓取間隔 INGEST_NIGHT_INTERVAL_SECONDS | Ingestion |
 | 優惠仲裁排程 | 每日 04:00（job-perks-arbitration） | perks_worker |
 | 水牌相片暫存 | GCS_TEMP_PHOTOS_BUCKET，7 天 TTL 自動銷毀 | trip-report 相片 |
@@ -717,7 +717,7 @@ Response（200 OK）：
 - 「不入快取」只適用於虛擬鎖計數：L_i、最終分數與 cards 每次請求即時計算；GCS 快照與 manifest.json 則必須按 generation 快取。
 - 兩部車可同時讀到剩 1 位：防超賣由 commit 負責。
 - 改目的地與鎖：Request 之目的地（dest_lat／dest_lng／dest_name）與 active_sessions 所記導航目標不一致時，於算分前刪除 virtual_locks/{session_id}；同目的地重查保留鎖；commit 改選覆蓋鎖之行為不變。
-- 目標 p95 見 §4.4；cards 為已排序候選，客戶端只口播首選，追問時先逐一出卡。
+- 延遲目標見 §4.4（歷史設計，未量度，唔係現行 SLA）；cards 為已排序候選，客戶端只口播首選，追問時先逐一出卡。
 
 ## 10.4 POST /v1/session/commit（虛擬鎖定）
 
@@ -870,8 +870,8 @@ allow read, write: if false;
 
 - Terraform（W-F.1）：Cloud Run v2 Service（min_instance_count = 0、startup_cpu_boost = true、ingress = INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER）；Ingestion Cloud Run Job；External Application Load Balancer（Serverless NEG 指向 Cloud Run）＋Cloud Armor 安全策略（1 條 throttle 規則，enforce_on_key = IP）；Cloud Scheduler；BigQuery Dataset 與按日期分區表；Firestore TTL Policies；GCS 暫存相片桶（7 天生命週期）與狀態快照桶；Cloud Billing 預算告警；IAM。
 - Cloud Scheduler：job-ingestion-peak（日間車位／咪錶）、job-ingestion-night（深夜）、job-meters-static-daily（每日 parkingspaces.csv）、job-history-daily-load（BQ_DAILY_LOAD_TIME_HKT）、job-perks-arbitration（§4.4）；靜態／慢變數據另表排程；虛擬鎖清理不設排程器（由 TTL 負責）。
-- Cloud Monitoring 告警：API SLA 與 Ingestion 告警門檻見 §4.4。
-- 每日預算熔斷見 §4.4；BigQuery 儲存與查詢、GCS 操作與 ALB 數據處理等細項成本待試點量測。
+- Cloud Monitoring 告警：§4.4 嘅 API 延遲／錯誤同 Ingestion 門檻係當時設計構想，官方未裝，唔當現行 SLA。
+- 每日預算熔斷見 §4.4（歷史設計構想，官方未裝，唔當現行支出上限）；BigQuery 儲存與查詢、GCS 操作與 ALB 數據處理等細項成本待試點量測。
 - 試點量測（1–2 週）：按每活躍用戶每日量度 Firestore 讀／寫／刪、BigQuery 儲存與查詢位元組、Cloud Run CPU／記憶體／執行時間、來源檔大小／失敗率／延遲，之後再調 TTL、抓取與歷史間隔及快取；實作前以 GCP 配額頁覆核。
 
 # 16. 專案目錄樹（每檔一行職責；邏輯見對應章節）
