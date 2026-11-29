@@ -93,7 +93,7 @@ backend_secret_reload_ts  = "1795798559"
 
 - 計劃要銷毀或重建兩條 Secret Manager 密鑰外殼、或者 `hkparking` 映像庫
 - 計劃要銷毀資料擷取工作、兩個排程、擷取／排程服務帳戶，或擷取寫入儲存桶嘅權限（通常代表漏咗 `ingestion_enabled = true` 或者擷取映像釘錯）
-- 出現未喺拉請求說明清楚嘅刪除
+- 任何 delete 或 replace 都失敗關閉，包括拉請求已經說明清楚嘅刪除或取代。檢查唔會因為拉請求有描述就通過
 - 計劃銷毀、取代或新建 Cloud Run 正式服務；改 traffic 百分比或 tag；改分配類型（包括改去 `LATEST`）；幾個 traffic block 指向唔同 revision；映像同 traffic 一齊改；映像同官方旋鈕一齊改；traffic revision 同官方旋鈕一齊改；映像連同任何其他 Cloud Run 服務或 template 設定一齊改；容器映像未知，或者 traffic、環境變數、密鑰、CPU、記憶體、並行數、ingress、縮放、VPC、probe 等已設定欄位未知；除咗下面三條孤立路徑之外，呢啲已設定欄位有變都要失敗，包括其他環境變數、密鑰、CPU、記憶體、`cpu_idle`、ingress、min／max instances。變更後嘅映像唔係 `asia-east2-docker.pkg.dev/<project>/hkparking/server@sha256:<hex>`（可變 tag、tag-only 或 ingest 映像）；該 digest 未能喺 `hkparking` 只讀確認存在；或者 traffic 只改 revision 名，但目標 revision 唔存在、未 Ready、或查詢未能確認。只可以通過下面三條其中一條，而且唔可以同一份計劃夾雜多於一條：只改官方 server 映像 digest（上面嘅 pin-only 條件全部成立）；只把每個 traffic block 嘅 revision 名改去同一個已經 Ready 嘅 revision（上面嘅 traffic-revision-only 條件全部成立）；或者只改官方旋鈕（上面嘅 knob-only 條件全部成立）。計算／輸出欄位未知或被重新計算，唔使因此失敗
 - 今次改咗 Terraform／雲端設定，但計劃因為權限或設定問題跑唔成（失敗關閉，唔可以當跳過）
 - 計劃授予 apply 或 plan 身份密鑰內容讀取（包括 `roles/secretmanager.secretAccessor`），把密鑰讀取放到專案層級，放寬自訂角色去包含 `secretmanager.versions.access`，或者備份桶 `total-velocity-507606-q2-secret-backups` 出現允許範圍以外嘅桶層授權。允許範圍只有兩項：備份執行帳戶嘅 `roles/storage.objectCreator`，同已經生效嘅兩位 `user:`（`user:chowenochcyn@gmail.com`、`user:goo123123jimmy@gmail.com`）嘅桶層 `roles/storage.objectViewer`。仍然要失敗：桶上有專案 Owner／Editor／Viewer、plan／apply／應用程式服務帳戶有物件 get、list 或 create、用 `google_storage_bucket_iam_policy` 覆蓋成個桶、放寬自訂角色，或者銷毀備份桶、工作或排程。舊嘅整桶政策可以以 forget（`destroy = false`）脫離 state；呢個唔係 delete，亦唔會清走 live 政策
