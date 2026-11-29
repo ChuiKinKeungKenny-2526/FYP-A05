@@ -4,14 +4,24 @@
 This script never applies a plan. It only inspects `terraform show -json` output.
 The pull-request terraform job runs it after a read-only plan; it does not apply.
 
-An in-place update of google_cloud_run_v2_service.backend is allowed only when
-the sole configured change is the container image, that image is a known
+An in-place update of google_cloud_run_v2_service.backend is allowed in two cases.
+
+Pin-only: the sole configured change is the container image, that image is a known
 digest-pinned hkparking/server reference, traffic is unchanged, and no other
-Cloud Run setting changes. Computed outputs such as latest_ready_revision may
-be unknown or refreshed. The plan identity already has project roles/viewer, which
-includes artifactregistry.dockerimages.get, so the real plan check also
-requires a read-only confirm that the digest exists in hkparking and fails
-closed when it does not. This script does not grant IAM.
+Cloud Run setting changes. The real plan check confirms the digest exists in
+hkparking and fails closed when it does not.
+
+Traffic-revision-only: the sole configured change is retargeting every traffic
+block onto one different named revision. Percents, tags, and allocation type stay
+unchanged, and the type stays TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION. A switch
+to LATEST is rejected. The container image and every other Cloud Run setting stay
+unchanged. The real plan check describes every target revision and fails closed
+unless that revision already exists and is Ready. No revision name is hard-coded.
+
+Computed outputs such as latest_ready_revision may be unknown or refreshed on
+either path. The plan identity already has project roles/viewer, which includes
+artifactregistry.dockerimages.get and run.revisions.get. This script does not
+grant IAM.
 
 It also rejects plans that let the official apply or plan identity read secret
 versions, or that open the secret-backup bucket beyond the backup job's
@@ -64,6 +74,13 @@ HKPARKING_SERVER_DIGEST = re.compile(
     r"(?P<project>[a-z][a-z0-9-]{4,28}[a-z0-9])/"
     r"hkparking/server@sha256:(?P<digest>[0-9a-f]{64})$"
 )
+# Cloud Run revision ids are DNS labels. This is not an allow-list of one name.
+_REVISION_NAME = re.compile(r"^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_CLOUD_RUN_LOCATION = re.compile(r"^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$")
+_GCP_PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+# Terraform JSON stores traffic blocks as a list: traffic[0].revision.
+_TRAFFIC_REVISION_PATH = re.compile(r"^traffic\[\d+\]\.revision$")
+_ALLOCATION_TYPE_REVISION = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
 # Terraform JSON stores blocks as lists (template[0].containers[0].image).
 # The self-test fixtures also use the dict form template.containers[0].image.
 _IMAGE_PATH = re.compile(
@@ -75,8 +92,9 @@ _IMAGE_UNKNOWN_PREFIX = re.compile(
 )
 # Output-only Cloud Run status. These are not service settings. The provider
 # marks them computed and a new revision often leaves them unknown or refreshed.
-# Optional+Computed config (traffic, ingress, scaling, probes, resources, env)
-# is intentionally absent: unknown or changed values there still fail.
+# Optional+Computed config (ingress, scaling, probes, resources, env, and traffic
+# percent/tag/type) is intentionally absent: unknown or changed values there still
+# fail. A traffic revision name may change only on the traffic-revision-only path.
 _COMPUTED_OUTPUT_ROOTS = frozenset(
     {
         "id",
@@ -255,7 +273,7 @@ def _configured_unknown_failure(address: str, unknown: Any) -> str | None:
             continue
         return (
             f"{address}: configured Cloud Run field {path} is unknown after apply; "
-            "only computed outputs may be unknown on an image pin."
+            "only computed outputs may be unknown on an allowed Cloud Run update."
         )
     return None
 
@@ -273,7 +291,7 @@ def _configured_sensitive_failure(address: str, before: Any, after: Any) -> str 
     shown = ", ".join(configured[:8])
     return (
         f"{address}: plan changes sensitive Cloud Run values ({shown}); "
-        "an image pin must not change secrets or other settings."
+        "an allowed Cloud Run update must not change secrets or other settings."
     )
 
 
@@ -363,6 +381,230 @@ def _registry_digest_failure(image: str) -> str | None:
     return _digest_failure_from_gcloud(digest, result.returncode, result.stdout, result.stderr)
 
 
+def _gcloud_error_text(stdout: str, stderr: str) -> tuple[str, str]:
+    blob = f"{stdout or ''}\n{stderr or ''}"
+    compact = " ".join(blob.split())
+    if len(compact) > 400:
+        compact = compact[:400] + "..."
+    return blob, compact
+
+
+def _ready_condition_state(conditions: Any) -> str:
+    """Return ready, not-ready, or unconfirmed from a Cloud Run conditions list."""
+    if not isinstance(conditions, list):
+        return "unconfirmed"
+    saw = False
+    for item in conditions:
+        if not isinstance(item, dict) or item.get("type") != "Ready":
+            continue
+        saw = True
+        status = item.get("status")
+        state = item.get("state")
+        status_text = status.strip().lower() if isinstance(status, str) else None
+        status_true = status is True or status_text == "true"
+        status_false = status is False or status_text in {"false", "unknown"}
+        state_true = state == "CONDITION_SUCCEEDED"
+        state_false = state in {
+            "CONDITION_FAILED",
+            "CONDITION_PENDING",
+            "CONDITION_RECONCILING",
+        }
+        if status_false or state_false or not (status_true or state_true):
+            return "not-ready"
+    return "ready" if saw else "unconfirmed"
+
+
+def _condition_list(payload: dict[str, Any]) -> Any:
+    status = payload.get("status")
+    if isinstance(status, dict) and isinstance(status.get("conditions"), list):
+        return status.get("conditions")
+    return payload.get("conditions")
+
+
+def _payload_names_revision(payload: dict[str, Any], revision: str) -> bool:
+    saw = False
+    metadata = payload.get("metadata")
+    if isinstance(metadata, dict) and "name" in metadata:
+        saw = True
+        if metadata.get("name") != revision:
+            return False
+    name = payload.get("name")
+    if isinstance(name, str):
+        saw = True
+        if name != revision and not name.endswith("/revisions/" + revision):
+            return False
+    return saw
+
+
+def _revision_ready_failure_from_gcloud(
+    revision: str, returncode: int, stdout: str, stderr: str
+) -> str | None:
+    """Return None when describe showed this revision Ready, otherwise a fail-closed reason."""
+    if returncode == 0:
+        try:
+            payload = json.loads(stdout or "")
+        except json.JSONDecodeError:
+            payload = None
+        if not isinstance(payload, dict) or not _payload_names_revision(payload, revision):
+            return (
+                f"Cloud Run describe succeeded but did not return revision {revision}; failing closed"
+            )
+        signal = _ready_condition_state(_condition_list(payload))
+        if signal == "ready":
+            return None
+        if signal == "not-ready":
+            return f"revision {revision} is not Ready; failing closed"
+        return f"could not confirm revision {revision} is Ready; failing closed"
+    blob, compact = _gcloud_error_text(stdout, stderr)
+    if re.search(r"PERMISSION_DENIED|permission denied|forbidden", blob, re.IGNORECASE):
+        return (
+            "Cloud Run denied the plan identity's read of this revision; "
+            "failing closed. This check does not grant new IAM"
+            + (f" ({compact})" if compact else "")
+        )
+    if re.search(r"NOT_FOUND|does not exist|not found", blob, re.IGNORECASE):
+        return f"revision {revision} was not found; failing closed"
+    return (
+        f"could not confirm revision {revision} is Ready; failing closed"
+        + (f" ({compact})" if compact else f" (gcloud exit {returncode})")
+    )
+
+
+def _revision_ready_failure(revision: str, *, region: str, project: str | None = None) -> str | None:
+    """Read-only check that a named Cloud Run revision exists and is Ready. None means it is."""
+    if _REVISION_NAME.fullmatch(revision) is None:
+        return f"revision {revision!r} is not a Cloud Run revision name; failing closed"
+    if _CLOUD_RUN_LOCATION.fullmatch(region) is None:
+        return (
+            f"Cloud Run region is missing or invalid, so revision {revision} "
+            "could not be confirmed Ready; failing closed"
+        )
+    project_args: list[str] = []
+    if project is not None:
+        if _GCP_PROJECT.fullmatch(project) is None:
+            return (
+                f"Cloud Run project is invalid, so revision {revision} "
+                "could not be confirmed Ready; failing closed"
+            )
+        project_args = [f"--project={project}"]
+    env = os.environ.copy()
+    env["CLOUDSDK_CORE_DISABLE_PROMPTS"] = "1"
+    try:
+        result = subprocess.run(
+            [
+                "gcloud",
+                "run",
+                "revisions",
+                "describe",
+                revision,
+                f"--region={region}",
+                "--platform=managed",
+                *project_args,
+                "--format=json",
+                "--quiet",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        return (
+            f"gcloud is not available, so revision {revision} could not be confirmed Ready; "
+            "failing closed"
+        )
+    except subprocess.TimeoutExpired:
+        return f"Cloud Run revision lookup timed out for {revision}; failing closed"
+    return _revision_ready_failure_from_gcloud(revision, result.returncode, result.stdout, result.stderr)
+
+
+def _traffic_entries(resource: Any) -> list[dict[str, Any]] | None:
+    if not isinstance(resource, dict):
+        return None
+    traffic = resource.get("traffic")
+    if not isinstance(traffic, list) or not traffic:
+        return None
+    entries: list[dict[str, Any]] = []
+    for item in traffic:
+        if not isinstance(item, dict):
+            return None
+        entries.append(item)
+    return entries
+
+
+def _revision_retarget_target(before: dict[str, Any], after: dict[str, Any]) -> str | None:
+    """Return the single after revision when every block retargets onto that name.
+
+    None means the traffic shape is not the allowed retarget. Percent, tag, and
+    allocation type must stay as they were, and the after type must stay
+    TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION. Every after block must name that
+    same revision, and that name must differ from every before revision.
+    """
+    before_entries = _traffic_entries(before)
+    after_entries = _traffic_entries(after)
+    if before_entries is None or after_entries is None or len(before_entries) != len(after_entries):
+        return None
+    targets: list[str] = []
+    for before_entry, after_entry in zip(before_entries, after_entries):
+        if after_entry.get("type") != _ALLOCATION_TYPE_REVISION:
+            return None
+        revision = after_entry.get("revision")
+        if not isinstance(revision, str) or _REVISION_NAME.fullmatch(revision) is None:
+            return None
+        targets.append(revision)
+        before_rest = {key: value for key, value in before_entry.items() if key != "revision"}
+        after_rest = {key: value for key, value in after_entry.items() if key != "revision"}
+        if before_rest != after_rest:
+            return None
+    if len(set(targets)) != 1:
+        return None
+    target = targets[0]
+    if any(entry.get("revision") == target for entry in before_entries):
+        return None
+    return target
+
+
+def _confirm_revision_ready(
+    address: str,
+    target: str,
+    after: dict[str, Any],
+    revision_lookup: Callable[[str], str | None] | None,
+) -> str | None:
+    """Fail closed unless every distinct after revision name is confirmed Ready."""
+    names: list[str] = []
+    for entry in _traffic_entries(after) or []:
+        revision = entry.get("revision")
+        if isinstance(revision, str) and revision not in names:
+            names.append(revision)
+    if names != [target]:
+        return (
+            f"{address}: traffic retarget must name one revision, "
+            f"found {names or ['none']}."
+        )
+    if revision_lookup is None:
+        region = after.get("location") if isinstance(after.get("location"), str) else ""
+        project = after.get("project") if isinstance(after.get("project"), str) else None
+
+        def bound_lookup(
+            revision: str, region: str = region, project: str | None = project
+        ) -> str | None:
+            return _revision_ready_failure(revision, region=region, project=project)
+
+        lookup = bound_lookup
+    else:
+        lookup = revision_lookup
+    for revision in names:
+        try:
+            failure = lookup(revision)
+        except Exception as exc:
+            return f"{address}: Cloud Run revision lookup failed ({exc}); failing closed."
+        if failure:
+            return f"{address}: {failure}."
+    return None
+
+
 def _backend_rejection(
     address: str,
     actions: list[str],
@@ -384,21 +626,33 @@ def _backend_rejection(
         shown = ", ".join(path for path, _old, _new in diffs[:8])
         reasons.append(f"changed fields: {shown}")
     if "update" in actions or "create" in actions:
-        reasons.append("only an in-place hkparking/server sha256 digest pin is allowed")
+        reasons.append(
+            "only an in-place hkparking/server sha256 digest pin, "
+            "or a traffic retarget onto one existing Ready revision, is allowed"
+        )
     return f"{address}: " + "; ".join(reasons) + "."
 
 
 def _backend_service_failure(
     change: dict[str, Any],
     digest_lookup: Callable[[str], str | None] | None,
+    revision_lookup: Callable[[str], str | None] | None,
 ) -> str | None:
-    """Return a failure for a backend service change, or None when it is an allowed pin.
+    """Return a failure for a backend service change, or None when it is allowed.
 
-    Allowed only for actions == ["update"] where the only configured difference is
-    one container image, that image is a known digest-pinned hkparking/server
-    reference, traffic and every other setting are unchanged, and the digest
-    lookup confirms the image is already in the registry. Computed outputs such
-    as latest_ready_revision may be unknown or refreshed.
+    Allowed only for actions == ["update"], and only for one of:
+
+    - Pin-only: the only configured difference is one container image, that image
+      is a known digest-pinned hkparking/server reference, traffic and every other
+      setting are unchanged, and the digest lookup confirms the image is already
+      in the registry.
+    - Traffic-revision-only: the only configured difference is every traffic block's
+      revision name, all of those blocks name the same different revision, percent,
+      tag, and allocation type stay unchanged (type stays
+      TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION), and the revision lookup confirms
+      that revision exists and is Ready.
+
+    Computed outputs such as latest_ready_revision may be unknown or refreshed.
     """
     address = str(change.get("address") or CLOUD_RUN_BACKEND)
     actions = _actions(change)
@@ -419,6 +673,7 @@ def _backend_service_failure(
         return sensitive_failure
     diffs = _diff_entries(before, after)
     image_diffs = []
+    revision_diffs = []
     other = []
     for entry in diffs:
         path = entry[0]
@@ -426,11 +681,31 @@ def _backend_service_failure(
             continue
         if _IMAGE_PATH.fullmatch(path):
             image_diffs.append(entry)
+        elif _TRAFFIC_REVISION_PATH.fullmatch(path):
+            revision_diffs.append(entry)
         else:
             other.append(entry)
-    if other or len(image_diffs) != 1:
-        return _backend_rejection(address, actions, before, after, other or diffs)
-    _path, _old, new_image = image_diffs[0]
+    if not other and len(image_diffs) == 1 and not revision_diffs:
+        pin_failure = _image_pin_failure(address, image_diffs[0], after, digest_lookup)
+        return pin_failure
+    if not other and not image_diffs and revision_diffs:
+        target = _revision_retarget_target(before, after)
+        if target is None:
+            return _backend_rejection(address, actions, before, after, revision_diffs)
+        return _confirm_revision_ready(address, target, after, revision_lookup)
+    return _backend_rejection(
+        address, actions, before, after, other or image_diffs or revision_diffs or diffs
+    )
+
+
+def _image_pin_failure(
+    address: str,
+    image_diff: tuple[str, Any, Any],
+    after: Any,
+    digest_lookup: Callable[[str], str | None] | None,
+) -> str | None:
+    """Return a failure for a pin-only image diff, or None when the digest is confirmed."""
+    _path, _old, new_image = image_diff
     if not isinstance(new_image, str) or HKPARKING_SERVER_DIGEST.fullmatch(new_image) is None:
         shown = new_image if isinstance(new_image, str) else repr(new_image)
         return (
@@ -680,12 +955,16 @@ def evaluate(
     plan: dict[str, Any],
     *,
     digest_lookup: Callable[[str], str | None] | None = None,
+    revision_lookup: Callable[[str], str | None] | None = None,
 ) -> list[str]:
-    """Return merge-check failures. digest_lookup=None uses the read-only registry check.
+    """Return merge-check failures.
 
-    Self-tests pass a stub so they do not call Artifact Registry. A real plan
-    leaves it unset: the plan identity's roles/viewer can read hkparking, and a
-    digest that is missing or unconfirmed fails closed.
+    digest_lookup and revision_lookup default to read-only gcloud checks.
+    Self-tests pass stubs so they do not call Artifact Registry or Cloud Run.
+    A real plan leaves them unset. The plan identity's roles/viewer can read
+    hkparking image digests and describe Cloud Run revisions. A digest that is
+    missing, or a target revision that is missing, not Ready, or unconfirmed,
+    fails closed.
     """
     failures: list[str] = []
     if plan.get("errored"):
@@ -727,7 +1006,7 @@ def evaluate(
             continue
 
         if _is_backend_service(address):
-            failure = _backend_service_failure(change, digest_lookup)
+            failure = _backend_service_failure(change, digest_lookup, revision_lookup)
             if failure:
                 failures.append(failure)
 
@@ -846,6 +1125,41 @@ def _self_test() -> int:
             ]
         )
         resource["template"][0]["revision"] = revision
+
+    # Not 00009-tfb: the allow path must accept whichever Ready revision the plan names.
+    new_revision = "backend-ai-service-00010-abc"
+    other_revision = "backend-ai-service-00011-def"
+
+    def _retarget(resource: dict[str, Any], revision: str = new_revision) -> None:
+        for block in resource["traffic"]:
+            block["revision"] = revision
+
+    def _split_traffic(resource: dict[str, Any]) -> None:
+        resource["traffic"][0]["revision"] = new_revision
+        resource["traffic"][1]["revision"] = other_revision
+
+    def _to_latest(resource: dict[str, Any]) -> None:
+        for block in resource["traffic"]:
+            block["type"] = "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
+            block["revision"] = None
+
+    traffic_only = backend_plan(old_image, old_image, mutate_after=_retarget)
+    computed_unknown = {
+        "latest_ready_revision": True,
+        "latest_created_revision": True,
+        "etag": True,
+        "generation": True,
+        "conditions": True,
+        "create_time": True,
+        "update_time": True,
+        "observed_generation": True,
+        "reconciling": True,
+        "terminal_condition": True,
+        "uri": True,
+        "urls": True,
+        "traffic_statuses": True,
+        "template": [{"revision": True}],
+    }
 
     cases: list[tuple[str, dict[str, Any], bool]] = [
         ("empty plan", {"resource_changes": []}, False),
@@ -1514,13 +1828,7 @@ def _self_test() -> int:
         ),
         (
             "cloud run image plus traffic",
-            backend_plan(
-                old_image,
-                new_image,
-                mutate_after=lambda resource: resource["traffic"][0].update(
-                    {"revision": "backend-ai-service-00009-abc"}
-                ),
-            ),
+            backend_plan(old_image, new_image, mutate_after=_retarget),
             True,
         ),
         (
@@ -1532,6 +1840,108 @@ def _self_test() -> int:
                     resource["traffic"][0].update({"percent": 90}),
                     resource["traffic"][1].update({"percent": 10}),
                 ),
+            ),
+            True,
+        ),
+        (
+            "cloud run traffic tag change",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=lambda resource: resource["traffic"][1].update({"tag": "next"}),
+            ),
+            True,
+        ),
+        (
+            "cloud run traffic allocation latest",
+            backend_plan(old_image, old_image, mutate_after=_to_latest),
+            True,
+        ),
+        (
+            "cloud run traffic revision only",
+            traffic_only,
+            False,
+        ),
+        (
+            "cloud run traffic revision only with unknown computed outputs",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_before=lambda resource: _stamp_computed_outputs(
+                    resource, "backend-ai-service-00008-vef"
+                ),
+                mutate_after=lambda resource: (
+                    _retarget(resource),
+                    _stamp_computed_outputs(resource, None),
+                ),
+                after_unknown=computed_unknown,
+            ),
+            False,
+        ),
+        (
+            "cloud run traffic revision not ready",
+            traffic_only,
+            True,
+        ),
+        (
+            "cloud run traffic revision missing",
+            traffic_only,
+            True,
+        ),
+        (
+            "cloud run traffic revision unconfirmed",
+            traffic_only,
+            True,
+        ),
+        (
+            "cloud run traffic revision plus percent",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=lambda resource: (
+                    _retarget(resource),
+                    resource["traffic"][0].update({"percent": 90}),
+                    resource["traffic"][1].update({"percent": 10}),
+                ),
+            ),
+            True,
+        ),
+        (
+            "cloud run traffic revision plus tag",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=lambda resource: (
+                    _retarget(resource),
+                    resource["traffic"][1].update({"tag": "next"}),
+                ),
+            ),
+            True,
+        ),
+        (
+            "cloud run traffic revision plus ingress",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_after=lambda resource: (
+                    _retarget(resource),
+                    resource.update({"ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY"}),
+                ),
+            ),
+            True,
+        ),
+        (
+            "cloud run traffic split revisions",
+            backend_plan(old_image, old_image, mutate_after=_split_traffic),
+            True,
+        ),
+        (
+            "cloud run traffic revision catch-up",
+            backend_plan(
+                old_image,
+                old_image,
+                mutate_before=lambda resource: resource["traffic"][1].update({"revision": new_revision}),
+                mutate_after=_retarget,
             ),
             True,
         ),
@@ -1638,12 +2048,78 @@ def _self_test() -> int:
             True,
         ),
     ]
-    # Self-test runs before WIF auth, so it must not call Artifact Registry.
-    # The real plan path leaves digest_lookup unset and fail-closes on gcloud.
+    # Self-test runs before WIF auth, so it must not call Artifact Registry or Cloud Run.
+    # The real plan path leaves both lookups unset and fail-closes on gcloud.
     digest_present: Callable[[str], str | None] = lambda _image: None
 
     def digest_missing(_image: str) -> str | None:
         return f"digest sha256:{new_digest} is not in Artifact Registry hkparking; failing closed"
+
+    def digest_unexpected(_image: str) -> str | None:
+        return "digest lookup was not expected; failing closed"
+
+    revision_ready: Callable[[str], str | None] = lambda _revision: None
+
+    def revision_not_ready(revision: str) -> str | None:
+        return f"revision {revision} is not Ready; failing closed"
+
+    def revision_missing(revision: str) -> str | None:
+        return f"revision {revision} was not found; failing closed"
+
+    def revision_unconfirmed(revision: str) -> str | None:
+        return f"could not confirm revision {revision} is Ready; failing closed"
+
+    def revision_unexpected(revision: str) -> str | None:
+        return f"revision lookup was not expected for {revision}; failing closed"
+
+    # Shape checks that must fail even when a Ready lookup would succeed.
+    revision_ready_cases = {
+        "cloud run traffic revision change",
+        "cloud run image plus traffic",
+        "cloud run traffic percent change",
+        "cloud run traffic tag change",
+        "cloud run traffic allocation latest",
+        "cloud run traffic revision only",
+        "cloud run traffic revision only with unknown computed outputs",
+        "cloud run traffic revision plus percent",
+        "cloud run traffic revision plus tag",
+        "cloud run traffic revision plus ingress",
+        "cloud run traffic split revisions",
+        "cloud run traffic revision catch-up",
+    }
+    traffic_only_cases = {
+        "cloud run traffic revision only",
+        "cloud run traffic revision only with unknown computed outputs",
+        "cloud run traffic revision not ready",
+        "cloud run traffic revision missing",
+        "cloud run traffic revision unconfirmed",
+    }
+    revision_snippets = {
+        "cloud run traffic revision not ready": f"revision {new_revision} is not Ready",
+        "cloud run traffic revision missing": f"revision {new_revision} was not found",
+        "cloud run traffic revision unconfirmed": f"could not confirm revision {new_revision} is Ready",
+    }
+
+    def revision_describe(revision: str, *, status: str | None, state: str | None, name: str | None, metadata: bool) -> str:
+        payload: dict[str, Any] = {}
+        shown = revision if name is None else name
+        if metadata:
+            payload["metadata"] = {"name": shown}
+            condition: dict[str, Any] = {"type": "Ready"}
+            if status is not None:
+                condition["status"] = status
+            if state is not None:
+                condition["state"] = state
+            payload["status"] = {"conditions": [condition]}
+        else:
+            payload["name"] = shown
+            condition = {"type": "Ready"}
+            if status is not None:
+                condition["status"] = status
+            if state is not None:
+                condition["state"] = state
+            payload["conditions"] = [condition]
+        return json.dumps(payload)
 
     failed = 0
     parser_cases = [
@@ -1663,6 +2139,96 @@ def _self_test() -> int:
             _digest_failure_from_gcloud(f"sha256:{new_digest}", 1, "", "ERROR: transport closed"),
             "could not confirm",
         ),
+        (
+            "gcloud revision ready",
+            _revision_ready_failure_from_gcloud(
+                new_revision,
+                0,
+                revision_describe(new_revision, status="True", state=None, name=None, metadata=True),
+                "",
+            ),
+            None,
+        ),
+        (
+            "gcloud revision ready v2",
+            _revision_ready_failure_from_gcloud(
+                other_revision,
+                0,
+                revision_describe(
+                    other_revision,
+                    status=None,
+                    state="CONDITION_SUCCEEDED",
+                    name=f"projects/{project}/locations/asia-east2/services/backend-ai-service/revisions/{other_revision}",
+                    metadata=False,
+                ),
+                "",
+            ),
+            None,
+        ),
+        (
+            "gcloud revision not ready",
+            _revision_ready_failure_from_gcloud(
+                new_revision,
+                0,
+                revision_describe(new_revision, status="False", state=None, name=None, metadata=True),
+                "",
+            ),
+            "is not Ready",
+        ),
+        (
+            "gcloud revision absent",
+            _revision_ready_failure_from_gcloud(
+                new_revision, 1, "", "ERROR: NOT_FOUND: Requested entity was not found."
+            ),
+            "was not found",
+        ),
+        (
+            "gcloud revision denied",
+            _revision_ready_failure_from_gcloud(
+                new_revision, 1, "", "ERROR: PERMISSION_DENIED: caller does not have permission"
+            ),
+            "does not grant new IAM",
+        ),
+        (
+            "gcloud revision unconfirmed",
+            _revision_ready_failure_from_gcloud(new_revision, 1, "", "ERROR: transport closed"),
+            "could not confirm",
+        ),
+        (
+            "gcloud revision missing ready condition",
+            _revision_ready_failure_from_gcloud(
+                new_revision,
+                0,
+                json.dumps({"metadata": {"name": new_revision}, "status": {"conditions": []}}),
+                "",
+            ),
+            "could not confirm",
+        ),
+        (
+            "gcloud revision wrong name",
+            _revision_ready_failure_from_gcloud(
+                new_revision,
+                0,
+                revision_describe(other_revision, status="True", state=None, name=None, metadata=True),
+                "",
+            ),
+            "did not return revision",
+        ),
+        (
+            "revision name rejected before lookup",
+            _revision_ready_failure("Backend-AI", region="asia-east2"),
+            "not a Cloud Run revision name",
+        ),
+        (
+            "revision region rejected before lookup",
+            _revision_ready_failure(new_revision, region=""),
+            "could not be confirmed Ready",
+        ),
+        (
+            "revision project rejected before lookup",
+            _revision_ready_failure(new_revision, region="asia-east2", project="NOT_A_PROJECT"),
+            "could not be confirmed Ready",
+        ),
     ]
     for name, got, expect_snippet in parser_cases:
         if expect_snippet is None:
@@ -1676,11 +2242,31 @@ def _self_test() -> int:
             print(f"SELF-TEST OK: {name}")
 
     for name, plan, expect_fail in cases:
-        lookup = digest_missing if name == "cloud run digest missing from registry" else digest_present
-        failures = evaluate(plan, digest_lookup=lookup)
+        if name == "cloud run digest missing from registry":
+            digest_lookup = digest_missing
+        elif name in traffic_only_cases:
+            digest_lookup = digest_unexpected
+        else:
+            digest_lookup = digest_present
+        if name == "cloud run traffic revision not ready":
+            revision_lookup = revision_not_ready
+        elif name == "cloud run traffic revision missing":
+            revision_lookup = revision_missing
+        elif name == "cloud run traffic revision unconfirmed":
+            revision_lookup = revision_unconfirmed
+        elif name in revision_ready_cases:
+            revision_lookup = revision_ready
+        else:
+            revision_lookup = revision_unexpected
+        failures = evaluate(plan, digest_lookup=digest_lookup, revision_lookup=revision_lookup)
         got_fail = bool(failures)
-        if got_fail != expect_fail:
-            print(f"SELF-TEST FAIL: {name}: expected fail={expect_fail}, got {failures}", file=sys.stderr)
+        snippet = revision_snippets.get(name)
+        snippet_ok = snippet is None or any(snippet in item for item in failures)
+        if got_fail != expect_fail or not snippet_ok:
+            print(
+                f"SELF-TEST FAIL: {name}: expected fail={expect_fail}, got {failures}",
+                file=sys.stderr,
+            )
             failed += 1
         else:
             print(f"SELF-TEST OK: {name}")
