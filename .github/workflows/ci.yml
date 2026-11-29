@@ -94,6 +94,23 @@ jobs:
           # commit 15aab20 (the official serving-image pin) into a worktree.
           fetch-depth: 0
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install 15aab20 server Python dependencies
+        # The trip-report contract test imports FastAPI against the serving-image
+        # pin, so install that commit's requirements, not current HEAD server/.
+        run: |
+          set -euo pipefail
+          pin=15aab205615ea56948d9f76105c2ce0ec2b5c82c
+          reqdir="${RUNNER_TEMP}/server-reqs-15aab20"
+          mkdir -p "${reqdir}"
+          git show "${pin}:server/requirements.txt" > "${reqdir}/requirements.txt"
+          git show "${pin}:server/requirements-dev.txt" > "${reqdir}/requirements-dev.txt"
+          pip install -r "${reqdir}/requirements-dev.txt"
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
