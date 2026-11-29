@@ -158,9 +158,10 @@ https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/variables/actions
 計劃帳戶仍然只讀，唔好把寫入、apply 或 state lock 權限加喺 `fyp-terraform-plan`。正式 apply 用另一個服務帳戶，而且只允許呢個倉庫、而且係 GitHub Environment `gcp-apply` 嘅工作流程冒認：
 
 - 服務帳戶：`fyp-terraform-apply@total-velocity-507606-q2.iam.gserviceaccount.com`
-- WIF 成員（對應已有嘅 `google.subject=assertion.sub` 映射；GitHub 喺 Environment 工作流程嘅 `sub` 係 `repo:OWNER/REPO:environment:NAME`）：
-  `principal://iam.googleapis.com/projects/883749621896/locations/global/workloadIdentityPools/github-pool/subject/repo:ChuiKinKeungKenny-2526/FYP-A05:environment:gcp-apply`
-- Provider 另外已加上 `attribute.environment=assertion.environment`，但 **唔好** 放寬 `attribute-condition`（仍然限 `ChuiKinKeungKenny-2526/FYP-A05`）。
+- 有效嘅 WIF 成員係按 Environment 名稱授權（對應 `attribute.environment=assertion.environment`）：
+  `principalSet://iam.googleapis.com/projects/883749621896/locations/global/workloadIdentityPools/github-pool/attribute.environment/gcp-apply`
+  GitHub 而家喺 Environment 工作流程發出嘅 OIDC `sub` 會帶擁有者同倉庫嘅數字 ID（例如 `repo:OWNER@ID/REPO@ID:environment:NAME`），所以只綁定舊格式 `principal://.../subject/repo:OWNER/REPO:environment:gcp-apply` **唔足夠**，換 token 會失敗。呢條 principalSet 仍然受 provider 嘅 `attribute-condition` 限制，只得倉庫 `ChuiKinKeungKenny-2526/FYP-A05` 可以用，唔會開放畀其他倉庫。
+- Provider 已加上 `attribute.environment=assertion.environment`，但 **唔好** 放寬 `attribute-condition`（仍然限 `ChuiKinKeungKenny-2526/FYP-A05`）。
 - GitHub Actions repository variable（唔係 Secret）：`GCP_APPLY_SERVICE_ACCOUNT` = 上面嘅 apply 服務帳戶電郵。設定位置同第 5 節一樣。
 - 已授予呢個 apply 帳戶、而且**冇**授予計劃帳戶嘅權限：專案層級 `roles/viewer`、`roles/iam.securityReviewer`、`roles/run.admin`、`roles/cloudscheduler.admin`、`roles/serviceusage.serviceUsageAdmin`、`roles/iam.serviceAccountAdmin`，以及自訂角色 `fypTfApplySecrets`（密鑰外殼同密鑰 IAM，唔包括 `secretmanager.versions.access`）同 `fypTfApplyFirestore`（資料庫／索引／備份排程等中繼資料，唔包括 entity 讀寫）。`roles/resourcemanager.projectIamAdmin` 有條件，只可以增刪 `roles/datastore.user` 同 `roles/aiplatform.user`。Terraform state bucket `gs://total-velocity-507606-q2-tfstate` 只有 `roles/storage.objectAdmin`；快照桶 `gs://total-velocity-507606-q2-state-snapshots` 只有桶層級 `roles/storage.admin`；映像庫 `hkparking` 有庫層級 `roles/artifactregistry.admin`。另外喺 `serverless-app-sa`、`parking-data-ingest`、`parking-ingest-scheduler` 三個執行用服務帳戶加咗 `roles/iam.serviceAccountUser`。呢個帳戶 **冇** `roles/owner`、`roles/editor`、`roles/secretmanager.secretAccessor` 或 `roles/secretmanager.admin`。
 
