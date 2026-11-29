@@ -36,7 +36,7 @@
 
 - 官方入口冇 Cloud Armor 或同等邊緣限流。客戶端收到 429 時會等候後只重試一次，呢個只係客戶端行為。
 - 行程反饋冇香港時間午夜截止；body 亦冇 `target_carpark_id`。
-- 已講定嘅擷取排程仍未套用。而家係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘；之前講定嘅係繁忙時段每 5 分鐘、夜間每 1 小時、其餘每 15 分鐘。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
+- 擷取排程嘅官方 Terraform 已經係講定嘅香港時間窗口（端點包含在內，同一分鐘唔會重疊）：繁忙 07:30–09:30 同 17:30–20:00 每 5 分鐘、夜間 01:00–06:00 每 60 分鐘、其餘時間每 15 分鐘（唔包括上述繁忙同夜間時刻）。線上 Cloud Scheduler 要等今次改動經官方 apply 先會變；未 apply 之前，線上仍然係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
 - `history/` 階梯不變（30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除）。`raw/` 擷取原文 90 日後刪除，覆蓋 `raw/td_carpark/` 同 `raw/td_meters/`。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。規則已寫入 Terraform；今次未 apply，線上儲存桶要等官方 apply 先改。
 - 原文欄位精簡仍待研究。
 - 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。普通合併入 `main` 而家必須通過狀態檢查 `ci`。管理員靜默繞過仍然暫時開住（`enforce_admins` 仍然係 false）。合併計劃相關改動之後嘅 PR 留言，同 `scripts/dispatch-official-apply.sh`，都只係帶人去呢一步。

@@ -80,7 +80,7 @@ CI **唔會**執行 `terraform apply`。
 - 同一時間只可以有一個 apply。批准前要再跑一次 `terraform plan`，用同一份 `ci/terraform-ci.tfvars`；得同先前審查過嘅計劃一致（仍然係「冇任何改動」，或者只係今次已同意嘅改動），先至可以 apply。比較時只核對資源改動，忽略嘈雜嘅計劃中繼資料。
 - 為減少誤觸，dispatch 要輸入確認字 `APPLY`，先會進入 apply 工作；輸入其他字仍然可以跑審查計劃，但唔會 apply。
 - 呢條路徑起好之後，正式改雲要走呢個關口，唔好再用個人電腦作為預設 apply 方式。緊急情況先至例外，而且要保留當次計劃同事後紀錄。
-- 已知、有意保留嘅差距（擷取排程時段、`raw/` 未有生命週期、原文欄位精簡）見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。第一版 CD 唔會順便改呢啲項目。
+- 已知、有意保留嘅差距（原文欄位精簡）見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。第一版 CD 唔會順便改呢項。
 - 密鑰備份（`secret_backup.tf`、`jobs/secret_backup/backup.py`）只經上面同一條官方 apply。每日香港時間 02:00，把 `hkparking-internal-api-key` 同 `hkparking-crowd-ip-hash-secret` 未銷毀版本寫入獨立桶 `total-velocity-507606-q2-secret-backups`，唔寫入 state snapshot 桶，亦唔改正式服務映像。Apply 同 plan 身份唔會得到密鑰內容讀取，亦唔會得到呢個桶嘅物件權限。第一次 apply 之前，要由專案擁有者授予 apply 身份只限開桶同管理桶 IAM 嘅權限：`storage.buckets.create`、`storage.buckets.get`、`storage.buckets.update`、`storage.buckets.getIamPolicy`、`storage.buckets.setIamPolicy`。唔好同時授予 `storage.objects.get`、`storage.objects.list`、`storage.objects.create`，亦唔好用 `roles/storage.admin` 或 Editor 代替。呢個授予唔喺 Terraform 入面，因為 apply 身份改唔到自己嘅專案 IAM。未授予之前，官方 apply 會喺開桶失敗，唔會為咗過到關而加物件讀取權。
 
 ## 5. AI 審查（第一版稍後加，規則先定）
