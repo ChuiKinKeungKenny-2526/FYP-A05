@@ -11,6 +11,12 @@ locals {
   # Literal emails stay known at plan time. account_id@project is the GCP form.
   secret_backup_runtime_email   = "fyp-secret-backup@${var.project_id}.iam.gserviceaccount.com"
   secret_backup_scheduler_email = "fyp-secret-backup-scheduler@${var.project_id}.iam.gserviceaccount.com"
+  # Standing human restore access, already live since 2026-11-29 20:52 HKT.
+  # Bucket-scoped objectViewer only. Not project Owner/Editor/Viewer.
+  secret_backup_object_viewers = toset([
+    "user:chowenochcyn@gmail.com",
+    "user:goo123123jimmy@gmail.com",
+  ])
 }
 
 resource "google_storage_bucket" "secret_backups" {
@@ -54,23 +60,57 @@ resource "google_storage_bucket" "secret_backups" {
   depends_on = [google_project_service.required_apis]
 }
 
-# Authoritative policy. A new uniform bucket otherwise grants project viewers
-# legacyObjectReader (storage.objects.get) and project editors/owners object access.
 # objectCreator can write objects and read the create response. It cannot list or download.
-data "google_iam_policy" "secret_backups" {
-  binding {
-    role = "roles/storage.objectCreator"
-    members = [
-      "serviceAccount:${local.secret_backup_runtime_email}",
-    ]
+# Same backup-job grant as before. Additive member, not a bucket-wide policy.
+resource "google_storage_bucket_iam_member" "secret_backup_creator" {
+  bucket = google_storage_bucket.secret_backups.name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${local.secret_backup_runtime_email}"
+
+  depends_on = [google_service_account.secret_backup]
+}
+
+# Authoritative only for roles/storage.objectViewer. A later official apply puts
+# these two user: members back if they disappear, and does not rewrite objectCreator.
+# Do not replace this with google_storage_bucket_iam_policy: that resource
+# replaces the whole bucket policy.
+resource "google_storage_bucket_iam_binding" "secret_backup_object_viewer" {
+  bucket  = google_storage_bucket.secret_backups.name
+  role    = "roles/storage.objectViewer"
+  members = local.secret_backup_object_viewers
+
+  lifecycle {
+    precondition {
+      condition = (
+        length(local.secret_backup_object_viewers) == 2
+        && alltrue([
+          for member in local.secret_backup_object_viewers :
+          startswith(member, "user:") && !strcontains(member, "gserviceaccount.com")
+        ])
+      )
+      error_message = "Backup-bucket objectViewer is only the two standing user: members."
+    }
   }
 }
 
-resource "google_storage_bucket_iam_policy" "secret_backups" {
-  bucket      = google_storage_bucket.secret_backups.name
-  policy_data = data.google_iam_policy.secret_backups.policy_data
+# Forget the old whole-bucket policy without deleting it. A destroy would
+# SetIamPolicy to empty and strip the live objectCreator and objectViewer bindings.
+removed {
+  from = google_storage_bucket_iam_policy.secret_backups
 
-  depends_on = [google_service_account.secret_backup]
+  lifecycle {
+    destroy = false
+  }
+}
+
+import {
+  to = google_storage_bucket_iam_member.secret_backup_creator
+  id = "b/${local.secret_backup_bucket_name} roles/storage.objectCreator serviceAccount:${local.secret_backup_runtime_email}"
+}
+
+import {
+  to = google_storage_bucket_iam_binding.secret_backup_object_viewer
+  id = "b/${local.secret_backup_bucket_name} roles/storage.objectViewer"
 }
 
 resource "google_service_account" "secret_backup" {
@@ -229,7 +269,8 @@ resource "google_cloud_run_v2_job" "secret_backup" {
   }
 
   depends_on = [
-    google_storage_bucket_iam_policy.secret_backups,
+    google_storage_bucket_iam_member.secret_backup_creator,
+    google_storage_bucket_iam_binding.secret_backup_object_viewer,
     google_secret_manager_secret_iam_member.secret_backup_api_key_accessor,
     google_secret_manager_secret_iam_member.secret_backup_api_key_viewer,
     google_secret_manager_secret_iam_member.secret_backup_crowd_hash_accessor,

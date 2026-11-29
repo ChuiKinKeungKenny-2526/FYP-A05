@@ -5,7 +5,8 @@ This script never applies a plan. It only inspects `terraform show -json` output
 The pull-request terraform job runs it after a read-only plan; it does not apply.
 
 It also rejects plans that let the official apply or plan identity read secret
-versions, or that open the secret-backup bucket to anyone except the backup job.
+versions, or that open the secret-backup bucket beyond the backup job's
+objectCreator and the two standing user: objectViewer members.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ FORBIDDEN_DESTROY = (
     "google_cloud_run_v2_job_iam_member.ingestion_scheduler",
     "google_storage_bucket.secret_backups",
     "google_storage_bucket_iam_policy.secret_backups",
+    "google_storage_bucket_iam_member.secret_backup_creator",
+    "google_storage_bucket_iam_binding.secret_backup_object_viewer",
     "google_service_account.secret_backup",
     "google_service_account.secret_backup_scheduler",
     "google_service_account_iam_member.secret_backup_apply_act_as",
@@ -48,6 +51,15 @@ PLAN_SA_TOKEN = "fyp-terraform-plan@"
 APP_SA_TOKEN = "serverless-app-sa@"
 BACKUP_RUNTIME_TOKEN = "fyp-secret-backup@"
 BACKUP_SCHEDULER_TOKEN = "fyp-secret-backup-scheduler@"
+# Already-live human restore access. Bucket-scoped objectViewer only.
+BACKUP_BUCKET_OBJECT_VIEWERS = frozenset(
+    {
+        "user:chowenochcyn@gmail.com",
+        "user:goo123123jimmy@gmail.com",
+    }
+)
+# State-only forget. Destroying this resource would empty the live bucket policy.
+FORGOTTEN_BACKUP_BUCKET_POLICY = "google_storage_bucket_iam_policy.secret_backups"
 SECRET_PAYLOAD_ROLES = {
     "roles/secretmanager.secretAccessor",
     "roles/secretmanager.admin",
@@ -126,6 +138,50 @@ def _is_apply_or_plan(member: str) -> bool:
 
 def _is_backup_runtime(member: str) -> bool:
     return BACKUP_RUNTIME_TOKEN in member and BACKUP_SCHEDULER_TOKEN not in member
+
+
+def _is_forget(actions: list[str]) -> bool:
+    return "forget" in actions
+
+
+def _is_allowed_backup_bucket_grant(role: str, member: str) -> bool:
+    if role == "roles/storage.objectCreator" and _is_backup_runtime(member):
+        return True
+    return role == "roles/storage.objectViewer" and member in BACKUP_BUCKET_OBJECT_VIEWERS
+
+
+def _is_project_principal_on_bucket(role: str, member: str) -> bool:
+    if role in {"roles/owner", "roles/editor", "roles/viewer"}:
+        return True
+    return member.startswith(("projectOwner:", "projectEditor:", "projectViewer:"))
+
+
+def _backup_bucket_grant_failure(address: str, role: str, member: str) -> str:
+    if _is_project_principal_on_bucket(role, member):
+        return (
+            f"{address}: project Owner/Editor/Viewer must not be granted on the backup bucket ({role} {member})."
+        )
+    if _is_apply_or_plan(member) or APP_SA_TOKEN in member:
+        return (
+            f"{address}: plan, apply, and app runtime must not get object access on the backup bucket ({role} {member})."
+        )
+    return (
+        f"{address}: backup bucket IAM allows only objectCreator for the secret-backup runtime, "
+        f"or objectViewer for the two standing user: members ({role} {member})."
+    )
+
+
+def _object_viewer_binding_failure(address: str, after: dict[str, Any]) -> str | None:
+    """An objectViewer binding is authoritative for that role, so the member set must be exact."""
+    if after.get("role") != "roles/storage.objectViewer":
+        return None
+    members = after.get("members")
+    if not isinstance(members, list):
+        return None
+    cleaned = [item for item in members if isinstance(item, str)]
+    if set(cleaned) != set(BACKUP_BUCKET_OBJECT_VIEWERS) or len(cleaned) != len(BACKUP_BUCKET_OBJECT_VIEWERS):
+        return f"{address}: objectViewer binding must be exactly the two standing user: members."
+    return None
 
 
 def _grants_from_change(change: dict[str, Any]) -> list[tuple[str, str]]:
@@ -245,26 +301,33 @@ def _access_failures(plan: dict[str, Any]) -> list[str]:
             continue
 
         if _is_backup_bucket_iam(change):
-            if _includes_delete(actions):
+            if _includes_delete(actions) or _is_forget(actions):
                 continue
+            if typ == "google_storage_bucket_iam_policy" or address.startswith(
+                "google_storage_bucket_iam_policy"
+            ):
+                failures.append(
+                    f"{address}: google_storage_bucket_iam_policy replaces the whole backup bucket policy."
+                )
+                continue
+            if not isinstance(after, dict):
+                failures.append(
+                    f"{address}: backup bucket IAM could not be inspected, so the check fails closed."
+                )
+                continue
+            binding_failure = _object_viewer_binding_failure(address, after)
+            if binding_failure:
+                failures.append(binding_failure)
             grants = _grants_from_change(change)
             if not grants:
                 failures.append(
                     f"{address}: backup bucket IAM could not be inspected, so the check fails closed."
                 )
                 continue
-            locked = False
             for role, member in grants:
-                if role == "roles/storage.objectCreator" and _is_backup_runtime(member):
-                    locked = True
+                if _is_allowed_backup_bucket_grant(role, member):
                     continue
-                failures.append(
-                    f"{address}: backup bucket IAM must only grant objectCreator to the secret-backup runtime ({role} {member})."
-                )
-            if not locked:
-                failures.append(
-                    f"{address}: backup bucket IAM must grant objectCreator to the secret-backup runtime."
-                )
+                failures.append(_backup_bucket_grant_failure(address, role, member))
             continue
 
         if address.startswith("google_service_account_iam_member.secret_backup") or (
@@ -321,6 +384,14 @@ def evaluate(plan: dict[str, Any]) -> list[str]:
             failures.append(
                 f"{address}: plan includes a delete or replace ({action_text}). "
                 "First-cut CI fails on any destroy that is not already called out above, even if the pull request describes it."
+            )
+            continue
+
+        if _is_forget(actions):
+            if _address_matches(address, FORGOTTEN_BACKUP_BUCKET_POLICY):
+                continue
+            failures.append(
+                f"{address}: plan would forget a managed resource ({action_text})."
             )
             continue
 
@@ -591,7 +662,7 @@ def _self_test() -> int:
             True,
         ),
         (
-            "locked backup bucket policy",
+            "authoritative backup bucket policy",
             {
                 "resource_changes": [
                     {
@@ -609,7 +680,14 @@ def _self_test() -> int:
                                                 "members": [
                                                     "serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com"
                                                 ],
-                                            }
+                                            },
+                                            {
+                                                "role": "roles/storage.objectViewer",
+                                                "members": [
+                                                    "user:chowenochcyn@gmail.com",
+                                                    "user:goo123123jimmy@gmail.com",
+                                                ],
+                                            },
                                         ]
                                     }
                                 ),
@@ -618,7 +696,236 @@ def _self_test() -> int:
                     }
                 ]
             },
+            True,
+        ),
+        (
+            "forget old backup bucket policy",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_policy.secret_backups",
+                        "type": "google_storage_bucket_iam_policy",
+                        "change": {"actions": ["forget"], "after": None},
+                    }
+                ]
+            },
             False,
+        ),
+        (
+            "backup runtime objectCreator member",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_creator",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectCreator",
+                                "member": "serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "standing user objectViewer binding",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_binding.secret_backup_object_viewer",
+                        "type": "google_storage_bucket_iam_binding",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectViewer",
+                                "members": [
+                                    "user:goo123123jimmy@gmail.com",
+                                    "user:chowenochcyn@gmail.com",
+                                ],
+                            },
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "partial objectViewer binding",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_binding.secret_backup_object_viewer",
+                        "type": "google_storage_bucket_iam_binding",
+                        "change": {
+                            "actions": ["update"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectViewer",
+                                "members": ["user:chowenochcyn@gmail.com"],
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "third user objectViewer",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_extra_reader",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectViewer",
+                                "member": "user:someone-else@example.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "project owner on backup bucket",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_owner",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/owner",
+                                "member": "user:chowenochcyn@gmail.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "project editor on backup bucket",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_editor",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/editor",
+                                "member": "projectEditor:total-velocity-507606-q2",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "project viewer role on backup bucket",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_project_viewer",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/viewer",
+                                "member": "projectViewer:total-velocity-507606-q2",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "storage admin on backup bucket",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_admin",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.admin",
+                                "member": "user:chowenochcyn@gmail.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "plan identity backup bucket read",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_plan_reader",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectViewer",
+                                "member": "serviceAccount:fyp-terraform-plan@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "backup runtime objectViewer",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket_iam_member.secret_backup_runtime_reader",
+                        "type": "google_storage_bucket_iam_member",
+                        "change": {
+                            "actions": ["create"],
+                            "after": {
+                                "bucket": "total-velocity-507606-q2-secret-backups",
+                                "role": "roles/storage.objectViewer",
+                                "member": "serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com",
+                            },
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "forget backup bucket",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_storage_bucket.secret_backups",
+                        "type": "google_storage_bucket",
+                        "change": {"actions": ["forget"], "after": None},
+                    }
+                ]
+            },
+            True,
         ),
         (
             "project viewer on backup bucket",
