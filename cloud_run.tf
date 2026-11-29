@@ -226,9 +226,9 @@ resource "google_cloud_run_v2_service" "backend" {
     }
   }
 
-  # Mirrors live exactly (verified 2026-11-11): 100% pinned to revision 00008, plus tag "cand" on the same revision.
-  # Pinned (not LATEST) so a fresh plan does not change traffic. When this module deploys a new image,
-  # change var.backend_traffic_revision to the new revision name first (or switch to LATEST) - see docs.
+  # Official pin: 100% and tag "cand" share var.backend_traffic_revision (backend-ai-service-00009-tfb).
+  # Pinned (not LATEST) so allocation type stays REVISION. Live traffic moves only on a later official apply.
+  # When this module deploys a new image, change var.backend_traffic_revision to the new revision name first (or switch to LATEST) - see docs.
   traffic {
     type     = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
     revision = var.backend_traffic_revision
