@@ -21,7 +21,9 @@
 |---|---|
 | App：`lib/`、`test/`、`android/`、`pubspec.yaml`、`pubspec.lock`、`analysis_options.yaml`、以及 App 資源／工具 | `flutter analyze`、`flutter test` |
 | 伺服器：`server/`、`server/requirements.txt`、`server/requirements-dev.txt` | `pytest`（見第 3 節） |
-| 雲端設定：`*.tf`、`.terraform.lock.hcl`、`ci/terraform-ci.tfvars`、`terraform.tfvars.example`、`variables.tf`、`jobs/secret_backup/` 等 Terraform 檔 | `terraform fmt -check`、`terraform validate`、只讀 `terraform plan`、密鑰備份單元測試同計劃檢查自我測試 |
+| 雲端設定：`*.tf`、`.terraform.lock.hcl`、`ci/terraform-ci.tfvars`、`terraform.tfvars.example`、`variables.tf`、`jobs/secret_backup/` 等 Terraform 檔 | `terraform fmt -check`、`terraform validate`、只讀 `terraform plan`、密鑰備份單元測試同計劃檢查自我測試，以及對 `scripts/*.sh` 做 `bash -n` |
+| Firebase 設定：`firebase.json`、`firestore.rules`、`firestore.indexes.json` | 同上 Terraform 檢查。規則同索引而家未接入 Terraform，計劃可以係冇改動；仍然要跑，避免全部檢查被跳過 |
+| 官方操作腳本：`scripts/*`（一層） | 伺服器 `pytest`，加上同上 Terraform 檢查 |
 | 同時改多個範圍，或者改到 `.github/workflows/` | 上述受影響嘅檢查一齊跑 |
 | 只改說明文件（例如 `docs/`、根目錄 Markdown），而且冇改到上面嘅路徑 | 唔跑應用測試，亦唔向 Google Cloud 要計劃 |
 
