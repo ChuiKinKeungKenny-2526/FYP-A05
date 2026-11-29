@@ -125,6 +125,19 @@ resource "google_storage_bucket" "state_snapshots" {
     }
   }
 
+  # Raw ingest archives are deleted after 90 days. Live snapshots, static/, regions/,
+  # manifest.json, and the history/ ladder are unaffected.
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+
+    condition {
+      age            = 90
+      matches_prefix = ["raw/"]
+    }
+  }
+
   depends_on = [google_project_service.required_apis]
 }
 

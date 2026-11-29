@@ -21,7 +21,7 @@
 
 ## 原始資料生命週期
 
-儲存桶而家嘅自動降溫同刪除，只覆蓋 `history/`。擷取落嚟嘅原文放喺 `raw/td_carpark/` 同 `raw/td_meters/`，呢兩條路徑而家冇生命週期，會一直堆積。即時快照唔受呢組規則影響。
+呢項已經寫入 Terraform。`history/` 階梯不變（30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除）。擷取原文放喺 `raw/td_carpark/` 同 `raw/td_meters/`，`raw/` 90 日後刪除。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。
 
 ## 原文欄位精簡
 
