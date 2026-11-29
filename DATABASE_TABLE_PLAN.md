@@ -126,6 +126,8 @@ TTL 清理有延遲，API 必須始終自行驗證到期時間。
 
 ## 5. 建立與上線步驟
 
+官方 apply 係設計中嘅 GitHub Environment `gcp-apply`（`docs/CICD_DESIGN.md`）。`.github/workflows/apply.yml` 尚未喺 `main`。下面步驟係個人／手動路徑，唔係呢條官方 apply。Firestore PITR、刪除保護、每日備份喺官方 pin 預設關閉（見 `DATABASE.md` 同 `variables.tf`）。本段冇覆核線上 GCP。
+
 1. **確認環境：** 確認 GCP project、帳單、區域、Firebase 註冊狀態及部署權限。
 2. **檢視變更：** 執行 `terraform init` 和 `terraform plan`，核對 Firestore
    database、三項 TTL、API 及 IAM 設定；先估算費用。

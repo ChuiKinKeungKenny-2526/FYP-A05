@@ -194,9 +194,20 @@ the configured `PROJECT_ID`; do not put credentials in the repository.
 | `destination_epoch` | 事件所屬目的地世代 | int | v2 必填；< session epoch → 409 `STALE_EPOCH` |
 | `lock_revision` | 事件建立時持有嘅鎖 | int ≥1 | v2：有鎖就要完全相同（省略＝當時冇鎖），否則 409 `STALE_REVISION`；冇時間 fallback |
 - 舊（冇版本）事件：一律唔准改 v2 session（409 `REVISION_REQUIRED`）；只喺舊 App 建立嘅 v1 session 保留 `committed_at ≤ timestamp + 300s` 推斷（**唔保證**，只限舊流程）。
-- 部署狀態：**未部署**。預設 `capacity_bootstrap_enabled=false`（冇容量帳嘅車場 commit 會 409 `CAPACITY_NOT_READY`）、`legacy_session_create_enabled=false`（舊 App 開唔到新 session）。切換步驟只係文件，未執行。
+- 部署狀態跟官方 pin 同 `main` 程式。本輪冇打 GCP 覆核 Cloud Run。`variables.tf` 嘅 `backend_capacity_bootstrap_enabled` 預設 `"true"`，`docs/TERRAFORM_LIVE_SYNC.md` 記錄 2026-11-11 現況 env `CAPACITY_BOOTSTRAP_ENABLED=true`（映像 tag `dest-15aab20`）。`server/app/config.py` 喺環境變數缺席時 `capacity_bootstrap_enabled` 仍然係 `false`（未設 env 會 409 `CAPACITY_NOT_READY`）。`legacy_session_create_enabled` 仍然係 `config.py` 預設 `false`，而且 `cloud_run.tf` 冇把呢個 env 釘上 Cloud Run。
 
-## Shared on-demand snapshot cache (Phase 4a, `review/cloud-destination-release`, not deployed)
+## Shared on-demand snapshot cache (Phase 4a)
+
+Status follows official pins and `main` code. This run did not call GCP.
+`server/app/shared_cache.py` is on `main` (also in the pinned image commit
+`15aab20`, tag `dest-15aab20`). `variables.tf` defaults
+`backend_snapshot_on_demand_refresh_enabled` to `"true"`
+(`SNAPSHOT_ON_DEMAND_REFRESH_ENABLED`). `docs/TERRAFORM_LIVE_SYNC.md` records
+that env as `true` on 2026-11-11, and records `roles/storage.objectUser` on
+the runtime service account. That binding is
+`google_storage_bucket_iam_member.snapshot_runtime_writer_live` in
+`cloud_run.tf`. `server/app/config.py` still defaults the flag to false when
+the env var is absent.
 
 `server/app/shared_cache.py` implements plan §5 option B: **one** `manifest.json` holds the lease
 (`owner_token`, `lease_until`), `checked_at`, per-source state (`sources.td_carpark`,
@@ -207,7 +218,7 @@ Snapshots are immutable objects `regions/{id}/snapshots/{source_ts}-{hash}-{toke
 
 | Setting | Default | Unit / constraint | Purpose |
 |---|---|---|---|
-| `SNAPSHOT_ON_DEMAND_REFRESH_ENABLED` | false | bool | API refreshes on request; needs bucket write (below) |
+| `SNAPSHOT_ON_DEMAND_REFRESH_ENABLED` | false in `config.py` when unset; official Terraform pin `"true"` | bool | API refreshes on request; bucket write is `snapshot_runtime_writer_live` |
 | `SNAPSHOT_REFRESH_MIN_INTERVAL_SECONDS` | 60 | s, ≥10 | shared interval between successful upstream checks |
 | `SNAPSHOT_LEASE_SECONDS` | 45 | s; > fetches per refresh (≤4 × 8 s) | lease length (Job uses 180) |
 | `SNAPSHOT_FETCH_TIMEOUT_SECONDS` | 8 | s, ≤20; 1 attempt on-demand | per upstream HTTP call |
@@ -226,9 +237,16 @@ fetch time. Unreadable manifest -> refresh refuses to write; empty first bootstr
 Cloud Run may throttle CPU after a response, so a refresh outliving its request may stall; its
 lease then expires and the next request takes over.
 
-Rollout needs (not executed; live IAM unknown): the API service account currently has
-`roles/storage.objectViewer` in `cloud_run.tf`; on-demand refresh needs create + overwrite on the
-bucket. Review-only proposal (not applied):
+The API service account has `roles/storage.objectViewer` (`snapshot_reader`) and
+`roles/storage.objectUser` (`snapshot_runtime_writer_live`) in `cloud_run.tf`.
+The 2026-11-11 live-sync note records both bindings as already present. This
+run did not re-check GCP. The block below is the earlier review proposal. The
+checked-in binding is `snapshot_runtime_writer_live`, not a second resource.
+The commented lifecycle for `regions/HK_TD/snapshots/` is still not in
+Terraform. `history/` lifecycle rules in `cloud_run.tf` are a different prefix
+and do not enable Phase 4b. The on-demand cache path does not add its own Job.
+Optional TD ingestion (`ingestion.tf`) stays `ingestion_enabled = false` by
+default; the 2026-11-11 live-sync note recorded zero Cloud Scheduler jobs.
 
 ```hcl
 resource "google_storage_bucket_iam_member" "snapshot_writer" {
@@ -243,9 +261,9 @@ resource "google_storage_bucket_iam_member" "snapshot_writer" {
 Old `state/td_carpark.json` is no longer written or read; the first new run bootstraps state
 into the manifest. Meters: `td_meters.py` fits the same CAS path behind the flag (publisher time =
 Last-Modified else newest `OccupancyDateChanged`, a lower bound); operating hours are still not
-evaluated (`is_open` assumed) — known gap. No new Job or scheduler was added.
+evaluated (`is_open` assumed) — known gap. No cache-specific Job or scheduler was added.
 
-## History cold path (Phase 4b, local code only — NOT enabled, nothing is collecting)
+## History cold path (Phase 4b, code on main — NOT enabled, nothing is collecting)
 
 `server/app/history.py` (`python -m app.history --bucket …`) reads the **published** manifest and
 writes one immutable NDJSON object per HKT slot and region with `ifGenerationMatch=0`:
@@ -268,7 +286,7 @@ seen in a later slot is recorded with its real age, not as a refresh. Only the c
 captured — missed slots are never back-filled — and without an external trigger nothing is
 recorded. Per-slot objects replace §12.3's single hourly file so writes stay immutable.
 
-Review-only, not applied / not created (new services need Kenny's confirmation; cost not run):
+Phase 4b collection is still not enabled: no history Job, no history scheduler, and nothing in this tree turns `server/app/history.py` on. The `history/` lifecycle rules from the sketch below are now in `cloud_run.tf` (Nearline 30 / Coldline 90 / Archive 365 / delete 730). That retention is not a collector. The Job and scheduler comments are still not resources. This run did not call GCP. New services still need confirmation; cost was not run:
 
 ```hcl
 # Cloud Run Job running `python -m app.history` (same image), triggered every 5 min; runs that
@@ -282,7 +300,7 @@ Review-only, not applied / not created (new services need Kenny's confirmation; 
 ```
 The BigQuery daily load (§13 `history_loader.py`) is not implemented in this phase.
 
-## History → BigQuery load + readable layer (local code only; not enabled)
+## History → BigQuery load + readable layer (code on main; not enabled)
 
 Code: `server/app/history_bq.py` (`FIELDS` = schema/中文名/單位 source of truth; `DICTIONARY` = code meanings + provenance).
 - `python -m app.history_bq load --date YYYY-MM-DD` = PLAN ONLY (lists GCS objects, prints destination/job id). `--execute --location <dataset location>` submits a load job; never run yet.

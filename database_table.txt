@@ -140,12 +140,16 @@ TTL policies:
   reports.expire_at (collection group; applies to nested reports)
   Source: firestore.tf
 
-Production data protection:
-  Point-in-Time Recovery: enabled (up to 7 days), configurable in terraform.tfvars
-  Scheduled backups: daily, default retention 14 days (configurable 1-98 days)
-  Database deletion protection: enabled
+Production data protection (official pins; this note did not re-check GCP):
+  Point-in-Time Recovery: variables.tf default false. docs/TERRAFORM_LIVE_SYNC.md
+  records POINT_IN_TIME_RECOVERY_DISABLED (2026-11-11).
+  Scheduled backups: variables.tf firestore_enable_daily_backups default false.
+  The same live-sync note records 0 backup schedules.
+  Database deletion protection: variables.tf default false. The live-sync note
+  records DELETE_PROTECTION_DISABLED.
   Terraform deletion policy: ABANDON; terraform destroy leaves the database
   and its data in GCP instead of deleting it.
+  Turning PITR, backups, or delete protection on is a separate decision.
   Backup/PITR storage and operations can incur additional GCP charges.
 
 Client security:
@@ -155,6 +159,10 @@ Client security:
 
 5. DEPLOYMENT
 
+Official apply is the designed GitHub Environment gcp-apply process
+(docs/CICD_DESIGN.md). .github/workflows/apply.yml is not on main yet.
+The commands below are a personal/manual path, not that official apply.
+
 Run from the repository root with Terraform, gcloud, and Firebase CLI installed
 and authenticated to the intended GCP project. Review terraform.tfvars and
 terraform plan before applying; Firestore and other GCP resources may incur
@@ -163,8 +171,11 @@ charges.
   terraform init
   terraform plan
 
-The foundation apply creates the protected Firestore database, daily backups,
-and TTL policies:
+With the official defaults, foundation resources do not turn on PITR, delete
+protection, or the daily backup schedule (see the protection note above).
+The backup target below is a no-op while firestore_enable_daily_backups is
+false. TTL addresses in current firestore.tf are google_firestore_field.ttl,
+not the three legacy field names in this snippet:
 
   terraform apply \
     -target=google_project_service.required_apis \
@@ -181,8 +192,8 @@ composite index:
   firebase deploy --only firestore:rules,firestore:indexes \
     --project YOUR_GCP_PROJECT_ID
 
-Terraform creates the protected database, daily backup schedule, and TTL
-policies; Firebase CLI deploys rules and indexes. Collections/documents appear only when the API or an authorized
+Terraform creates the Firestore database and, when the switches are on, the
+optional backup schedule and TTL policies. Firebase CLI deploys rules and indexes. Collections/documents appear only when the API or an authorized
 data-import process writes real data. The first valid API operations create
 active_sessions, virtual_locks, and crowd-report documents as needed.
 carpark_perks_master requires an approved source and import process.

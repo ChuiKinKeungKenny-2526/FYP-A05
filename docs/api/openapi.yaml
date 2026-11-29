@@ -83,6 +83,19 @@ components:
       properties:
         session_id: { type: string }
         target_carpark_id: { type: string }
+        destination_epoch: { type: integer, description: "有值先送。有值先係合約 v2 commit（docs/specs/03、server CommitRequest）" }
+        idempotency_key: { type: string, description: "要同 destination_epoch 一齊。App：c{epoch}-{carpark}" }
+    CommitResponse:
+      type: object
+      description: "destination_epoch 有值時 server/main.py 先加 contract_version、lock_id、lock_revision、destination_epoch、replayed。App 讀 lock_revision；冇就當舊後端。"
+      properties:
+        status: { type: string, example: COMMITTED }
+        session_id: { type: string }
+        contract_version: { type: integer, example: 2 }
+        lock_id: { type: string, description: "{session_id}:{lock_revision}（server/app/lock_policy.py）" }
+        lock_revision: { type: integer }
+        destination_epoch: { type: integer }
+        replayed: { type: boolean }
     LockFull:
       type: object
       properties:
@@ -94,7 +107,21 @@ components:
       properties:
         session_id: { type: string }
         target_carpark_id: { type: string }
-        reason: { type: string, enum: [PARKED_CONFIRMED] }
+        reason: { type: string, enum: [PARKED_CONFIRMED, USER_ABORTED, DESTINATION_CHANGED] }
+        lock_revision: { type: integer, description: "v2 終結釋放要帶；否則 409 REVISION_REQUIRED。DESTINATION_CHANGED 有值就要相符" }
+        new_destination_epoch: { type: integer, description: "只可用於 DESTINATION_CHANGED，而且必填" }
+    ReleaseResponse:
+      type: object
+      description: "server/main.py 加 ratable=false；lock_policy._release_result 帶 destination_epoch、lock_revision、contract_version。回應冇 lock_id。"
+      properties:
+        status: { type: string, example: PARKED_CONFIRMED }
+        session_id: { type: string }
+        ratable: { type: boolean, example: false }
+        released: { type: boolean }
+        result: { type: string, example: CLOSED }
+        destination_epoch: { type: integer }
+        lock_revision: { type: integer }
+        contract_version: { type: integer, example: 2 }
     SyncRequest:
       type: object
       required: [session_id, event_type, timestamp]
@@ -163,8 +190,8 @@ paths:
         content: { application/json: { schema: { $ref: "#/components/schemas/CommitRequest" } } }
       responses:
         "200":
-          description: 虛擬鎖建立；App 開 Google Maps 導航
-          content: { application/json: { schema: { $ref: "#/components/schemas/StatusOnly" } } }
+          description: 虛擬鎖建立。有 destination_epoch 時 body 見 CommitResponse；App 讀 lock_revision
+          content: { application/json: { schema: { $ref: "#/components/schemas/CommitResponse" } } }
         "409":
           description: LOCK_FULL；App 照播 spoken_cue，唔導航
           content: { application/json: { schema: { $ref: "#/components/schemas/LockFull" } } }
@@ -172,14 +199,14 @@ paths:
         "5XX": { $ref: "#/components/responses/ServerError" }
   /v1/session/release:
     post:
-      description: 唔做分級重試；離線即放棄
+      description: 唔做分級重試；離線即放棄。PARKED_CONFIRMED／USER_ABORTED 終結；DESTINATION_CHANGED 保持 ACTIVE
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/ReleaseRequest" } } }
       responses:
         "200":
-          description: 刪鎖，session 標 PARKED_CONFIRMED、ratable=false
-          content: { application/json: { schema: { $ref: "#/components/schemas/StatusOnly" } } }
+          description: 見 ReleaseResponse。ratable 係 false。PARKED_CONFIRMED 先至把 session 標成該 reason
+          content: { application/json: { schema: { $ref: "#/components/schemas/ReleaseResponse" } } }
   /v1/sync/outbox:
     post:
       requestBody:

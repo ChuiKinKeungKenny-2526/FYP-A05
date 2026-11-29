@@ -61,7 +61,7 @@ debug APK：`flutter build apk --debug`。覆蓋安裝用 `adb install -r`，唔
 
 ## 已知限制
 
-- 雲端未擋重複提交、未驗 feedback 內容、未做香港時間午夜截止、未檢查 `target_carpark_id`。
+- 行程反饋：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。trip-report 仍然冇香港時間午夜截止，body 亦冇 `target_carpark_id`。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 - 導航 SDK 轉彎語音跟裝置語言，App 控制唔到。App 自己嘅口播先係粵語。SDK 粵語未驗。
 - release 而家用 debug 簽名（`android/app/build.gradle.kts` 嘅 release `signingConfig`）。
 - 底欄留白同推薦卡 `BOTTOM OVERFLOWED BY 9.0 PIXELS` 交 UI。
@@ -285,6 +285,15 @@ policy.
 > and `docs/TERRAFORM_LIVE_SYNC.md`, section 5). Do not follow the "create the foundation" steps below on the live
 > project: use the import flow, and only `terraform apply` when the plan shows 0 to add / change / destroy.
 
+Official apply for the shared project is the GitHub Environment `gcp-apply`
+process in [`docs/CICD_DESIGN.md`](docs/CICD_DESIGN.md): a reviewed plan from
+`main`, then a manual approval, then apply. `.github/workflows/apply.yml` is
+**not on `main` yet** (this tree has no `.github/workflows/` directory), so
+that workflow cannot be run from here. The `terraform apply` commands in this
+section, including the ingestion steps above, are a personal/manual path for a
+project you control. They are not the official apply. This repository does not
+add `apply.yml`.
+
 ### 2. Configure Terraform and create the foundation
 
 Copy [`terraform.tfvars.example`](./terraform.tfvars.example) to
@@ -346,13 +355,18 @@ database has them off (see `docs/TERRAFORM_LIVE_SYNC.md`). Turning them on is a
 separate team decision and may incur additional charges; review the cost in
 `terraform plan` first.
 
-Build and push the image, then set `backend_image` in `terraform.tfvars` to the
-same image URI:
+The official Cloud Run image pin is the digest in `variables.tf`
+(`backend_image_digest`; Artifact Registry tag `dest-15aab20`, recorded in
+`docs/TERRAFORM_LIVE_SYNC.md`). Leave `backend_image` unset to use it.
+`server/main.py` reports API version `2.11.0`; that string is not an image
+tag in this repo. Do not use `:2.9.1` or invent a `:2.11.0` tag.
 
-```sh
-gcloud builds submit server \
-  --tag "asia-east2-docker.pkg.dev/YOUR_GCP_PROJECT_ID/hkparking/server:2.9.1"
+```text
+asia-east2-docker.pkg.dev/YOUR_GCP_PROJECT_ID/hkparking/server@sha256:578bba8d45a04cef4f8e4825e42815e0ce7eeeb004264728aff6d30b79102292
 ```
+
+To build a different image, run `gcloud builds submit server` and set
+`backend_image` to the digest Cloud Build prints (`.../server@sha256:...`).
 
 ### 4. Deploy and get the Cloud Run URL
 
@@ -392,7 +406,9 @@ Terraform workspace for both the foundation and full applies. Never commit
 
 Cloud Run can scale to zero, but Firestore and storage can incur charges. Check
 current GCP pricing and set project budgets/alerts before applying. No resources
-are created in GCP by this repository until you run `terraform apply`.
+are created in GCP by this repository until an apply runs. Merging to `main`
+does not apply. Official apply is the `gcp-apply` process above;
+`.github/workflows/apply.yml` is not on `main` yet.
 
 DATA.GOV.HK scheduled ingestion is opt-in as described above. The current scope does not include history workers,
 official POI data, Gemini perk reconciliation, or the 7-day/14-day chronic

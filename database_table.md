@@ -8,10 +8,13 @@
 | carpark_pain_points | Firestore | 運作中 | 停車場伏位／扣分總表 | carpark_id |
 | .../reports (子集合) | Firestore | 運作中 | 用家即時報料明細表 | {session_id}_{time_bucket} |
 | carpark_perks_master | Firestore | 空表 (未有數據) | 停車場優惠主表 | carpark_id |
-| carpark_capacity | Firestore | 未啟用 (Phase 3c) | 停車場容量與租約總帳 | carpark_id |
+| carpark_capacity | Firestore | 旗標已釘上（CAPACITY_BOOTSTRAP_ENABLED=true）；本輪冇覆核線上文件 | 停車場容量與租約總帳 | carpark_id |
 | regions/*/snapshot.json | GCS Bucket | 運作中 | 運輸署即時空位快照 (唯讀來源) | carpark_id (JSON 內部) |
-| manifest.json | GCS Bucket | 未啟用 (Phase 4a) | 快照更新鎖與版本目錄 | 單一檔案 |
+| manifest.json | GCS Bucket | Phase 4a 快取喺 main；官方 pin SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true | 快照更新鎖與版本目錄 | 單一檔案 |
 | grid_occupancy_history | BigQuery | 未啟用 (Phase 4b) | 歷史車位大數據分析表 | (region, grid_id, slot_start, record_type) |
+
+`carpark_capacity` 同 `manifest.json` 嘅狀態跟官方 `variables.tf` pin 同 `main` 程式（`CAPACITY_BOOTSTRAP_ENABLED`、`SNAPSHOT_ON_DEMAND_REFRESH_ENABLED`、`cloud_run.tf` 嘅 `snapshot_runtime_writer_live`／`roles/storage.objectUser`）。本輪冇呼叫 GCP，唔宣稱線上集合或物件已覆核。`grid_occupancy_history`（Phase 4b）仍然未啟用。
+
 2. Table 之間嘅關聯圖（Entity-Relationship 概念圖）
 你可以透過以下嘅架構圖，睇清楚 session_id 同 carpark_id 點樣將所有表串連埋一齊：
                        [ GCS: snapshot.json ] (提供即時總空位數)

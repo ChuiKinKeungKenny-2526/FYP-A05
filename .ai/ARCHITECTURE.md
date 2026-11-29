@@ -2,7 +2,11 @@
 title: "[v2.9.1 AI 全局知識] 香港泊車語音副駕 — 開發 Agent 總綱"
 ---
 
-> **現況（2026-11-09）以 `README.md` 同 `docs/HANDOFF_SHORT.md` 為準。** 行程唯一真實狀態喺 Dart `TripRuntime`。下面「`TripStateMachine.kt` 為唯一擁有者」係 v2.9.1 原文，已更正見各段標註。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。雲端未擋重複提交、未驗 feedback 內容、未做香港午夜截止、未檢查 `target_carpark_id`。
+> **呢份唔係 apply／基建真理。** 入口、限流、映像同 env flag 以 `cloud_run.tf`、`variables.tf`、`docs/TERRAFORM_LIVE_SYNC.md`、`README.md` 同 `docs/CICD_DESIGN.md` 為準。下面正文係 v2.9.1 歷史規格，包括 Cloud Armor 同「Cloud Run 只收負載平衡器流量」（`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`）嘅段落。官方 pin 係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。`.github/workflows/apply.yml` 尚未喺 `main`。本輪冇打 GCP 覆核 Cloud Run。
+>
+> **現況（客戶端，2026-11-09）以 `README.md` 同 `docs/HANDOFF_SHORT.md` 為準。** 行程唯一真實狀態喺 Dart `TripRuntime`。下面「`TripStateMachine.kt` 為唯一擁有者」係 v2.9.1 原文，已更正見各段標註。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。
+>
+> 雲端合約以 `main` 嘅 `server/` 為準，唔係本檔正文。`server/main.py` 嘅 `2.11.0` 係 API 字串，唔係文件版號。`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。trip-report 仍然冇香港午夜截止，body 亦冇 `target_carpark_id`。commit 成功（有 `destination_epoch`）會回 `contract_version`、`lock_id`、`lock_revision`、`destination_epoch`。release／confirm 會對 `lock_revision`；confirm 亦對 `destination_epoch`／`contract_version`。release 回應冇 `lock_id`。commit／release 要求 `target_carpark_id`。正文 §10.8 寫「`15aab20` 未驗 feedback／未擋重複提交／未檢查 `target_carpark_id`」係講緊嗰個映像，唔係講緊而家 `main` 嘅 trip-report 檢查。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 
 # 0. 文件定位與同步
 
