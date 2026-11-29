@@ -68,6 +68,19 @@ jobs:
                 ;;
             esac
             case "$f" in
+              firebase.json|firestore.rules|firestore.indexes.json)
+                # Not Terraform inputs yet. Still start this job so a
+                # rules or indexes-only change cannot skip every check.
+                terraform=true
+                ;;
+            esac
+            case "$f" in
+              scripts/*)
+                server=true
+                terraform=true
+                ;;
+            esac
+            case "$f" in
               .github/workflows/*)
                 app=true
                 server=true
@@ -167,6 +180,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Syntax-check scripts
+        # bash -n checks only the first file when given several arguments.
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh; do
+            bash -n "$f"
+          done
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
