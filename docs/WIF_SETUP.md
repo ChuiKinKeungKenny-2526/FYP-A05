@@ -16,7 +16,7 @@ Terraform state bucket：`total-velocity-507606-q2-tfstate`（prefix `hkparking`
 呢個倉庫喺個人帳號底下。按 [GitHub 說明](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)，個人倉庫嘅 Environment 只可以由擁有者設定。擁有者帳號係 `ChuiKinKeungKenny-2526`。
 
 1. **`main` 分支保護（已經開咗）**  
-   用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/branches 可以核對現況。`main` 嘅經典保護規則已喺 2026-11-29 大約 15:05（香港時間）設定：必須經 pull request、至少一個批准、過時審查會被作廢、唔可以 force push 或刪除呢條分支。`enforce_admins` 仍然係 false，即管理員暫時仲可以繞過。尚未加入必須通過嘅狀態檢查，因為 `.github/workflows/ci.yml` 仲未合入 `main`。等 CI 喺 `main` 之後，可以把必須通過嘅檢查名稱 `ci` 加進去；如果之後團隊想收緊，可以再勾選「Do not allow bypassing the above settings」（即 `enforce_admins`）。而家唔使由頭再建立呢條保護規則。只有推送權限唔夠改呢項。
+   用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/branches 可以核對現況。`main` 嘅經典保護規則已喺 2026-11-29 大約 15:05（香港時間）設定：必須經 pull request、至少一個批准、過時審查會被作廢、唔可以 force push 或刪除呢條分支。`enforce_admins` 仍然係 false，即管理員暫時仲可以繞過。`.github/workflows/ci.yml` 已經喺官方 `main`。尚未把必須通過嘅狀態檢查名稱 `ci` 加進分支保護，呢個可以之後先加；如果之後團隊想收緊，可以再勾選「Do not allow bypassing the above settings」（即 `enforce_admins`）。而家唔使由頭再建立呢條保護規則。只有推送權限唔夠改呢項。
 
 2. **GitHub Environment `gcp-apply`（已經存在）**  
    用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/environments 可以核對現況。名稱係 `gcp-apply`，已經開咗 Required reviewers，而且 `prevent_self_review` 為 true。現有確認人係 `ChuiKinKeungKenny-2526`、`YeeHimChow-2526`、`ChancheukMan-2526`、`CobusChan`。唔好再用工作流程去建立或覆蓋佢，亦唔好喺跟住呢份指南時改確認人名單。Environment 已經有確認關卡，但正式 apply 工作流程（例如 `apply.yml`）仍然 **唔好** 喺而家呢個 pull request 加入，呢個係之後先至做嘅檢查點。
