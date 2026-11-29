@@ -7,8 +7,8 @@
 - `X-Internal-API-Key: <INTERNAL_API_KEY>`（APK 內打包，只作基本識別）
   - Base URL／key 由建置設定 `HKP_API_BASE_URL`／`HKP_API_KEY` 提供（`local.properties`／`-P`／環境變數，絕不入庫）；只准 `https://`（debug 另准 localhost／127.0.0.1／10.0.2.2 嘅 http）；URL 或 key 空 → 當離線；唔跟 redirect；每次請求總時限 `API_TIMEOUT_MS`（SC-018）。範例見 `docs/api/`。
 - `Content-Type: application/json`
-- 入口限流由 Cloud Armor 處理；客戶端遇逾時／5xx 走分級重試（§4）。
-- **429（Cloud Armor 超限）單獨處理，唔即時重試、唔計入分級重試**：回應帶 `Retry-After`（秒）即等候該秒數（上限 `RATE_LIMIT_MAX_WAIT_MS`）；冇 `Retry-After` 即等候 `RATE_LIMIT_RETRY_DELAY_MS`；之後**只重試一次**。該次仍失敗（再 429、逾時或其他錯誤）→ 膠囊 `GREY_BREATHING`，同網絡失敗分支，等司機拍膠囊重試；口播沿用 GREY 分支，唔另加句子。
+- 官方入口係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。客戶端遇逾時／5xx 走分級重試（§4）。
+- **429（速率限制）單獨處理，唔即時重試、唔計入分級重試**：回應帶 `Retry-After`（秒）即等候該秒數（上限 `RATE_LIMIT_MAX_WAIT_MS`）；冇 `Retry-After` 即等候 `RATE_LIMIT_RETRY_DELAY_MS`；之後**只重試一次**。該次仍失敗（再 429、逾時或其他錯誤）→ 膠囊 `GREY_BREATHING`，同網絡失敗分支，等司機拍膠囊重試；口播沿用 GREY 分支，唔另加句子。官方部署冇 Cloud Armor；上面係客戶端收到 429 時嘅行為。
 
 ## 2. 客戶端需要嘅端點
 
@@ -60,7 +60,7 @@
 
 ### 2.2 `POST /v1/session/commit`
 
-`{ "session_id", "target_carpark_id" }` — 司機確認首選／拍卡後。
+`{ "session_id", "target_carpark_id" }` 只係舊欄，唔係而家完整合約。現行 commit 仲帶 `destination_epoch` 同 `idempotency_key`（見下面「Phase 3b 補充」）。司機確認首選／拍卡後送出。
 
 - **200**：後端以 Firestore transaction 讀後寫建立虛擬鎖；本程轉 COMMITTED。
 - **409 `{"status":"LOCK_FULL","spoken_cue":"…"}`**：有效剩餘已滿；客戶端照播 spoken_cue，膠囊維持現狀，司機可講「有冇第二個」另選（重發 recommend）。
@@ -75,7 +75,7 @@
 
 ### 2.3 `POST /v1/session/release`
 
-`{ "session_id", "target_carpark_id", "reason": "PARKED_CONFIRMED" }` — 泊妥確認（目標場 150m 內或地庫斷訊＋熄匙）時，原生於寫入今日行程候選後在線即送；離線即放棄（鎖至多保留至 30 分鐘 `expire_at`）。伺服器刪除 `virtual_locks/{session_id}`，並將 session 標記 `PARKED_CONFIRMED`、`ratable = false`（待司機確認）。
+`{ "session_id", "target_carpark_id", "reason": "PARKED_CONFIRMED", "lock_revision" }` — v2 終結釋放要帶 `lock_revision`（否則 409 `REVISION_REQUIRED`；見下面「Phase 3b 補充」）。泊妥確認（目標場 150m 內或地庫斷訊＋熄匙）時，原生於寫入今日行程候選後在線即送；離線即放棄（鎖至多保留至 30 分鐘 `expire_at`）。伺服器刪除 `virtual_locks/{session_id}`，並將 session 標記 `PARKED_CONFIRMED`、`ratable = false`（待司機確認）。
 
 ### 2.4 `POST /v1/sync/outbox`
 
@@ -88,7 +88,7 @@
   - 1 小時窗口內先以來源 IP 做 5 分鐘群組，再以 distinct `session_id` 去重；累積 ≥2 個獨立來源 → 該選項排序封頂（不得排在首個未被回報之選項之前）＋口播黃旗「近期有司機回報疑似霸位，請留意現場」。
   - 眾包回報一律不作排除；排除只來自官方數據。
   - 客戶端**不收集、不送出**裝置 ID；Play Integrity 屬後期階段（只用於 crowd-report）。
-- `trip-report`：App 送出 body 只係 `{session_id, trip_timestamp, feedback:{rating_tag, perk_status_tag, perk_notes}}`。`rating_tag` 係 `GOOD`／`OK`／`BAD`，`perk_status_tag` 係 `VALID`／`INVALID`／`NONE`。`carpark_id` 唔入 body。舊 overlay `submitTripReport` **已停用（2026-11-09）**。舊規格寫只接受 `PARKED_CONFIRMED` 且 `ratable = true`、未知 session → 404、未確認 → 409。雲端 `15aab20` 仍未擋重複提交、未驗 feedback 內容、未做香港午夜截止、未檢查 `target_carpark_id`。呢幾項未完成，唔當已解決。
+- `trip-report`：App 送出 body 只係 `{session_id, trip_timestamp, feedback:{rating_tag, perk_status_tag, perk_notes}}`。`rating_tag` 係 `GOOD`／`OK`／`BAD`，`perk_status_tag` 係 `VALID`／`INVALID`／`NONE`。`carpark_id` 唔入 body。舊 overlay `submitTripReport` **已停用（2026-11-09）**。舊規格寫只接受 `PARKED_CONFIRMED` 且 `ratable = true`、未知 session → 404、未確認 → 409。`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。香港午夜截止仍然未做。trip-report 仍然冇 `target_carpark_id`。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 - 今日行程清單讀本機 `TodayTripStore`（SharedPreferences）；後端**不設**行程查詢端點。
 
 ## 3. `session_id`（客戶端契約）
@@ -147,7 +147,7 @@
 - 409 `{"status": code}`：`STALE_EPOCH`、`SESSION_CLOSED`、`SESSION_EXPIRED`、`EPOCH_REQUIRED`、`REVISION_REQUIRED`、`LOCK_FULL`；404 `SESSION_NOT_FOUND`（commit 唔會自動開 session）。
 - 冇版本（v1）請求：只可以操作 v1 session／鎖；唔可以刪 v2 鎖或者繞過 epoch 檢查。
 
-### Phase 3c 參數表（2026-11-08，未部署）
+### Phase 3c 參數表（2026-11-08；欄位已在官方 main）
 
 | 欄位 | 端點 | 用途 | 單位 | 限制 |
 |---|---|---|---|---|
