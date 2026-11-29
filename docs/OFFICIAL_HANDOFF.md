@@ -1,6 +1,6 @@
 # 官方操作交代
 
-記錄日期：2026-11-29（香港時間）。本文寫喺官方 `main` `74ce714`（pull request #19 合併）之後。下面係已經生效嘅操作事實，另一個人或者之後嘅 AI 可以照住做。
+記錄日期：2026-11-29（香港時間）。本文寫喺官方 `main` `74ce714`（pull request #19 合併）之後。下面係已經生效嘅操作事實；備份桶俾兩位專案 Owner 使用者嘅常設物件讀取已決定，但未授予、未生效（見第 3 節）。另一個人或者之後嘅 AI 可以照住做。
 
 呢份係操作交代。完整度仍然見 [`OFFICIAL_STATUS.md`](OFFICIAL_STATUS.md)。統一起點見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。App 交接仍然係 [`HANDOFF_SHORT.md`](HANDOFF_SHORT.md)、[`REAL_MODE_HANDOFF.md`](REAL_MODE_HANDOFF.md)、[`../.ai/HANDOFF.md`](../.ai/HANDOFF.md)。本文唔取代呢幾份，亦唔改寫官方基準。
 
@@ -66,30 +66,31 @@ Environment `gcp-apply`（id `28895476687`）：
 
 每日工作仍然係香港時間 02:00，名 `hkparking-secret-backup`。實作見 `jobs/secret_backup/backup.py`。物件內容係該版本嘅密鑰位元組本身（`application/octet-stream`），唔係再包一層 JSON。
 
-權威桶 IAM 嘅設計係冇常設人類物件讀取。而家唯一 binding 係 `roles/storage.objectCreator` 俾 `serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com`。專案擁有者都冇常設嘅物件 get 或 list。
+而家嘅桶政策（只讀政策，唔讀物件）仍然只有一條 binding：`roles/storage.objectCreator` 俾 `serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com`。`gcloud storage ls` 同 `gcloud storage cp` 而家做唔到。
 
-還原只喺官方密鑰遺失或者需要復原時先做。步驟：
+官方打算嘅常設物件 list 同 get，只俾而家兩個 GCP 專案 Owner 使用者，而且只喺呢個備份桶加桶層 `roles/storage.objectViewer`：
 
-1. 專案擁有者用自己嘅使用者身份，暫時授予一個指定嘅人類操作者物件 list 同 get。如果專案擁有者自己做還原，就授予自己嘅使用者。範圍只限桶 `gs://total-velocity-507606-q2-secret-backups`，例如桶層 `roles/storage.objectViewer`。有呢個授權先可以 `gcloud storage ls` 列名同 `gcloud storage cp` 下一個物件。唔好授予 `fyp-terraform-plan@total-velocity-507606-q2.iam.gserviceaccount.com` 或 `fyp-terraform-apply@total-velocity-507606-q2.iam.gserviceaccount.com` 物件 get、list 或 create，亦唔好用呢兩個帳戶還原。唔好用 `roles/storage.admin` 或 Editor 嚟方便還原。唔好喺專案層級加呢個角色。加綁定用 `add-iam-policy-binding`，唔好用一份新政策覆蓋成個桶，以免刪走備份工作帳戶嘅 `objectCreator`。
-2. 揀一個已經知道嘅物件名。第一次成功備份嘅兩個名見上面。之後嘅物件都跟 `{secret id}/{version id}/{香港時間戳}`。時間戳入面嘅 `+0800` 係物件名本身。要先搵名，只列名：`gcloud storage ls --recursive "gs://total-velocity-507606-q2-secret-backups/hkparking-internal-api-key/"`（另一條密鑰換 secret id）。唔好用 `gcloud storage cat`、`gsutil cat` 或其他會把內容印到終端機嘅指令。
+- `user:chowenochcyn@gmail.com`
+- `user:goo123123jimmy@gmail.com`
+
+member 必須係 `user:`，唔好係服務帳戶。Owner 名單如果變咗，先跑 `gcloud projects get-iam-policy total-velocity-507606-q2`，核對邊啲 `user:` 仍然有 `roles/owner`，再按新名單改桶層綁定。唔好把專案層級嘅 `roles/owner`、`roles/editor` 或 `roles/viewer` 寫返呢個桶政策。唔好喺專案層級授予 `objectViewer`。唔好用 `roles/storage.admin` 或 Editor。唔好俾 `fyp-terraform-plan`、`fyp-terraform-apply`、應用程式 runtime 服務帳戶，或者備份工作帳戶（除咗現有 `roles/storage.objectCreator`）物件 get、list 或 create。
+
+呢兩條 `objectViewer` 係官方打算，未生效。呢份文件唔改 IAM。`secret_backup.tf` 嘅桶政策係權威，而家只得備份工作帳戶嘅 `objectCreator`。未把呢兩位 `user:` 寫入該政策之前，之後嘅官方 apply 會把人手加上嘅桶層綁定寫走。未喺桶政策見到呢兩條綁定之前，停低。唔好另開一條還原路徑。
+
+還原只喺官方密鑰遺失或者需要復原，而且上面兩條桶層綁定已經存在時先做。用自己嘅使用者身份（上述兩位其中一位）。唔好用 plan 或 apply 服務帳戶。
+
+1. 先 `gcloud storage buckets get-iam-policy gs://total-velocity-507606-q2-secret-backups`。呢個指令只讀政策。兩條 `user:` 嘅桶層 `roles/storage.objectViewer` 未齊就停低。
+2. 揀一個物件名。第一次成功備份嘅兩個名見上面。之後嘅物件都跟 `{secret id}/{version id}/{香港時間戳}`。時間戳入面嘅 `+0800` 係物件名本身。要先搵名，只列名：`gcloud storage ls --recursive "gs://total-velocity-507606-q2-secret-backups/hkparking-internal-api-key/"`（另一條密鑰換 secret id）。唔好用 `gcloud storage cat`、`gsutil cat` 或其他會把內容印到終端機嘅指令。
 3. 下載那一個物件到 git 工作樹以外嘅本機檔。目的地必須係檔案，唔好係 `-`。
 4. 用 `gcloud secrets versions add` 把呢個檔原樣加做**現有**密鑰外殼嘅新版本。專案係 `total-velocity-507606-q2`。唔好先 base64，唔好再包一層，唔好打開個檔。
 5. 確認新版本嘅 state 係 `ENABLED`。用 `gcloud secrets versions list` 或 `gcloud secrets versions describe`，唔好用 `gcloud secrets versions access`。
 6. 刪除本機檔。確認失敗都要先刪除個檔，先至停低。
-7. 本機檔刪除之後，無論還原成功定失敗，即刻撤銷第 1 步同一個 member、同一個 role。唔好留成常設 binding。撤銷之後，桶政策應只剩備份工作帳戶嘅 `roles/storage.objectCreator`。可以用 `gcloud storage buckets get-iam-policy` 核對政策；呢個指令只讀政策，唔讀物件。
-8. 唔好喺聊天、pull request、Terraform 或文件貼上或印出密鑰內容。
-9. 唔好重建密鑰外殼，亦唔好重建 Artifact Registry 嚟還原一條密鑰。
+7. 唔好喺聊天、pull request、Terraform 或文件貼上或印出密鑰內容。
+8. 唔好重建密鑰外殼，亦唔好重建 Artifact Registry 嚟還原一條密鑰。
 
 跳過 DISABLED 版本嘅政策生效之後，DISABLED 版本冇備份，桶入面可能冇佢哋。唔好為咗複製而先 enable 一個 DISABLED 版本。
 
-本機檔放喺倉庫外面。下面先加暫時授權，再下載同加版本；物件名同密鑰 id 換成你要還原嗰一個，例子用第一次備份嘅 API 密鑰物件。`OPERATOR_EMAIL` 換成做還原嗰個人類使用者嘅電郵，member 保持 `user:` 開頭，唔好換成服務帳戶。正式服務嘅 `secret_key_ref.version` 係 `latest`（`cloud_run.tf`）。呢個步驟只加版本，唔開新修訂，亦唔改 `backend_secret_reload_ts`。
-
-```bash
-gcloud storage buckets add-iam-policy-binding \
-  gs://total-velocity-507606-q2-secret-backups \
-  --member="user:OPERATOR_EMAIL" \
-  --role="roles/storage.objectViewer"
-```
+本機檔放喺倉庫外面。下面先確認兩條桶層 `objectViewer` 已經存在，再下載同加版本；物件名同密鑰 id 換成你要還原嗰一個，例子用第一次備份嘅 API 密鑰物件。正式服務嘅 `secret_key_ref.version` 係 `latest`（`cloud_run.tf`）。呢個步驟只加版本，唔開新修訂，亦唔改 `backend_secret_reload_ts`。呢段指令唔改桶 IAM。
 
 ```bash
 umask 077
@@ -116,21 +117,7 @@ else
 fi
 ```
 
-`versions list` 只顯示版本名同 state。新版本那一行必須係 `ENABLED`。清單或 `versions describe --format='value(state)'` 都唔會印出密鑰內容。
-
-上面個程式刪咗本機檔之後（中途失敗都一樣，trap 會刪檔），即刻撤銷同一個暫時授權：
-
-```bash
-gcloud storage buckets remove-iam-policy-binding \
-  gs://total-velocity-507606-q2-secret-backups \
-  --member="user:OPERATOR_EMAIL" \
-  --role="roles/storage.objectViewer"
-
-gcloud storage buckets get-iam-policy \
-  gs://total-velocity-507606-q2-secret-backups
-```
-
-核對結果應只剩 `roles/storage.objectCreator` 俾 `serviceAccount:fyp-secret-backup@total-velocity-507606-q2.iam.gserviceaccount.com`。
+`versions list` 只顯示版本名同 state。新版本那一行必須係 `ENABLED`。清單或 `versions describe --format='value(state)'` 都唔會印出密鑰內容。上面個程式會刪本機檔；中途失敗都一樣，trap 會刪檔。
 
 ## 4. 備份工作嘅格式規則
 
@@ -176,4 +163,4 @@ Plan 服務帳戶 `fyp-terraform-plan` 有自訂角色 `projects/total-velocity-
 
 冇開桶、更新桶、`setIamPolicy`，亦冇物件權限。
 
-唔好再授予 plan 或 apply 對備份桶嘅物件 get 或 list。備份工作帳戶可以建立物件。桶嘅權威 IAM 唔好留 project Viewer、Editor 或 Owner 嘅物件權限，亦唔好俾 apply、plan 或應用程式 runtime 服務帳戶讀物件。權威政策冇常設人類物件讀取；還原只可以短暫授予指定人類操作者桶層物件 list 同 get，並且喺本機檔刪除後即刻撤銷（見第 3 節）。
+唔好再授予 plan 或 apply 對備份桶嘅物件 get 或 list。備份工作帳戶可以建立物件，唔好再俾佢物件 get 或 list。桶政策唔好寫入專案層級嘅 `roles/owner`、`roles/editor` 或 `roles/viewer`，亦唔好俾 apply、plan 或應用程式 runtime 服務帳戶讀物件。唔好用 `roles/storage.admin` 或 Editor，亦唔好喺專案層級授予 `objectViewer`。官方打算嘅常設人類物件讀取只係第 3 節嗰兩位而家嘅專案 Owner 使用者、桶層 `roles/storage.objectViewer`；呢兩條 binding 未生效。未見到佢哋之前，還原要停低。
