@@ -13,7 +13,7 @@
 - 官方入口係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。
 - 官方 Terraform pin：`CAPACITY_BOOTSTRAP_ENABLED=true`、`SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true`；runtime service account 同時有 `roles/storage.objectViewer` 同 `roles/storage.objectUser`（`cloud_run.tf` 嘅 `snapshot_runtime_writer_live`）。`config.py` 喺冇環境變數時，按需刷新預設仍然係 false。
 - 把程式推上 GitHub 唔會自動改雲端。官方 `main` 已經有 pull request 檢查（`.github/workflows/ci.yml`）同計劃用 WIF。正式 apply 路徑係 `.github/workflows/apply.yml`：只可以由 `main` 以 `workflow_dispatch` 觸發，要輸入 `APPLY`，並經 GitHub Environment `gcp-apply` 批准；唔會因 `push` 或 `pull_request` 自動 apply。名單上嘅 reviewer 可以批准自己觸發嘅 run。
-- 合併入 `main`、而且改咗 `*.tf`、`.terraform.lock.hcl` 或 `ci/terraform-ci.tfvars` 嘅 pull request，會由只負責留言嘅 `.github/workflows/official-apply-nudge.yml` 喺該 PR 寫低下一步：打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml ，揀分支 `main`，將 confirm 設成正好 `APPLY`，再喺該次 run 批准 `gcp-apply`。只改 App、說明文件、其他 `ci/` 檔、`terraform.tfvars.example`，或者只改 workflow、腳本或呢份說明，唔會留呢則留言。留言有固定標記，重跑唔會重複貼。呢個工作流程唔會 dispatch apply。
+- 合併入 `main`、而且改咗 `*.tf`、`.terraform.lock.hcl`、`ci/terraform-ci.tfvars` 或 `jobs/secret_backup/backup.py` 嘅 pull request，會由只負責留言嘅 `.github/workflows/official-apply-nudge.yml` 喺該 PR 寫低下一步：打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml ，揀分支 `main`，將 confirm 設成正好 `APPLY`，再喺該次 run 批准 `gcp-apply`。只改 App、說明文件、其他 `ci/` 檔、`terraform.tfvars.example`，或者只改 workflow、腳本或呢份說明，唔會留呢則留言。留言有固定標記，重跑唔會重複貼。呢個工作流程唔會 dispatch apply。
 - 終端機可以執行 `bash scripts/dispatch-official-apply.sh`。操作者要先輸入 `APPLY`，腳本先用 `gh` 對官方倉庫 `main` dispatch 上面同一個工作流程，並印出今次 run 嘅網址。佢唔會喺本機跑 `terraform plan` 或 `terraform apply`，亦唔會跳過 `gcp-apply` 批准。
 
 ## 元件齊、路徑打通（線上仍未驗）
@@ -42,6 +42,7 @@
 - 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。合併計劃相關改動之後嘅 PR 留言，同 `scripts/dispatch-official-apply.sh`，都只係帶人去呢一步。
 - 而家範圍唔包括 history workers、官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
+- 兩條 Secret Manager 密鑰（`hkparking-internal-api-key`、`hkparking-crowd-ip-hash-secret`）未銷毀版本嘅每日備份已寫入 Terraform：獨立桶 `total-velocity-507606-q2-secret-backups`（asia-east2、統一桶層存取、禁止公開、物件版本、約 90 日生命週期、冇保留鎖）、專用服務帳戶、Cloud Run Job、香港時間 02:00 排程。未官方 apply，雲端未有呢個備份，亦未寫入任何密鑰內容。備份桶政策只留備份執行帳戶嘅物件建立權。正式 apply 身份同計劃身份唔會因此讀到密鑰內容或呢個桶嘅物件。第一次 apply 仍要專案擁有者先授予開桶同設定桶 IAM、而且唔包含物件讀取嘅窄權限，否則會喺開桶失敗。見 [`CICD_DESIGN.md`](CICD_DESIGN.md)。
 
 ## 有咗，但未驗證
 

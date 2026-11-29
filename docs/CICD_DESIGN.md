@@ -21,7 +21,7 @@
 |---|---|
 | App：`lib/`、`test/`、`android/`、`pubspec.yaml`、`pubspec.lock`、`analysis_options.yaml`、以及 App 資源／工具 | `flutter analyze`、`flutter test` |
 | 伺服器：`server/`、`server/requirements.txt`、`server/requirements-dev.txt` | `pytest`（見第 3 節） |
-| 雲端設定：`*.tf`、`.terraform.lock.hcl`、`ci/terraform-ci.tfvars`、`terraform.tfvars.example`、`variables.tf` 等 Terraform 檔 | `terraform fmt -check`、`terraform validate`、只讀 `terraform plan` |
+| 雲端設定：`*.tf`、`.terraform.lock.hcl`、`ci/terraform-ci.tfvars`、`terraform.tfvars.example`、`variables.tf`、`jobs/secret_backup/` 等 Terraform 檔 | `terraform fmt -check`、`terraform validate`、只讀 `terraform plan`、密鑰備份單元測試同計劃檢查自我測試 |
 | 同時改多個範圍，或者改到 `.github/workflows/` | 上述受影響嘅檢查一齊跑 |
 | 只改說明文件（例如 `docs/`、根目錄 Markdown），而且冇改到上面嘅路徑 | 唔跑應用測試，亦唔向 Google Cloud 要計劃 |
 
@@ -62,6 +62,8 @@ backend_secret_reload_ts  = "1795798559"
 - 出現未喺拉請求說明清楚嘅刪除
 - 計劃會改動 Cloud Run 正式服務嘅映像、流量修訂，或會強迫開新修訂（喺正式映像未回到映像庫之前）
 - 今次改咗 Terraform／雲端設定，但計劃因為權限或設定問題跑唔成（失敗關閉，唔可以當跳過）
+- 計劃授予 apply 或 plan 身份密鑰內容讀取（包括 `roles/secretmanager.secretAccessor`），把密鑰讀取放到專案層級，放寬自訂角色去包含 `secretmanager.versions.access`，或者備份桶 `total-velocity-507606-q2-secret-backups` 嘅政策唔係只俾備份執行帳戶 `roles/storage.objectCreator`（例如仍然留有 projectViewer／projectEditor／projectOwner，或者俾 apply、plan、應用程式服務帳戶讀物件）
+- 計劃銷毀密鑰備份桶、備份工作、排程或相關權限。任何 delete 本來已經失敗關閉；兩條密鑰外殼同 `hkparking` 映像庫嘅保護維持不變
 
 計劃結果係「冇任何改動」，或者只有已說明、而且唔屬於上面禁項嘅改動，先至可以算通過。計劃全文要留喺拉請求嘅檢查紀錄，方便審查。
 
@@ -71,12 +73,13 @@ CI **唔會**執行 `terraform apply`。
 
 - 只可以由已經合併進 `main` 嘅版本觸發。官方路徑係 `.github/workflows/apply.yml`，只接受 `workflow_dispatch`，並使用已經存在嘅 GitHub Environment `gcp-apply`。唔好加 `push` 或 `pull_request` 去自動 apply。
 - 要由 GitHub Environment `gcp-apply` 名單上嘅 reviewer 喺該次 run 批准。Required reviewers 維持開啟。`prevent_self_review` 而家係關閉，名單上嘅 reviewer 可以批准自己觸發嘅 run。
-- 有 pull request 合併入 `main`，而且改動咗 `*.tf`、`.terraform.lock.hcl` 或 `ci/terraform-ci.tfvars` 時，`.github/workflows/official-apply-nudge.yml` 會喺該 PR 留言，附上 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml ，並寫明：揀分支 `main`、confirm 輸入正好 `APPLY`、再批准該次 run 嘅 `gcp-apply`。留言用固定標記，重跑唔會重複貼。呢個工作流程只得留言同讀取改動路徑所需嘅權限，唔申請 `id-token`，唔使用 GCP 或 WIF，亦唔會 dispatch apply。只改 App、說明文件、`ci/` 入面其他檔（包括計劃檢查腳本）、`terraform.tfvars.example`，或者只改 `.github/workflows/`、腳本或呢份說明，唔會留呢則留言。
+- 有 pull request 合併入 `main`，而且改動咗 `*.tf`、`.terraform.lock.hcl`、`ci/terraform-ci.tfvars` 或 `jobs/secret_backup/backup.py` 時，`.github/workflows/official-apply-nudge.yml` 會喺該 PR 留言，附上 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml ，並寫明：揀分支 `main`、confirm 輸入正好 `APPLY`、再批准該次 run 嘅 `gcp-apply`。留言用固定標記，重跑唔會重複貼。呢個工作流程只得留言同讀取改動路徑所需嘅權限，唔申請 `id-token`，唔使用 GCP 或 WIF，亦唔會 dispatch apply。只改 App、說明文件、`ci/` 入面其他檔（包括計劃檢查腳本）、`terraform.tfvars.example`、備份測試檔，或者只改 `.github/workflows/`、腳本或呢份說明，唔會留呢則留言。
 - 終端機可以執行 `bash scripts/dispatch-official-apply.sh`（Windows Git Bash 同一般 bash 都可以）。操作者要先輸入正好 `APPLY`，腳本先用 `gh` 對官方倉庫 `main` dispatch `.github/workflows/apply.yml`（confirm 係 `APPLY`），然後印出今次 run 嘅網址，等 reviewer 去批准 `gcp-apply`。腳本唔會喺本機執行 `terraform plan` 或 `terraform apply`，亦唔會跳過 Environment 批准。
 - 同一時間只可以有一個 apply。批准前要再跑一次 `terraform plan`，用同一份 `ci/terraform-ci.tfvars`；得同先前審查過嘅計劃一致（仍然係「冇任何改動」，或者只係今次已同意嘅改動），先至可以 apply。比較時只核對資源改動，忽略嘈雜嘅計劃中繼資料。
 - 為減少誤觸，dispatch 要輸入確認字 `APPLY`，先會進入 apply 工作；輸入其他字仍然可以跑審查計劃，但唔會 apply。
 - 呢條路徑起好之後，正式改雲要走呢個關口，唔好再用個人電腦作為預設 apply 方式。緊急情況先至例外，而且要保留當次計劃同事後紀錄。
 - 已知、有意保留嘅差距（擷取排程時段、`raw/` 未有生命週期、原文欄位精簡）見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。第一版 CD 唔會順便改呢啲項目。
+- 密鑰備份（`secret_backup.tf`、`jobs/secret_backup/backup.py`）只經上面同一條官方 apply。每日香港時間 02:00，把 `hkparking-internal-api-key` 同 `hkparking-crowd-ip-hash-secret` 未銷毀版本寫入獨立桶 `total-velocity-507606-q2-secret-backups`，唔寫入 state snapshot 桶，亦唔改正式服務映像。Apply 同 plan 身份唔會得到密鑰內容讀取，亦唔會得到呢個桶嘅物件權限。第一次 apply 之前，要由專案擁有者授予 apply 身份只限開桶同管理桶 IAM 嘅權限：`storage.buckets.create`、`storage.buckets.get`、`storage.buckets.update`、`storage.buckets.getIamPolicy`、`storage.buckets.setIamPolicy`。唔好同時授予 `storage.objects.get`、`storage.objects.list`、`storage.objects.create`，亦唔好用 `roles/storage.admin` 或 Editor 代替。呢個授予唔喺 Terraform 入面，因為 apply 身份改唔到自己嘅專案 IAM。未授予之前，官方 apply 會喺開桶失敗，唔會為咗過到關而加物件讀取權。
 
 ## 5. AI 審查（第一版稍後加，規則先定）
 
