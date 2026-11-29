@@ -286,14 +286,17 @@ policy.
 > and `docs/TERRAFORM_LIVE_SYNC.md`, section 5). Do not follow the "create the foundation" steps below on the live
 > project: use the import flow, and only `terraform apply` when the plan shows 0 to add / change / destroy.
 
-Official apply for the shared project is the GitHub Environment `gcp-apply`
-process in [`docs/CICD_DESIGN.md`](docs/CICD_DESIGN.md): a reviewed plan from
-`main`, then a manual approval, then apply. `.github/workflows/apply.yml` is
-**not on `main` yet** (this tree has no `.github/workflows/` directory), so
-that workflow cannot be run from here. The `terraform apply` commands in this
-section, including the ingestion steps above, are a personal/manual path for a
-project you control. They are not the official apply. This repository does not
-add `apply.yml`.
+Official apply for the shared project goes only through
+`.github/workflows/apply.yml`: `workflow_dispatch` on `main`, confirm exactly
+`APPLY`, then GitHub Environment `gcp-apply` approval. See
+[`docs/CICD_DESIGN.md`](docs/CICD_DESIGN.md). If
+`.github/workflows/official-apply-nudge.yml` or
+`scripts/dispatch-official-apply.sh` fails, open
+https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml,
+choose **Run workflow**, branch `main`, set confirm to exactly `APPLY`, then
+**Review deployments**, select `gcp-apply`, and **Approve and deploy**.
+The `terraform apply` commands later in this section are for standing up a
+project you control. They are not the official apply.
 
 ### 2. Configure Terraform and create the foundation
 
@@ -408,8 +411,7 @@ Terraform workspace for both the foundation and full applies. Never commit
 Cloud Run can scale to zero, but Firestore and storage can incur charges. Check
 current GCP pricing and set project budgets/alerts before applying. No resources
 are created in GCP by this repository until an apply runs. Merging to `main`
-does not apply. Official apply is the `gcp-apply` process above;
-`.github/workflows/apply.yml` is not on `main` yet.
+does not apply. Official apply is the `apply.yml` process above.
 
 DATA.GOV.HK scheduled ingestion is opt-in as described above. The current scope does not include history workers,
 official POI data, Gemini perk reconciliation, or the 7-day/14-day chronic
