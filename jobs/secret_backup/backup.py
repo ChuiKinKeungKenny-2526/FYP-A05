@@ -1,12 +1,17 @@
-"""Copy undestroyed Secret Manager versions into the backup bucket.
+"""Copy enabled Secret Manager versions into the backup bucket.
 
 This source is embedded in the Cloud Run job. It must not contain secret values.
-Logs may include success or failure, secret id, version id, object name, and
-byte size only. Payloads, checksums, tokens, and response bodies are not logged.
+Logs may include success, failure, or skip, plus secret id, version id, state,
+object name, and byte size only. Payloads, checksums, tokens, and response
+bodies are not logged.
 
 Object names are {secret_id}/{version_id}/{timestamp}. The timestamp is Hong
 Kong local time (UTC+8, no daylight saving) so a 02:00 schedule is readable.
-Destroyed versions are skipped. Enabled and disabled versions are copied.
+Destroyed versions are skipped. Disabled versions are not accessed: Secret
+Manager will not return them until they are enabled again, and this job does
+not enable, disable, or destroy any version. A disabled version does not by
+itself fail the job. A secret with no enabled version fails closed, because
+there is nothing that can be backed up. Enabled versions are copied.
 
 A version name must be projects/{project}/secrets/{secret}/versions/{digits}.
 The project segment may be the configured project id or an all-digit project
@@ -238,6 +243,30 @@ def _list_versions(http: Http, token: str, project: str, secret: str) -> list[tu
     raise BackupError(f"list versions failed secret={secret} http=0")
 
 
+def _parse_crc32c(value: object) -> int:
+    """Parse SecretPayload.dataCrc32c as a uint32.
+
+    AccessSecretVersion encodes the CRC32C as an int64 decimal string (the
+    value can be downconverted to uint32). A JSON number is accepted as well.
+    Missing callers are handled separately. Unparseable and out-of-range
+    values fail closed, and the field value is not included in the error.
+    """
+    if isinstance(value, bool):
+        raise BackupError("access payload checksum invalid")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
+        try:
+            parsed = int(value)
+        except ValueError:
+            raise BackupError("access payload checksum invalid") from None
+    else:
+        raise BackupError("access payload checksum invalid")
+    if parsed < 0 or parsed > 0xFFFFFFFF:
+        raise BackupError("access payload checksum invalid")
+    return parsed
+
+
 def _payload_from_access(parsed: dict) -> bytes:
     payload = parsed.get("payload")
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), str):
@@ -246,14 +275,10 @@ def _payload_from_access(parsed: dict) -> bytes:
         data = base64.b64decode(payload["data"], validate=True)
     except (ValueError, binascii.Error):
         raise BackupError("access payload was not valid base64") from None
-    crc_text = payload.get("dataCrc32c")
-    if not isinstance(crc_text, str) or not crc_text:
+    if "dataCrc32c" not in payload or payload.get("dataCrc32c") in (None, ""):
         raise BackupError("access payload missing checksum")
-    try:
-        expected = base64.b64decode(crc_text, validate=True)
-    except (ValueError, binascii.Error):
-        raise BackupError("access payload checksum invalid") from None
-    if expected != _crc32c(data).to_bytes(4, "big"):
+    expected = _parse_crc32c(payload.get("dataCrc32c"))
+    if expected != (_crc32c(data) & 0xFFFFFFFF):
         raise BackupError("access payload checksum mismatch")
     return data
 
@@ -345,12 +370,30 @@ def backup_versions(
             failures.append(message)
             print(f"backup failed: {message}", flush=True)
             continue
+        saw_enabled = False
         for version_id, state in versions:
+            if state == "DISABLED":
+                print(
+                    f"backup skipped secret={secret} version={version_id} "
+                    f"state=DISABLED because it is not accessible",
+                    flush=True,
+                )
+                continue
+            if state != "ENABLED":
+                message = f"unexpected version state secret={secret}"
+                failures.append(message)
+                print(f"backup failed: {message}", flush=True)
+                continue
+            saw_enabled = True
             try:
                 _backup_one(http, token, project, bucket, secret, version_id, state, stamp)
             except BackupError as exc:
                 failures.append(str(exc))
                 print(f"backup failed: {exc}", flush=True)
+        if not saw_enabled:
+            message = f"no enabled versions secret={secret}"
+            failures.append(message)
+            print(f"backup failed: {message}", flush=True)
     return failures
 
 
