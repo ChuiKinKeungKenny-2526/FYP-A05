@@ -2,7 +2,7 @@
 
 呢份文件係官方統一分支 `main` 之上，第一版持續整合（CI）同持續交付（CD）嘅可開工設計。目標係：同學由 `main` 開分支改嘢時，合併前先自動檢查；真正改雲端要再經人手確認。把程式推上 GitHub **唔會**自動 `terraform apply`。
 
-倉庫：https://github.com/YeeHimChow-2526/FYP-A05
+倉庫：https://github.com/ChuiKinKeungKenny-2526/FYP-A05
 
 示範用預覽路徑、同完整模擬器／真機驗收，唔納入第一版必跑項目，之後再加。
 
@@ -69,9 +69,10 @@ CI **唔會**執行 `terraform apply`。
 
 ## 4. 正式 apply（CD）
 
-- 只可以由已經合併進 `main` 嘅版本觸發，例如 GitHub Environment（建議名稱 `gcp-apply`）配 `workflow_dispatch`。
-- 要由團隊事先指定嘅少數確認人喺 GitHub 批准。建議至少兩名確認人，而且最好唔好由發起呢次更新嘅同一個人單獨批准自己嘅 apply。
-- 同一時間只可以有一個 apply。批准前要再跑一次 `terraform plan`，用同一份 `ci/terraform-ci.tfvars`；得同先前審查過嘅計劃一致（仍然係「冇任何改動」，或者只係今次已同意嘅改動），先至可以 apply。
+- 只可以由已經合併進 `main` 嘅版本觸發。官方路徑係 `.github/workflows/apply.yml`，只接受 `workflow_dispatch`，並使用已經存在嘅 GitHub Environment `gcp-apply`。唔好加 `push` 或 `pull_request` 去自動 apply。
+- 要由團隊事先指定嘅少數確認人喺 GitHub 批准。建議至少兩名確認人，而且最好唔好由發起呢次更新嘅同一個人單獨批准自己嘅 apply。`gcp-apply` 已經開咗 Required reviewers 同 `prevent_self_review`。
+- 同一時間只可以有一個 apply。批准前要再跑一次 `terraform plan`，用同一份 `ci/terraform-ci.tfvars`；得同先前審查過嘅計劃一致（仍然係「冇任何改動」，或者只係今次已同意嘅改動），先至可以 apply。比較時只核對資源改動，忽略嘈雜嘅計劃中繼資料。
+- 為減少誤觸，dispatch 要輸入確認字 `APPLY`，先會進入 apply 工作；輸入其他字仍然可以跑審查計劃，但唔會 apply。
 - 呢條路徑起好之後，正式改雲要走呢個關口，唔好再用個人電腦作為預設 apply 方式。緊急情況先至例外，而且要保留當次計劃同事後紀錄。
 - 已知、有意保留嘅差距（擷取排程時段、`raw/` 未有生命週期、原文欄位精簡）見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。第一版 CD 唔會順便改呢啲項目。
 
@@ -93,10 +94,10 @@ Apply 之後如果再做一次檢查，只係事後預警，唔能自動撤回�
 
 ## 7. 建議實作次序
 
-1. 把呢份設計同 `ci/terraform-ci.tfvars` 併入 `main`。
-2. 完成第 6 節嘅保護、Environment 同雲端身份聯合。
-3. 新增 `.github/workflows/ci.yml`：按第 2、3 節喺 pull request 跑測試同只讀計劃，唔 apply。WIF 未備好之前，雲端檔案有改但計劃跑唔成就要失敗關閉，見 [WIF_SETUP.md](WIF_SETUP.md)。
-4. 新增 `.github/workflows/apply.yml`：只喺 `main`、經 `gcp-apply` 確認後，先再計劃、確認一致，先至 apply。
+1. 把呢份設計同 `ci/terraform-ci.tfvars` 併入 `main`。（已完成）
+2. 完成第 6 節嘅保護、Environment 同雲端身份聯合。（已完成；見 [WIF_SETUP.md](WIF_SETUP.md)）
+3. 新增 `.github/workflows/ci.yml`：按第 2、3 節喺 pull request 跑測試同只讀計劃，唔 apply。（已完成）
+4. `.github/workflows/apply.yml` 係官方 apply 路徑：只可以由 `main` 以 `workflow_dispatch` 觸發，經 `gcp-apply` 確認後，先再計劃、確認資源改動一致，先至 apply。把程式推上 GitHub 仍然唔會自動 apply。
 5. 再加 AI 審查。
 6. 之後先設計示範用預覽路徑；正式 Cloud Run、密鑰同映像庫唔好被示範路徑改到。
 

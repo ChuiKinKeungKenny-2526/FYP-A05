@@ -1,0 +1,182 @@
+# Official terraform apply path for FYP-A05. Follows docs/CICD_DESIGN.md §4.
+# Trigger is workflow_dispatch only. Never add push or pull_request triggers
+# that run terraform apply. Pushing to GitHub must not auto-apply.
+#
+# Job plan uses the existing read-only plan identity and does not use the
+# gcp-apply Environment, so reviewers can read the plan before approving.
+# Job apply uses Environment gcp-apply and the apply identity. Do not create
+# or replace that Environment from this workflow.
+
+name: Apply
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type APPLY to run terraform apply of the current main revision after Environment approval. Any other value still runs the review plan, but skips apply."
+        required: true
+        type: string
+
+concurrency:
+  group: terraform-apply
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    name: plan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - name: Require plan WIF configuration (fail closed)
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          PLAN_SA: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${WIF_PROVIDER}" || -z "${PLAN_SA}" ]]; then
+            echo "::error::GitHub Actions variables GCP_WORKLOAD_IDENTITY_PROVIDER and/or GCP_PLAN_SERVICE_ACCOUNT are not set. The read-only terraform plan cannot run, so this check fails closed."
+            exit 1
+          fi
+          echo "Plan WIF repository variables are present; continuing with a read-only plan."
+
+      - name: Authenticate to Google Cloud (plan WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+
+      - name: terraform plan (read-only, no apply)
+        run: |
+          set -euo pipefail
+          terraform init -input=false -no-color
+          set +e
+          terraform plan -input=false -lock=false -no-color \
+            -var-file=ci/terraform-ci.tfvars \
+            -out=tfplan \
+            -detailed-exitcode
+          code=$?
+          set -e
+          if [[ "${code}" -eq 1 ]]; then
+            echo "::error::terraform plan failed to run. This check fails closed. This workflow never reaches terraform apply unless the later apply job is approved and the locked plan matches."
+            exit 1
+          fi
+          terraform show -no-color tfplan | tee tfplan.txt
+          terraform show -json tfplan > tfplan.json
+          python3 ci/check-terraform-plan.py tfplan.json
+
+      - name: Upload reviewed terraform plan
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apply-review-plan
+          path: |
+            tfplan.txt
+            tfplan.json
+          if-no-files-found: error
+          retention-days: 14
+
+  apply:
+    name: apply
+    needs: plan
+    if: github.ref == 'refs/heads/main' && github.event.inputs.confirm == 'APPLY'
+    environment: gcp-apply
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "0"
+    steps:
+      - name: Require apply confirmation and WIF (fail closed)
+        env:
+          CONFIRM: ${{ github.event.inputs.confirm }}
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          APPLY_SA: ${{ vars.GCP_APPLY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [[ "${CONFIRM}" != "APPLY" ]]; then
+            echo "::error::Apply confirmation is not APPLY; refusing to continue."
+            exit 1
+          fi
+          if [[ -z "${WIF_PROVIDER}" || -z "${APPLY_SA}" ]]; then
+            echo "::error::GitHub Actions variables GCP_WORKLOAD_IDENTITY_PROVIDER and/or GCP_APPLY_SERVICE_ACCOUNT are not set. Apply cannot run, so this check fails closed."
+            exit 1
+          fi
+          echo "Apply confirmation and WIF variables are present."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download reviewed terraform plan
+        uses: actions/download-artifact@v4
+        with:
+          name: apply-review-plan
+          path: reviewed-plan
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - name: Authenticate to Google Cloud (apply WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_APPLY_SERVICE_ACCOUNT }}
+
+      - name: terraform plan with lock, compare, and apply
+        run: |
+          set -euo pipefail
+          terraform init -input=false -no-color
+          set +e
+          terraform plan -input=false -lock=true -no-color \
+            -var-file=ci/terraform-ci.tfvars \
+            -out=tfplan-locked \
+            -detailed-exitcode
+          code=$?
+          set -e
+          if [[ "${code}" -eq 1 ]]; then
+            echo "::error::Locked terraform plan failed to run. Apply is not started. This check fails closed."
+            exit 1
+          fi
+          terraform show -no-color tfplan-locked | tee tfplan-locked.txt
+          terraform show -json tfplan-locked > tfplan-locked.json
+          python3 ci/compare-terraform-plans.py reviewed-plan/tfplan.json tfplan-locked.json
+          python3 ci/check-terraform-plan.py tfplan-locked.json
+          terraform apply -input=false -lock=true -no-color -auto-approve tfplan-locked
+
+      - name: Upload locked terraform plan
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apply-locked-plan
+          path: |
+            tfplan-locked.txt
+            tfplan-locked.json
+          if-no-files-found: ignore
+          retention-days: 14

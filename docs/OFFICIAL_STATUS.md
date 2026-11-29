@@ -12,7 +12,7 @@
 - 官方映像 pin 係 `variables.tf` 嘅 `backend_image_digest`（Artifact Registry tag `dest-15aab20`，commit `15aab20`）。`server/main.py` 報告 API 版本 `2.11.0`，呢個字串唔係映像 tag。
 - 官方入口係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。
 - 官方 Terraform pin：`CAPACITY_BOOTSTRAP_ENABLED=true`、`SNAPSHOT_ON_DEMAND_REFRESH_ENABLED=true`；runtime service account 同時有 `roles/storage.objectViewer` 同 `roles/storage.objectUser`（`cloud_run.tf` 嘅 `snapshot_runtime_writer_live`）。`config.py` 喺冇環境變數時，按需刷新預設仍然係 false。
-- 把程式推上 GitHub 唔會自動改雲端。官方 `main` 而家仲未有 `.github/workflows` 或 `apply.yml`。
+- 把程式推上 GitHub 唔會自動改雲端。官方 `main` 已經有 pull request 檢查（`.github/workflows/ci.yml`）同計劃用 WIF。正式 apply 路徑係 `.github/workflows/apply.yml`：只可以由 `main` 以 `workflow_dispatch` 觸發，要輸入 `APPLY`，並經 GitHub Environment `gcp-apply` 批准；唔會因 `push` 或 `pull_request` 自動 apply。
 
 ## 元件齊、路徑打通（線上仍未驗）
 
@@ -37,7 +37,7 @@
 - 已講定嘅擷取排程仍未套用。而家係 6:00–23:59 每 5 分鐘、0:00–5:59 每 15 分鐘；之前講定嘅係繁忙時段每 5 分鐘、夜間每 1 小時、其餘每 15 分鐘。詳見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。
 - 儲存桶生命週期只覆蓋 `history/`。`raw/td_carpark/` 同 `raw/td_meters/` 而家冇生命週期，會一直堆積。
 - 原文欄位精簡仍待研究。
-- 官方 PR 檢查、WIF、GitHub Environment `gcp-apply` 同 `apply.yml` 都仲未上 `main`。
+- 官方 PR 檢查、計劃用 WIF、GitHub Environment `gcp-apply` 同 `.github/workflows/apply.yml` 已經係官方路徑；apply 仍然要人手 dispatch 同 Environment 批准，唔會自動套用。
 - 而家範圍唔包括 history workers、官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
 
