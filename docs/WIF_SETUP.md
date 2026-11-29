@@ -2,26 +2,26 @@
 
 呢份文件俾有 Google Cloud IAM 權限嘅同學跟住做，用來讓 GitHub Actions 用 OIDC 換取短暫憑證，跑只讀嘅 `terraform plan`。**唔好**把服務帳戶金鑰（JSON key）存進 GitHub，亦唔好喺倉庫、拉請求或檢查紀錄貼上密鑰內容。
 
-倉庫：https://github.com/YeeHimChow-2526/FYP-A05  
+倉庫：https://github.com/ChuiKinKeungKenny-2526/FYP-A05  
 專案：`total-velocity-507606-q2`  
 區域：`asia-east2`  
 Terraform state bucket：`total-velocity-507606-q2-tfstate`（prefix `hkparking`）
 
 呢一步只係建立 **plan 用、只讀** 的身份。正式 `terraform apply` 要用另一組更窄、只限 GitHub Environment `gcp-apply` 嘅身份，稍後先做，而家唔好授權呢個計劃帳戶去 apply。
 
-## 必須先由倉庫擁有者做嘅事
+## 倉庫擁有者要核對或設定嘅事項
 
-以下兩項 **唔可以** 用跑 GitHub Actions 工作流程嘅方式去「順便建立」。如果合併咗會引用 `gcp-apply` 嘅工作流程，一次 run 有機會自動建立一個冇確認人保護嘅 Environment。所以而家倉庫入面只有 pull request 檢查（`.github/workflows/ci.yml`），未有 apply 工作流程。
+以下兩項 **唔可以** 用跑 GitHub Actions 工作流程嘅方式去「順便建立」或覆蓋。如果合併咗會引用 `gcp-apply` 嘅工作流程，一次 run 有機會自動建立一個冇確認人保護嘅 Environment，或者改動已有設定。所以而家倉庫入面只有 pull request 檢查（`.github/workflows/ci.yml`），未有 apply 工作流程；呢份指南所屬嘅 pull request 亦 **唔好** 加入 `apply.yml`。
 
-呢個倉庫喺個人帳號底下。按 [GitHub 說明](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)，個人倉庫嘅 Environment 只可以由擁有者設定。擁有者帳號係 `YeeHimChow-2526`。
+呢個倉庫喺個人帳號底下。按 [GitHub 說明](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)，個人倉庫嘅 Environment 只可以由擁有者設定。擁有者帳號係 `ChuiKinKeungKenny-2526`。
 
-1. **開啟 `main` 分支保護**  
-   用擁有者帳號打開 https://github.com/YeeHimChow-2526/FYP-A05/settings/branches ，為 `main` 加入保護規則：必須經 pull request、指定 CI 檢查通過（建議先要求下面匯總檢查 `ci`）、唔好允許 force push 或刪除呢條分支。建議勾選「Do not allow bypassing the above settings」。只有推送權限唔夠改呢項。
+1. **`main` 分支保護（已經開咗）**  
+   用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/branches 可以核對現況。`main` 嘅經典保護規則已喺 2026-11-29 大約 15:05（香港時間）設定：必須經 pull request、至少一個批准、過時審查會被作廢、唔可以 force push 或刪除呢條分支。`enforce_admins` 仍然係 false，即管理員暫時仲可以繞過。尚未加入必須通過嘅狀態檢查，因為 `.github/workflows/ci.yml` 仲未合入 `main`。等 CI 喺 `main` 之後，可以把必須通過嘅檢查名稱 `ci` 加進去；如果之後團隊想收緊，可以再勾選「Do not allow bypassing the above settings」（即 `enforce_admins`）。而家唔使由頭再建立呢條保護規則。只有推送權限唔夠改呢項。
 
-2. **建立 GitHub Environment `gcp-apply`，並加上 Required reviewers**  
-   用擁有者帳號打開 https://github.com/YeeHimChow-2526/FYP-A05/settings/environments ，名稱必須係 `gcp-apply`，勾選 Required reviewers，加入預先約定、少數嘅確認人，然後儲存。建議至少兩名確認人。呢步可以而家做，但 **唔好** 用工作流程去建立佢。正式 apply 工作流程要等呢個 Environment 已經有確認關卡，先至適宜加入倉庫。
+2. **GitHub Environment `gcp-apply`（已經存在）**  
+   用擁有者帳號打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/environments 可以核對現況。名稱係 `gcp-apply`，已經開咗 Required reviewers，而且 `prevent_self_review` 為 true。現有確認人係 `ChuiKinKeungKenny-2526`、`YeeHimChow-2526`、`ChancheukMan-2526`、`CobusChan`。唔好再用工作流程去建立或覆蓋佢，亦唔好喺跟住呢份指南時改確認人名單。Environment 已經有確認關卡，但正式 apply 工作流程（例如 `apply.yml`）仍然 **唔好** 喺而家呢個 pull request 加入，呢個係之後先至做嘅檢查點。
 
-另外，GitHub Actions **repository variables**（下面第 5 節）亦要有權限改倉庫 Actions 設定嘅人先加到；Write 協作者通常加唔到。呢個倉庫而家只有擁有者係 Admin，所以呢一步亦預設由 `YeeHimChow-2526` 設定。
+另外，GitHub Actions **repository variables**（下面第 5 節）亦要有權限改倉庫 Actions 設定嘅人先加到；Write 協作者通常加唔到。呢個倉庫而家只有擁有者係 Admin，所以呢一步亦預設由 `ChuiKinKeungKenny-2526` 設定。
 
 ## 1. 準備 gcloud
 
@@ -62,7 +62,7 @@ gcloud iam workload-identity-pools providers create-oidc github \
   --display-name="GitHub OIDC" \
   --issuer-uri="https://token.actions.githubusercontent.com" \
   --attribute-mapping="google.subject=assertion.sub,attribute.actor=assertion.actor,attribute.repository=assertion.repository,attribute.repository_owner=assertion.repository_owner,attribute.ref=assertion.ref,attribute.workflow_ref=assertion.workflow_ref" \
-  --attribute-condition="assertion.repository=='YeeHimChow-2526/FYP-A05'"
+  --attribute-condition="assertion.repository=='ChuiKinKeungKenny-2526/FYP-A05'"
 ```
 
 `attribute-condition` 把呢個 provider 限喺呢一個公開倉庫路徑，避免其他 GitHub 倉庫冒認。
@@ -88,7 +88,7 @@ gcloud iam service-accounts add-iam-policy-binding \
   "fyp-terraform-plan@${PROJECT_ID}.iam.gserviceaccount.com" \
   --project="${PROJECT_ID}" \
   --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-pool/attribute.repository/YeeHimChow-2526/FYP-A05"
+  --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-pool/attribute.repository/ChuiKinKeungKenny-2526/FYP-A05"
 ```
 
 呢條綁定只允許「呢個倉庫」經 WIF 冒認呢個服務帳戶，唔好改成對成個 GitHub、或者對任意 pool 成員開放。
@@ -137,7 +137,7 @@ CI 嘅計劃用 `terraform plan -lock=false`，所以呢個帳戶 **唔需要** 
 
 呢啲值唔係密鑰，應該用 repository **Variables**，唔好放進 Secrets，更唔好寫死金鑰檔。用擁有者帳號打開：
 
-https://github.com/YeeHimChow-2526/FYP-A05/settings/variables/actions
+https://github.com/ChuiKinKeungKenny-2526/FYP-A05/settings/variables/actions
 
 新增：
 
@@ -154,7 +154,7 @@ https://github.com/YeeHimChow-2526/FYP-A05/settings/variables/actions
 
 ## 6. 稍後先做（而家唔好做）
 
-- 唔好為 apply 另外建立工作流程（例如 `apply.yml`），直至擁有者已經建好有 Required reviewers 嘅 `gcp-apply` Environment。
+- 唔好為 apply 另外建立工作流程（例如 `apply.yml`）。`gcp-apply` Environment 已經有 Required reviewers，但加入 apply 工作流程仍然係之後先至做嘅檢查點，唔屬於而家呢個 pull request。
 - Apply 身份要比計劃身份更窄，並且只允許嚟自呢個倉庫、而且係 `gcp-apply` 呢個 Environment 嘅工作流程冒認（GitHub OIDC token 有 `environment` 聲明）。呢個帳戶先至應該有寫入／apply 權限同 state lock 權限。
 - 把程式推上 GitHub **唔會**、亦 **唔應該** 自動 `terraform apply`。
 
