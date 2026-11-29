@@ -89,6 +89,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Full history so the trip-report contract test can check out
+          # commit 15aab20 (the official serving-image pin) into a worktree.
+          fetch-depth: 0
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
