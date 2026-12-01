@@ -120,7 +120,7 @@ Cloud Run 服務 `backend-ai-service`（`asia-east2`）：
 - 唔喺 Terraform 度：部署身份 `grokbot-deploy` 嘅 `objectAdmin`，同埋佢喺 `hkparking-internal-api-key` 嘅 `secretVersionManager`。
 - 唯一刻意嘅新建：remote state bucket（見 5c），喺 Terraform 之外用 gcloud 建立。
 
-**Cloud Run traffic 嘅選擇：** 照抄現況——兩個 `traffic` block，100% 釘住 `backend-ai-service-00008-vef`，加 tag `cand` 喺同一 revision。原因：用 `LATEST` 會令 plan 顯示 traffic 改變；而且釘住嘅話，即使 template 有細微差異，apply 都只會多一個 0% 嘅新 revision，唔會搶走流量。代價：之後要用 Terraform 部署新 image 時，要先將 `backend_traffic_revision` 改成新 revision 名（或者改為 `LATEST`），否則新 revision 唔會收到流量。
+**Cloud Run traffic 嘅選擇：** 照抄當時現況——兩個 `traffic` block，100% 同 tag `cand` 釘住同一個具名 revision（當時紀錄係 `backend-ai-service-00008-vef`）。原因：用 `LATEST` 會令 plan 顯示 traffic 改變；而且釘住嘅話，即使 template 有細微差異，apply 都只會多一個未接收流量嘅新 revision，唔會搶走流量。而家嘅官方快樂路徑唔係改 `LATEST`，亦唔使先改 `backend_traffic_revision` 再開第二張 pull request。人手 build 並 push 去已經存在嘅 `hkparking`，pull request 只改 digest，一次官方 apply 會等新 revision Ready，再把 100% 同 `cand` 指去嗰個 revision。見 [`CICD_DESIGN.md`](CICD_DESIGN.md)。上面嘅 revision 名係當時 import 紀錄，唔係重新探測 live。
 
 ## 5. 全新 state 接管流程
 
@@ -225,4 +225,4 @@ terraform plan        # 只 plan，唔好 apply
 - TTL 已經喺呢個分支預設接管（三個 ACTIVE 政策）。
 - 開 PITR／刪除保護／備份：見 3d。
 - Cloud Scheduler／Cloud Run Job（ingest）、History／BigQuery：雲端未有，另開 PR。
-- 用 Terraform 部署新 image：先處理 `backend_traffic_revision`（見第 4 節）。
+- 用 Terraform 部署新 image：官方快樂路徑見 [`CICD_DESIGN.md`](CICD_DESIGN.md)。唔好改做 `LATEST`。唔好為咗快樂路徑先開一張只改 `backend_traffic_revision` 嘅 pull request。

@@ -226,9 +226,11 @@ resource "google_cloud_run_v2_service" "backend" {
     }
   }
 
-  # Official pin: 100% and tag "cand" share var.backend_traffic_revision (backend-ai-service-00009-tfb).
-  # Pinned (not LATEST) so allocation type stays REVISION. Live traffic moves only on a later official apply.
-  # When this module deploys a new image, change var.backend_traffic_revision to the new revision name first (or switch to LATEST) - see docs.
+  # 100% and tag "cand" share var.backend_traffic_revision.
+  # Allocation stays TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION. Percents stay 100 and 0.
+  # A pin-only official apply creates the revision, waits until it is Ready, then
+  # retargets both blocks in that same run. Do not switch this block to LATEST.
+  # See docs/CICD_DESIGN.md.
   traffic {
     type     = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"
     revision = var.backend_traffic_revision

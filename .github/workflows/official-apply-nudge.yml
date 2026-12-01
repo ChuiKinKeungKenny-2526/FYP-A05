@@ -44,6 +44,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Checkout nudge script
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+
       - name: Comment when official Terraform plan inputs changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -107,6 +113,23 @@ jobs:
             exit 0
           fi
 
+          pr_body_file="$(mktemp)"
+          files_json="$(mktemp)"
+          trap 'rm -f "${files_tsv}" "${matches_file}" "${pr_body_file}" "${files_json}"' EXIT
+          gh api "repos/${official_repo}/pulls/${PR_NUMBER}" --jq .body > "${pr_body_file}"
+          gh api --paginate \
+            "repos/${official_repo}/pulls/${PR_NUMBER}/files?per_page=100" \
+            --jq '.[] | {filename, previous_filename, patch}' \
+            | jq -s . > "${files_json}"
+          if ! kind="$(python3 ci/nudge_decision.py "${pr_body_file}" "${files_json}")"; then
+            echo "Could not classify the merged pull request. Posting the apply reminder."
+            kind="apply"
+          fi
+          if [[ "${kind}" != "record" && "${kind}" != "apply" ]]; then
+            echo "Nudge decision was ${kind}. Treating it as apply."
+            kind="apply"
+          fi
+
           sort -u "${matches_file}" -o "${matches_file}"
           safe_list="$(mktemp)"
           trap 'rm -f "${files_tsv}" "${matches_file}" "${body_file}" "${safe_list}"' EXIT
@@ -123,6 +146,16 @@ jobs:
             esac
           done < "${matches_file}"
 
+          if [[ "${kind}" == "record" ]]; then
+            {
+              printf '%s\n' "${marker}"
+              printf '%s\n' '呢張 pull request 已經合併入 `main`。佢只係記錄官方 apply 已經切咗嘅 `backend_traffic_revision`。'
+              printf '\n'
+              printf '%s\n' 'Live 流量喺開呢張 pull request 之前已經切好。**唔好**再跑官方 apply，亦唔好再開第二張 traffic pull request。'
+              printf '\n'
+              printf '%s\n' '如果合併後嘅 terraform 計劃唔係冇資源改動，唔好當呢次紀錄成功，亦唔好再 dispatch apply。再 apply 可能會試圖把流量拉返去舊 git pin；官方 apply 會拒絕呢種意外回滾。'
+            } > "${body_file}"
+          else
           {
             printf '%s\n' "${marker}"
             printf '%s\n' '呢張 pull request 已經合併入 `main`，而且改動咗官方 Terraform 計劃會讀嘅檔案：'
@@ -158,6 +191,7 @@ jobs:
             printf '\n'
             printf '%s\n' '喺終端機亦可以執行 `bash scripts/dispatch-official-apply.sh`。腳本會再要求輸入 `APPLY`，先 dispatch 上面同一個工作流程，並印出今次 run 嘅網址。腳本唔會喺本機執行 `terraform plan` 或 `terraform apply`，亦唔會跳過 `gcp-apply` 批准。'
           } > "${body_file}"
+          fi
 
           ids_file="$(mktemp)"
           trap 'rm -f "${files_tsv}" "${matches_file}" "${body_file}" "${safe_list}" "${ids_file}"' EXIT

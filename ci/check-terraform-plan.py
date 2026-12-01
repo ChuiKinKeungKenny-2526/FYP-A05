@@ -32,6 +32,14 @@ any of the three paths. The plan identity already has project roles/viewer, whic
 includes artifactregistry.dockerimages.get and run.revisions.get. This script does
 not grant IAM.
 
+When a traffic intent is supplied, a traffic-revision-only plan is allowed only
+when this commit itself changed backend_traffic_revision to the plan target.
+That is the explicit rollback or leftover path. A plan that moves traffic while
+the git pin is unchanged is an unexpected rollback (the recording pull request
+is not merged yet) and fails closed. The in-run cutover is the exception: it
+passes --cutover-revision naming the revision that just became Ready, and it
+may retarget only onto that name.
+
 It also rejects plans that let the official apply or plan identity read secret
 versions, or that open the secret-backup bucket beyond the backup job's
 objectCreator and the two standing user: objectViewer members.
@@ -39,12 +47,15 @@ objectCreator and the two standing user: objectViewer members.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 # Destroy or replace of these addresses must fail the check.
@@ -165,6 +176,19 @@ SECRET_PAYLOAD_ROLES = {
     "roles/secretmanager.admin",
     "roles/secretmanager.secretVersionManager",
 }
+
+
+@dataclass(frozen=True)
+class TrafficIntent:
+    """Git pin before and after the commit whose plan is being checked.
+
+    cutover_revision is set only for the second plan inside one pin-only
+    official apply, after that revision is Ready. Pull requests leave it unset.
+    """
+
+    git_before: str
+    git_after: str
+    cutover_revision: str | None = None
 
 
 def _address_matches(address: str, base: str) -> bool:
@@ -706,10 +730,77 @@ def _backend_rejection(
     return f"{address}: " + "; ".join(reasons) + "."
 
 
+def _configured_diff_buckets(
+    before: dict[str, Any], after: dict[str, Any]
+) -> tuple[
+    list[tuple[str, Any, Any]],
+    list[tuple[str, Any, Any]],
+    list[tuple[str, Any, Any]],
+    list[tuple[str, Any, Any]],
+]:
+    """Split configured Cloud Run diffs into image, traffic revision, knob, and other."""
+    image_diffs: list[tuple[str, Any, Any]] = []
+    revision_diffs: list[tuple[str, Any, Any]] = []
+    knob_diffs: list[tuple[str, Any, Any]] = []
+    other: list[tuple[str, Any, Any]] = []
+    for entry in _diff_entries(before, after):
+        path, _old, new = entry
+        if _is_computed_output_path(path):
+            continue
+        if _IMAGE_PATH.fullmatch(path):
+            image_diffs.append(entry)
+        elif _TRAFFIC_REVISION_PATH.fullmatch(path):
+            revision_diffs.append(entry)
+        elif _is_official_knob_change(path, before, after, new):
+            knob_diffs.append(entry)
+        else:
+            other.append(entry)
+    return image_diffs, revision_diffs, knob_diffs, other
+
+
+def _traffic_intent_failure(address: str, target: str, intent: TrafficIntent) -> str | None:
+    """Reject a traffic move that is not an explicit git edit or the in-run cutover."""
+    if _REVISION_NAME.fullmatch(intent.git_before) is None or _REVISION_NAME.fullmatch(intent.git_after) is None:
+        return f"{address}: git traffic pin is not a revision name; failing closed."
+    if intent.cutover_revision is not None:
+        if _REVISION_NAME.fullmatch(intent.cutover_revision) is None:
+            return f"{address}: cutover revision is not a revision name; failing closed."
+        if intent.git_before != intent.git_after:
+            return (
+                f"{address}: in-run traffic cutover is only for a pin apply whose git pin "
+                "did not change; failing closed."
+            )
+        if intent.cutover_revision == intent.git_after:
+            return (
+                f"{address}: traffic cutover must not retarget back onto the git pin "
+                f"{intent.git_after}; failing closed."
+            )
+        if target != intent.cutover_revision:
+            return (
+                f"{address}: traffic cutover target {target} is not the Ready revision "
+                f"{intent.cutover_revision}; failing closed."
+            )
+        return None
+    if intent.git_before == intent.git_after:
+        return (
+            f"{address}: refusing unexpected traffic rollback. The git pin "
+            f"{intent.git_after} did not change in this commit, so this plan must not "
+            "move official traffic. Merge the recording pull request, or open an isolated "
+            "traffic-revision change, before applying; failing closed."
+        )
+    if target != intent.git_after:
+        return (
+            f"{address}: traffic plan target {target} does not match the git pin "
+            f"{intent.git_after}; failing closed."
+        )
+    return None
+
+
 def _backend_service_failure(
     change: dict[str, Any],
     digest_lookup: Callable[[str], str | None] | None,
     revision_lookup: Callable[[str], str | None] | None,
+    traffic_intent: TrafficIntent | None = None,
 ) -> str | None:
     """Return a failure for a backend service change, or None when it is allowed.
 
@@ -749,30 +840,24 @@ def _backend_service_failure(
     )
     if sensitive_failure:
         return sensitive_failure
-    diffs = _diff_entries(before, after)
-    image_diffs = []
-    revision_diffs = []
-    knob_diffs = []
-    other = []
-    for entry in diffs:
-        path, _old, new = entry
-        if _is_computed_output_path(path):
-            continue
-        if _IMAGE_PATH.fullmatch(path):
-            image_diffs.append(entry)
-        elif _TRAFFIC_REVISION_PATH.fullmatch(path):
-            revision_diffs.append(entry)
-        elif _is_official_knob_change(path, before, after, new):
-            knob_diffs.append(entry)
-        else:
-            other.append(entry)
+    image_diffs, revision_diffs, knob_diffs, other = _configured_diff_buckets(before, after)
     configured = other + image_diffs + revision_diffs + knob_diffs
+    cutover = traffic_intent is not None and traffic_intent.cutover_revision is not None
+    traffic_only = not other and not knob_diffs and not image_diffs and bool(revision_diffs)
+    if cutover and not traffic_only:
+        return (
+            f"{address}: in-run traffic cutover requires a traffic-revision-only plan; failing closed."
+        )
     if not other and not knob_diffs and len(image_diffs) == 1 and not revision_diffs:
         return _image_pin_failure(address, image_diffs[0], after, digest_lookup)
-    if not other and not knob_diffs and not image_diffs and revision_diffs:
+    if traffic_only:
         target = _revision_retarget_target(before, after)
         if target is None:
             return _backend_rejection(address, actions, before, after, revision_diffs)
+        if traffic_intent is not None:
+            intent_failure = _traffic_intent_failure(address, target, traffic_intent)
+            if intent_failure:
+                return intent_failure
         return _confirm_revision_ready(address, target, after, revision_lookup)
     if not other and not image_diffs and not revision_diffs and knob_diffs:
         return None
@@ -1032,11 +1117,48 @@ def _access_failures(plan: dict[str, Any]) -> list[str]:
     return failures
 
 
+def official_plan_kind(plan: dict[str, Any]) -> str:
+    """Classify a plan that has already passed, or would pass, the shape rules.
+
+    Returns pin-only, traffic-revision-only, knob-only, no-change, or other.
+    Digest and Ready lookups are not part of this label. Auto cutover runs only
+    for pin-only. Any other change, including a knob or an unrelated resource,
+    must not cut traffic.
+    """
+    changes = [
+        change
+        for change in plan.get("resource_changes") or []
+        if isinstance(change, dict) and not _is_noop(_actions(change))
+    ]
+    if not changes:
+        return "no-change"
+    if len(changes) != 1 or not _is_backend_service(str(changes[0].get("address") or "")):
+        return "other"
+    change = changes[0]
+    if _actions(change) != ["update"]:
+        return "other"
+    before = _before(change)
+    after = _after(change)
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return "other"
+    image_diffs, revision_diffs, knob_diffs, other = _configured_diff_buckets(before, after)
+    if not other and not knob_diffs and len(image_diffs) == 1 and not revision_diffs:
+        return "pin-only"
+    if not other and not knob_diffs and not image_diffs and revision_diffs:
+        if _revision_retarget_target(before, after) is None:
+            return "other"
+        return "traffic-revision-only"
+    if not other and not image_diffs and not revision_diffs and knob_diffs:
+        return "knob-only"
+    return "other"
+
+
 def evaluate(
     plan: dict[str, Any],
     *,
     digest_lookup: Callable[[str], str | None] | None = None,
     revision_lookup: Callable[[str], str | None] | None = None,
+    traffic_intent: TrafficIntent | None = None,
 ) -> list[str]:
     """Return merge-check failures.
 
@@ -1087,9 +1209,17 @@ def evaluate(
             continue
 
         if _is_backend_service(address):
-            failure = _backend_service_failure(change, digest_lookup, revision_lookup)
+            failure = _backend_service_failure(
+                change, digest_lookup, revision_lookup, traffic_intent
+            )
             if failure:
                 failures.append(failure)
+
+    if traffic_intent is not None and traffic_intent.cutover_revision is not None:
+        if official_plan_kind(plan) != "traffic-revision-only":
+            message = "in-run traffic cutover requires a traffic-revision-only plan; failing closed."
+            if not any(message in item for item in failures):
+                failures.append(message)
 
     return failures
 
@@ -2623,18 +2753,248 @@ def _self_test() -> int:
             failed += 1
         else:
             print(f"SELF-TEST OK: {name}")
+
+    old_pin = "backend-ai-service-00008-vef"
+    intent_cases: list[tuple[str, dict[str, Any], TrafficIntent, bool, str | None]] = [
+        (
+            "pin-only with unchanged git pin",
+            backend_plan(old_image, new_image),
+            TrafficIntent(old_pin, old_pin),
+            False,
+            None,
+        ),
+        (
+            "knob-only with unchanged git pin",
+            backend_plan(old_image, old_image, mutate_after=_secret_reload),
+            TrafficIntent(old_pin, old_pin),
+            False,
+            None,
+        ),
+        (
+            "explicit traffic revision matches git pin",
+            traffic_only,
+            TrafficIntent(old_pin, new_revision),
+            False,
+            None,
+        ),
+        (
+            "unexpected rollback while git pin is unchanged",
+            backend_plan(old_image, old_image, mutate_before=_retarget),
+            TrafficIntent(old_pin, old_pin),
+            True,
+            "unexpected traffic rollback",
+        ),
+        (
+            "explicit rollback onto an older ready revision",
+            backend_plan(old_image, old_image, mutate_before=_retarget),
+            TrafficIntent(new_revision, old_pin),
+            False,
+            None,
+        ),
+        (
+            "traffic target does not match the git pin",
+            traffic_only,
+            TrafficIntent(old_pin, other_revision),
+            True,
+            "does not match the git pin",
+        ),
+        (
+            "in-run cutover onto the ready revision",
+            traffic_only,
+            TrafficIntent(old_pin, old_pin, cutover_revision=new_revision),
+            False,
+            None,
+        ),
+        (
+            "in-run cutover back onto the git pin",
+            backend_plan(old_image, old_image, mutate_before=_retarget),
+            TrafficIntent(old_pin, old_pin, cutover_revision=old_pin),
+            True,
+            "must not retarget back onto the git pin",
+        ),
+        (
+            "cutover flag on a pin-only plan",
+            backend_plan(old_image, new_image),
+            TrafficIntent(old_pin, old_pin, cutover_revision=new_revision),
+            True,
+            "traffic-revision-only",
+        ),
+        (
+            "cutover flag on a knob-only plan",
+            backend_plan(old_image, old_image, mutate_after=_secret_reload),
+            TrafficIntent(old_pin, old_pin, cutover_revision=new_revision),
+            True,
+            "traffic-revision-only",
+        ),
+        (
+            "image plus traffic still fails with an explicit git pin change",
+            backend_plan(old_image, new_image, mutate_after=_retarget),
+            TrafficIntent(old_pin, new_revision),
+            True,
+            "only an in-place",
+        ),
+        (
+            "LATEST still fails with an explicit git pin change",
+            backend_plan(old_image, old_image, mutate_after=_to_latest),
+            TrafficIntent(old_pin, new_revision),
+            True,
+            None,
+        ),
+        (
+            "knob plus traffic still fails when the git pin changed",
+            backend_plan(old_image, old_image, mutate_after=_knob_and_retarget),
+            TrafficIntent(old_pin, new_revision),
+            True,
+            None,
+        ),
+    ]
+    for name, plan, intent, expect_fail, snippet in intent_cases:
+        if name.startswith("pin-only"):
+            digest_lookup = digest_present
+            revision_lookup = revision_unexpected
+        elif name.startswith("knob-only") or name.startswith("knob plus") or name.startswith("cutover flag on a knob"):
+            digest_lookup = digest_unexpected
+            revision_lookup = revision_unexpected
+        elif "LATEST" in name or name.startswith("image plus") or name.startswith("cutover flag on a pin"):
+            digest_lookup = digest_present
+            revision_lookup = revision_unexpected
+        else:
+            digest_lookup = digest_unexpected
+            revision_lookup = revision_ready
+        failures = evaluate(
+            plan,
+            digest_lookup=digest_lookup,
+            revision_lookup=revision_lookup,
+            traffic_intent=intent,
+        )
+        got_fail = bool(failures)
+        snippet_ok = snippet is None or any(snippet in item for item in failures)
+        if got_fail != expect_fail or not snippet_ok:
+            print(
+                f"SELF-TEST FAIL: {name}: expected fail={expect_fail}, got {failures}",
+                file=sys.stderr,
+            )
+            failed += 1
+        else:
+            print(f"SELF-TEST OK: {name}")
+        if name == "pin-only with unchanged git pin":
+            kind_ok = official_plan_kind(plan) == "pin-only"
+        elif name == "knob-only with unchanged git pin":
+            kind_ok = official_plan_kind(plan) == "knob-only"
+        elif name == "explicit traffic revision matches git pin":
+            kind_ok = official_plan_kind(plan) == "traffic-revision-only"
+        elif name == "image plus traffic still fails with an explicit git pin change":
+            kind_ok = official_plan_kind(plan) == "other"
+        else:
+            kind_ok = True
+        if not kind_ok:
+            print(f"SELF-TEST FAIL: {name}: kind {official_plan_kind(plan)}", file=sys.stderr)
+            failed += 1
+    empty_kind = official_plan_kind({"resource_changes": []})
+    if empty_kind != "no-change":
+        print(f"SELF-TEST FAIL: empty kind {empty_kind}", file=sys.stderr)
+        failed += 1
+    else:
+        print("SELF-TEST OK: empty plan kind")
+    empty_cutover = evaluate(
+        {"resource_changes": []},
+        traffic_intent=TrafficIntent(old_pin, old_pin, cutover_revision=new_revision),
+    )
+    if any("traffic-revision-only" in item for item in empty_cutover):
+        print("SELF-TEST OK: empty plan cannot be a cutover")
+    else:
+        print(f"SELF-TEST FAIL: empty cutover {empty_cutover}", file=sys.stderr)
+        failed += 1
     return 1 if failed else 0
 
 
-def main(argv: list[str]) -> int:
-    if argv[1:] == ["--self-test"]:
-        return _self_test()
-    if len(argv) != 2:
-        print("Usage: check-terraform-plan.py PLAN.json", file=sys.stderr)
+def _load_traffic_pin() -> Any:
+    name = "traffic_pin"
+    cached = sys.modules.get(name)
+    if cached is not None and hasattr(cached, "head_pair"):
+        return cached
+    path = Path(__file__).with_name("traffic_pin.py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Could not load ci/traffic_pin.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _parse_cli(argv: list[str]) -> tuple[str, dict[str, Any]] | int:
+    """Return ('self-test', {}) or ('plan', options). An int is a usage exit code."""
+    args = argv[1:]
+    if args == ["--self-test"]:
+        return ("self-test", {})
+    options: dict[str, Any] = {
+        "classify": False,
+        "from_git": False,
+        "git_before": None,
+        "git_after": None,
+        "cutover": None,
+        "plan": None,
+    }
+    index = 0
+    while index < len(args):
+        item = args[index]
+        if item == "--classify":
+            options["classify"] = True
+        elif item == "--from-git":
+            options["from_git"] = True
+        elif item in {"--git-traffic-before", "--git-traffic-after", "--cutover-revision"}:
+            index += 1
+            if index >= len(args):
+                print(f"Missing value for {item}.", file=sys.stderr)
+                return 2
+            key = {
+                "--git-traffic-before": "git_before",
+                "--git-traffic-after": "git_after",
+                "--cutover-revision": "cutover",
+            }[item]
+            options[key] = args[index]
+        elif item.startswith("-"):
+            print(f"Unknown argument {item}.", file=sys.stderr)
+            return 2
+        elif options["plan"] is None:
+            options["plan"] = item
+        else:
+            print("Only one plan file is accepted.", file=sys.stderr)
+            return 2
+        index += 1
+    if options["plan"] is None:
+        print("Usage: check-terraform-plan.py [--from-git] [--classify] PLAN.json", file=sys.stderr)
         print("       check-terraform-plan.py --self-test", file=sys.stderr)
         return 2
+    return ("plan", options)
 
-    path = argv[1]
+
+def _intent_from_options(options: dict[str, Any]) -> TrafficIntent | None:
+    git_before = options["git_before"]
+    git_after = options["git_after"]
+    if options["from_git"]:
+        pair = _load_traffic_pin().head_pair()
+        git_before, git_after = pair
+    if git_before is None and git_after is None and options["cutover"] is None:
+        return None
+    if not isinstance(git_before, str) or not isinstance(git_after, str):
+        raise RuntimeError(
+            "Traffic intent needs both the parent git pin and the HEAD git pin. Failing closed."
+        )
+    cutover = options["cutover"] if isinstance(options["cutover"], str) else None
+    return TrafficIntent(git_before, git_after, cutover)
+
+
+def main(argv: list[str]) -> int:
+    parsed = _parse_cli(argv)
+    if isinstance(parsed, int):
+        return parsed
+    command, options = parsed
+    if command == "self-test":
+        return _self_test()
+
+    path = options["plan"]
     try:
         with open(path, encoding="utf-8") as handle:
             plan = json.load(handle)
@@ -2646,6 +3006,17 @@ def main(argv: list[str]) -> int:
     if not isinstance(plan, dict):
         print("Terraform plan JSON is not an object; failing closed.", file=sys.stderr)
         return 2
+
+    if options["classify"]:
+        print(official_plan_kind(plan))
+        return 0
+
+    try:
+        intent = _intent_from_options(options)
+    except Exception as exc:
+        print(f"Could not read the git traffic pin: {exc}", file=sys.stderr)
+        print("The traffic rollback guard fails closed.", file=sys.stderr)
+        return 1
 
     changes = [
         change
@@ -2659,7 +3030,7 @@ def main(argv: list[str]) -> int:
         for change in changes:
             print(f"  - {change.get('address')}: {','.join(_actions(change))}")
 
-    failures = evaluate(plan)
+    failures = evaluate(plan, traffic_intent=intent)
     if failures:
         print("Terraform plan failed the merge checks in docs/CICD_DESIGN.md:", file=sys.stderr)
         for item in failures:
