@@ -298,6 +298,19 @@ choose **Run workflow**, branch `main`, set confirm to exactly `APPLY`, then
 The `terraform apply` commands later in this section are for standing up a
 project you control. They are not the official apply.
 
+The official image happy path is one pin-only pull request and one of those
+applies. Build and push the server image into the existing `hkparking`
+repository yourself. Open a pull request that changes only
+`backend_image_digest` (plus the comments this repository already allows).
+After it merges, run official apply once. That run creates the Cloud Run
+revision, waits until the revision is Ready, then moves 100% traffic and the
+`cand` tag onto that named revision. It does not switch allocation to
+`LATEST`. It then opens a recording pull request that writes
+`backend_traffic_revision`. Do not open a second traffic pull request for
+this happy path, and do not run a second official apply for the recording
+pull request. Merging to `main` still does not apply. CI still does not apply.
+Official workflows still do not build or push the `hkparking` image.
+
 ### 2. Configure Terraform and create the foundation
 
 Copy [`terraform.tfvars.example`](./terraform.tfvars.example) to
@@ -365,9 +378,11 @@ The official Cloud Run image pin is the digest in `variables.tf`
 built from official `main` commit `ea9a7d6ae61a7e86b09740e6e62b739f5279ba92`).
 The image is already in Artifact Registry `hkparking`
 (`asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server:dest-ea9a7d6`).
-Pushing it did not change live Cloud Run, which may still be serving the
-previous revision until a later official apply. Do not apply this pin in the
-same step. Current wording is in [`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md).
+Pushing an image does not change live Cloud Run. The digest in `variables.tf`
+is the git pin, not a fresh probe of which revision is serving. Follow the
+one-apply happy path above. Current wording is in
+[`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md) and
+[`docs/CICD_DESIGN.md`](docs/CICD_DESIGN.md).
 Leave `backend_image` unset to use the pin. `server/main.py` reports API
 version `2.11.0`; that string is not an image tag in this repo. Do not use
 `:2.9.1` or invent a `:2.11.0` tag.

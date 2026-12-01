@@ -3,6 +3,11 @@
 # GitHub Environment named gcp-apply (a workflow run can auto-create that
 # environment without required reviewers).
 #
+# workflow_dispatch is only so a recording pull request opened by this
+# repository's GITHUB_TOKEN can run the required `ci` check. GITHUB_TOKEN
+# does not start pull_request workflows. It can start workflow_dispatch.
+# That run still only plans. It does not apply.
+#
 # Until Workload Identity Federation is configured, the terraform plan step
 # has no credentials. If this job runs (cloud / Terraform files, or this
 # workflow, changed), a plan that cannot run fails the check. That is
@@ -13,6 +18,7 @@ name: CI
 "on":
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -38,10 +44,20 @@ jobs:
       - name: Detect path filters
         id: filter
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            git fetch --no-tags origin main
+            BASE_SHA="$(git rev-parse origin/main)"
+            HEAD_SHA="$(git rev-parse HEAD)"
+          fi
+          if [[ -z "${BASE_SHA}" || -z "${HEAD_SHA}" ]]; then
+            echo "::error::Could not determine the commits to diff. Failing closed."
+            exit 1
+          fi
           if ! git cat-file -e "${BASE_SHA}^{commit}"; then
             git fetch --no-tags origin "${BASE_SHA}"
           fi
@@ -180,12 +196,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          # Full history so --from-git can read the parent traffic pin.
+          fetch-depth: 0
 
       - name: Syntax-check scripts
         # bash -n checks only the first file when given several arguments.
         run: |
           set -euo pipefail
-          for f in scripts/*.sh; do
+          for f in scripts/*.sh ci/*.sh; do
             bash -n "$f"
           done
 
@@ -199,7 +218,13 @@ jobs:
         run: python3 -m unittest discover -s jobs/secret_backup -t jobs/secret_backup
 
       - name: terraform plan check self-test
-        run: python3 ci/check-terraform-plan.py --self-test
+        run: |
+          set -euo pipefail
+          python3 ci/check-terraform-plan.py --self-test
+          python3 ci/traffic_pin.py --self-test
+          python3 ci/official_apply_guard.py --self-test
+          python3 ci/nudge_decision.py --self-test
+          bash ci/test-apply-pin-cutover.sh
 
       - name: terraform fmt
         run: terraform fmt -check -recursive -diff
@@ -246,7 +271,7 @@ jobs:
           fi
           terraform show -no-color tfplan | tee tfplan.txt
           terraform show -json tfplan > tfplan.json
-          python3 ci/check-terraform-plan.py tfplan.json
+          python3 ci/check-terraform-plan.py --from-git tfplan.json
 
       - name: Upload terraform plan
         if: always() && !cancelled()

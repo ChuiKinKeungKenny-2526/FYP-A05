@@ -24,6 +24,8 @@
 
 官方 apply 仍然只經 [`.github/workflows/apply.yml`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/.github/workflows/apply.yml)：`main`、`workflow_dispatch`、confirm 正好 `APPLY`、GitHub Environment `gcp-apply` 批准。唔好改為喺手提電腦跑 `terraform apply`。`scripts/dispatch-official-apply.sh` 亦唔可以喺本機跑 `terraform plan` 或 `terraform apply`，亦唔可以跳過 Environment 批准。
 
+映像快樂路徑：人手 build 並 push 去已經存在嘅 `hkparking`，pull request 只改 digest，然後上面呢一次官方 apply。同一次 run 會等新 revision Ready，再切 100% 同 tag `cand`，然後開記錄 pull request。唔好為快樂路徑再開第二張 traffic pull request，亦唔好為記錄 pull request 再跑 apply。回滾仍然可以用只改 `backend_traffic_revision` 嘅 pull request，再跑一次官方 apply。細節見 [`CICD_DESIGN.md`](CICD_DESIGN.md)。
+
 ## 2. 合併檢查同收緊咗嘅管理員設定
 
 以下喺 2026-11-29（香港時間）已經生效。
