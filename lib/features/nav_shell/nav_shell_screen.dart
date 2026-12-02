@@ -7,6 +7,7 @@ import 'package:copilot/core/trip/trip_controller.dart';
 import 'package:copilot/core/trip/trip_types.dart';
 import 'package:copilot/features/nav_shell/destination_input_bar.dart';
 import 'package:copilot/features/nav_shell/in_trip_circular_chrome.dart';
+import 'package:copilot/features/nav_shell/nav_map_inset.dart';
 import 'package:copilot/features/nav_shell/recommend_cards_strip.dart';
 import 'package:flutter/material.dart';
 
@@ -37,7 +38,10 @@ class _NavShellScreenState extends State<NavShellScreen> {
       backgroundColor: AppColors.surface,
       body: Stack(
         children: [
-          Positioned.fill(child: widget.navEngine.buildNavView()),
+          // ETA／距離嗰條係 Navigation SDK footer，GoogleMap.setPadding 推唔到佢；
+          // 直接將整個 nav view 底部收起 system navigation bar 高度，footer 就會
+          // 喺條 bar 上面（唔再被遮住）。三鍵機 viewPadding 可能報 0，所以用 max()。
+          Positioned.fill(child: NavMapInset(child: widget.navEngine.buildNavView())),
           InTripOverlay(
             controller: widget.controller,
             navEngine: widget.navEngine,
@@ -108,9 +112,12 @@ class _InTripOverlayState extends State<InTripOverlay> {
           (_) => _reportBottomObstruction(),
         );
         return SafeArea(
-          child: Column(
+          child: Stack(
             children: [
-              DestinationInputBar(
+              Positioned.fill(
+                child: Column(
+                  children: [
+                    DestinationInputBar(
                 onSubmit: widget.controller.submitDestinationText,
               ),
               if (origin != null)
@@ -213,29 +220,39 @@ class _InTripOverlayState extends State<InTripOverlay> {
                         onAcceptPending: () => unawaited(widget.controller.acceptPendingSwitch()),
                         onRejectPending: widget.controller.rejectPendingSwitch,
                       ),
-                    InTripCircularChrome(
-                      cardCount: data.cards.length,
-                      cardsOpen: data.cardsOpen,
-                      muted: _muted,
-                      onCompass: () {
-                        unawaited(widget.navEngine.showRouteOverview());
-                      },
-                      onPark: () {
-                        unawaited(widget.controller.requestRecommendation());
-                      },
-                      onCards: widget.controller.toggleCards,
-                      onMute: () {
-                        unawaited(_toggleMute());
-                      },
-                      onExit: () {
-                        unawaited(widget.controller.abortTripByUser());
-                      },
-                    ),
                     const SizedBox(
                       key: Key('nav_sdk_footer_clearance'),
                       height: AppConfig.inTripNavFooterClearance,
                     ),
                   ],
+                ),
+              ),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: 0,
+                child: Center(
+                  child: InTripCircularChrome(
+                    cardCount: data.cards.length,
+                    cardsOpen: data.cardsOpen,
+                    muted: _muted,
+                    onCompass: () {
+                      unawaited(widget.navEngine.showRouteOverview());
+                    },
+                    onPark: () {
+                      unawaited(widget.controller.requestRecommendation());
+                    },
+                    onCards: widget.controller.toggleCards,
+                    onMute: () {
+                      unawaited(_toggleMute());
+                    },
+                    onExit: () {
+                      unawaited(widget.controller.abortTripByUser());
+                    },
+                  ),
                 ),
               ),
             ],

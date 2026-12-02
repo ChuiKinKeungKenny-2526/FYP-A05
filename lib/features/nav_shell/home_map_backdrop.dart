@@ -1,6 +1,8 @@
 import 'package:copilot/core/nav/nav_engine.dart';
 import 'package:flutter/material.dart';
 
+import 'nav_map_inset.dart';
+
 class HomeMapBackdrop extends StatelessWidget {
   const HomeMapBackdrop({super.key, required this.navEngine});
 
@@ -27,7 +29,7 @@ class HomeMapBackdrop extends StatelessWidget {
     }
     return KeyedSubtree(
       key: backdropKey,
-      child: engine.buildNavView(),
+      child: NavMapInset(child: engine.buildNavView()),
     );
   }
 }

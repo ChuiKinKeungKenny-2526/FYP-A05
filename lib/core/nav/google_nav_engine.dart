@@ -49,6 +49,8 @@ class NavSdk {
       guidanceType: enabled
           ? NavigationAudioGuidanceType.alertsAndGuidance
           : NavigationAudioGuidanceType.silent,
+      // 導航提示唔震機（SDK 預設會震）。
+      isVibrationEnabled: false,
     ),
   );
 }
