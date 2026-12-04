@@ -1,0 +1,29 @@
+# OS / editor junk
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+Desktop.ini
+*~
+*.swp
+*.swo
+.idea/
+.vscode/
+*.iml
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local scratch (do not commit secrets or plans)
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+.env
+.env.*
+*.pem
+*.key
