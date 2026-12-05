@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Dispatch the official Apply workflow on main, then print the new run URL.
 #
-# This does not run terraform plan or terraform apply. It does not approve
-# the gcp-apply Environment. The operator must type APPLY first.
+# The operator must type APPLY first. This does not run terraform plan or
+# terraform apply. Dispatch itself does not approve the gcp-apply Environment.
+# After the new run is identified, if the logged-in gh account is a listed
+# reviewer on that Environment, this script approves only that run.
+# It never approves any other run. The GitHub page path stays available.
 # Target repository is fixed. A checkout or GH_REPO pointing at any other
 # fork is ignored.
 
@@ -11,12 +14,31 @@ set -euo pipefail
 OFFICIAL_REPO="ChuiKinKeungKenny-2526/FYP-A05"
 WORKFLOW_FILE="apply.yml"
 REF="main"
+ENVIRONMENT_NAME="gcp-apply"
 CLOCK_SKEW_S=60
+# The plan job finishes before gcp-apply is pending. Recent plan jobs took
+# about a minute. 60 checks, 5 seconds apart, is the longest this script waits
+# for that one run. It then stops without approving.
+PENDING_POLL_ATTEMPTS=60
+PENDING_POLL_SLEEP_S=5
 
 export GH_HOST="github.com"
 export GH_REPO="${OFFICIAL_REPO}"
 export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL='*'
+
+url_to_print=""
+url_printed=0
+
+# Invoked by the EXIT trap, including after an unexpected failure once a run URL exists.
+# shellcheck disable=SC2317
+on_exit() {
+  if [[ -n "${url_to_print}" && "${url_printed}" != "1" ]]; then
+    printf '%s\n' "${url_to_print}"
+    url_printed=1
+  fi
+}
+trap on_exit EXIT
 
 die() {
   printf 'error: %s\n' "$1" >&2
@@ -114,25 +136,214 @@ pick_new_run_url() {
   printf '%s\n' "${best_url}"
 }
 
-print_success() {
+print_watch_gui() {
   local url="$1"
+  local reason="$2"
   cat >&2 <<EOF
-Dispatched the official Apply workflow on main of https://github.com/${OFFICIAL_REPO}.
-This did not run terraform plan or terraform apply, and it did not approve the gcp-apply Environment.
-
-Open the run below and approve gcp-apply. Listed reviewers may approve their own run.
-Apply starts only after that approval.
+${reason}
+Open this run and approve gcp-apply (Review deployments):
+${url}
+Do not run this script again unless you mean to start another run.
 EOF
-  printf '%s\n' "${url}"
 }
 
 print_dispatched_without_url() {
   cat >&2 <<EOF
 The official Apply workflow dispatch was submitted on main of https://github.com/${OFFICIAL_REPO}, but the new run URL was not visible yet.
-Open https://github.com/${OFFICIAL_REPO}/actions/workflows/apply.yml and approve gcp-apply on the newest run for branch main.
-Listed reviewers may approve their own run.
+This script did not approve any deployment, because it could not identify the new run.
+Open https://github.com/${OFFICIAL_REPO}/actions/workflows/apply.yml and approve gcp-apply on the run this dispatch started (Review deployments).
 Do not run this script again unless you mean to start another run.
 EOF
+}
+
+load_gcp_apply_gate() {
+  local raw kind value
+  gcp_apply_env_id=""
+  gcp_apply_reviewers=()
+  if ! raw="$(gh api --hostname github.com \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "repos/${OFFICIAL_REPO}/environments/${ENVIRONMENT_NAME}" \
+    --jq 'select(.name == "gcp-apply") | ((["id", (.id | tostring)] | @tsv), (.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | select(.type == "User" and (.reviewer.login | type == "string") and (.reviewer.login | test("^[A-Za-z0-9-]+$"))) | ["reviewer", .reviewer.login] | @tsv))' \
+    </dev/null)"; then
+    return 1
+  fi
+  while IFS="$(printf '\t')" read -r kind value; do
+    kind="${kind%$'\r'}"
+    value="${value%$'\r'}"
+    if [[ "${kind}" == "id" && "${value}" =~ ^[0-9]+$ ]]; then
+      gcp_apply_env_id="${value}"
+    elif [[ "${kind}" == "reviewer" && "${value}" =~ ^[A-Za-z0-9-]+$ ]]; then
+      gcp_apply_reviewers+=("${value}")
+    fi
+  done <<< "${raw}"
+  [[ -n "${gcp_apply_env_id}" ]]
+}
+
+actor_is_listed_reviewer() {
+  local login
+  [[ "${#gcp_apply_reviewers[@]}" -gt 0 ]] || return 1
+  for login in "${gcp_apply_reviewers[@]}"; do
+    if [[ "${login}" == "${actor}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+read_pending_gcp_apply() {
+  local run_id="$1"
+  local raw id can saw=0 deny=0
+  [[ "${run_id}" =~ ^[0-9]+$ ]] || return 2
+  [[ "${gcp_apply_env_id}" =~ ^[0-9]+$ ]] || return 2
+  if ! raw="$(gh api --hostname github.com \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "repos/${OFFICIAL_REPO}/actions/runs/${run_id}/pending_deployments" \
+    --jq '[.[]? | select(.environment.name == "gcp-apply") | [(.environment.id | tostring), (if .current_user_can_approve == false then "false" else "true" end)] | @tsv] | .[]' \
+    </dev/null)"; then
+    return 1
+  fi
+  while IFS="$(printf '\t')" read -r id can; do
+    id="${id%$'\r'}"
+    can="${can%$'\r'}"
+    [[ -n "${id}" ]] || continue
+    if [[ "${id}" != "${gcp_apply_env_id}" ]]; then
+      return 2
+    fi
+    saw=1
+    if [[ "${can}" == "false" ]]; then
+      deny=1
+    elif [[ "${can}" != "true" ]]; then
+      return 2
+    fi
+  done <<< "${raw}"
+  if [[ "${saw}" -eq 0 ]]; then
+    return 1
+  fi
+  if [[ "${deny}" -eq 1 ]]; then
+    printf 'false\n'
+  else
+    printf 'true\n'
+  fi
+  return 0
+}
+
+approve_this_run_only() {
+  local run_id="$1"
+  local env_id path body
+  [[ "${run_id}" =~ ^[0-9]+$ ]] || return 1
+  env_id="${gcp_apply_env_id}"
+  [[ "${env_id}" =~ ^[0-9]+$ ]] || return 1
+  [[ "${OFFICIAL_REPO}" == "ChuiKinKeungKenny-2526/FYP-A05" ]] || return 1
+  path="repos/${OFFICIAL_REPO}/actions/runs/${run_id}/pending_deployments"
+  body="$(printf '{"environment_ids":[%s],"state":"approved","comment":"Approved from scripts/dispatch-official-apply.sh for run %s only."}' "${env_id}" "${run_id}")"
+  printf '%s' "${body}" | gh api --method POST \
+    --hostname github.com \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "${path}" \
+    --input -
+}
+
+run_has_finished() {
+  local run_id="$1"
+  local tsv status
+  [[ "${run_id}" =~ ^[0-9]+$ ]] || return 1
+  if ! tsv="$(gh run view "${run_id}" --repo "${OFFICIAL_REPO}" \
+    --json status,conclusion \
+    --jq '[.status, (.conclusion // "")] | @tsv' \
+    </dev/null)"; then
+    return 1
+  fi
+  IFS="$(printf '\t')" read -r status _ <<< "${tsv}"
+  status="${status%$'\r'}"
+  [[ "${status}" == "completed" ]]
+}
+
+consider_pending() {
+  local run_id="$1"
+  local url="$2"
+  local decision pending_rc=0
+  decision="$(read_pending_gcp_apply "${run_id}")" || pending_rc=$?
+  if [[ "${pending_rc}" -eq 0 && "${decision}" == "true" ]]; then
+    if approve_this_run_only "${run_id}"; then
+      cat >&2 <<EOF
+Approved the pending gcp-apply deployment for run ${run_id} only.
+Open this run to watch the result:
+${url}
+Do not run this script again unless you mean to start another run.
+EOF
+      return 0
+    fi
+    print_watch_gui "${url}" "Approving the pending gcp-apply deployment for this run failed, so this script did not approve any deployment."
+    return 0
+  fi
+  if [[ "${pending_rc}" -eq 0 && "${decision}" == "false" ]]; then
+    print_watch_gui "${url}" "The logged-in gh account cannot approve this run's pending gcp-apply deployment, so this script did not approve any deployment."
+    return 0
+  fi
+  if [[ "${pending_rc}" -eq 0 || "${pending_rc}" -eq 2 ]]; then
+    print_watch_gui "${url}" "The pending deployment for this run did not match gcp-apply, so this script did not approve any deployment."
+    return 0
+  fi
+  return 1
+}
+
+maybe_approve_this_run() {
+  local run_id="$1"
+  local url="$2"
+  local attempt
+  if ! load_gcp_apply_gate; then
+    print_watch_gui "${url}" "Could not read the live gcp-apply reviewer list, so this script did not approve any deployment."
+    return 0
+  fi
+  if ! actor_is_listed_reviewer; then
+    print_watch_gui "${url}" "The logged-in gh account (${actor}) is not a listed gcp-apply reviewer, so this script did not approve any deployment."
+    return 0
+  fi
+  printf 'The logged-in gh account is a listed gcp-apply reviewer.\n' >&2
+  printf 'Checking run %s for a pending gcp-apply deployment. Only this run can be approved.\n' "${run_id}" >&2
+  printf 'The plan job has to finish before that deployment is waiting. If it is not waiting yet, this script keeps checking for a few minutes, then stops without approving.\n' >&2
+  attempt=0
+  while [[ "${attempt}" -lt "${PENDING_POLL_ATTEMPTS}" ]]; do
+    attempt=$((attempt + 1))
+    if consider_pending "${run_id}" "${url}"; then
+      return 0
+    fi
+    if run_has_finished "${run_id}"; then
+      print_watch_gui "${url}" "This run has no pending gcp-apply deployment waiting, so this script did not approve any deployment."
+      return 0
+    fi
+    if [[ $((attempt % 6)) -eq 0 && "${attempt}" -lt "${PENDING_POLL_ATTEMPTS}" ]]; then
+      printf 'Still checking run %s for gcp-apply (%s/%s).\n' "${run_id}" "${attempt}" "${PENDING_POLL_ATTEMPTS}" >&2
+    fi
+    sleep "${PENDING_POLL_SLEEP_S}"
+  done
+  print_watch_gui "${url}" "The pending gcp-apply deployment for this run was not visible in time, so this script did not approve any deployment."
+  return 0
+}
+
+finish_found_run() {
+  local url="$1"
+  local id=""
+  url_to_print="${url}"
+  id="$(run_id_from_url "${url}")" || id=""
+  {
+    printf 'Dispatched the official Apply workflow on main of https://github.com/%s.\n' "${OFFICIAL_REPO}"
+    printf 'This did not run terraform plan or terraform apply on this machine.\n'
+    printf 'Dispatch itself does not approve the gcp-apply Environment.\n'
+    printf 'Run: %s\n' "${url}"
+    if [[ -z "${id}" ]]; then
+      print_watch_gui "${url}" "The run id could not be read, so this script did not approve any deployment."
+    else
+      maybe_approve_this_run "${id}" "${url}"
+    fi
+  } >&2
+  if [[ "${url_printed}" != "1" ]]; then
+    printf '%s\n' "${url_to_print}"
+    url_printed=1
+  fi
 }
 
 if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
@@ -176,8 +387,10 @@ https://github.com/${OFFICIAL_REPO}
 with confirm set to APPLY.
 
 It does not run terraform plan or terraform apply on this machine.
-It does not approve the gcp-apply Environment. A listed reviewer still has to approve that run.
-Listed reviewers may approve their own run.
+Typing APPLY only dispatches that workflow. Dispatch itself does not approve the gcp-apply Environment.
+After the new run is found, if this gh login is a listed gcp-apply reviewer, the script approves only that run.
+If this login is not a listed reviewer, or that approval does not succeed, open the run and approve gcp-apply (Review deployments).
+The GitHub page path stays available.
 
 Type APPLY to dispatch. Any other input does nothing.
 EOF
@@ -224,7 +437,7 @@ if direct_url="$(extract_official_run_url "${dispatch_out}")" \
     view_rc=0
     run_is_new_official_apply "${direct_id}" || view_rc=$?
     if [[ "${view_rc}" -eq 0 ]]; then
-      print_success "${direct_url}"
+      finish_found_run "${direct_url}"
       exit 0
     fi
     if [[ "${view_rc}" -eq 2 ]]; then
@@ -244,7 +457,7 @@ while [[ "${attempt}" -lt 20 ]]; do
       view_rc=0
       run_is_new_official_apply "${candidate_id}" || view_rc=$?
       if [[ "${view_rc}" -eq 0 ]]; then
-        print_success "${candidate}"
+        finish_found_run "${candidate}"
         exit 0
       fi
     fi
