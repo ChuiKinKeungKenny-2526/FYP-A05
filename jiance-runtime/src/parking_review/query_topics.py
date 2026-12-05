@@ -1,0 +1,393 @@
+"""Match 查詢／齋討論 questions to official rules already in Git.
+
+This is a retrieval aid, not a second official source. Answer lines stay
+short and cite official files or decision ids.
+"""
+
+from __future__ import annotations
+
+import re
+
+from parking_review.excerpts import (
+    _strip_urls,
+    find_items,
+    is_live_inventory_question,
+    mentioned_item_ids,
+    official_item_answer_lines,
+)
+from parking_review.models import OfficialMemory
+from parking_review.reply_refs import REF_CONFIRM_PATH
+
+_APPLY = (
+    "官方 apply",
+    "workflow_dispatch",
+    "gcp-apply",
+    "自動 apply",
+    "自動改正式",
+    "自動換映像",
+    "自動切流量",
+    "合併入 main 會唔會自動",
+    "一合併",
+    "會唔會自動改正式",
+    "會唔會自動換",
+    "唔會自動 apply",
+    "GCP console",
+    "apply.yml",
+    "輸入 APPLY",
+)
+
+_CONFIRM = (
+    "算唔算正式確認",
+    "算唔算確認",
+    "正式確認要點",
+    "打「確認」",
+    "打「確認」",
+    "打確認",
+    "撳讚好",
+    "讚好",
+    "合 PR",
+)
+
+_MEMORY_PLAN = (
+    "當官方記憶已經改",
+    "當官方記憶已改",
+    "就可以當官方記憶",
+    "傾完就當官方記憶",
+    "Discord 傾偈",
+)
+
+_BOT = (
+    "審查機械人可唔可以確認",
+    "第一線可唔可以確認",
+    "可唔可以確認官方記憶",
+    "寫入產品雲",
+    "寫入產品雲端",
+)
+
+_HOWTO = (
+    "點樣實作",
+    "產品點樣實作",
+    "產品基線",
+    "App 點",
+    "點樣做 App",
+)
+
+HIGH_RISK_LINE = (
+    "高風險（未確認前唔入產品 main）包括：資料攝取／排程；密鑰；"
+    "Artifact Registry hkparking；正式 Cloud Run 映像、流量或修訂；"
+    "會破壞 API 或已拍板架構嘅改動；密鑰抹除類。改動細唔等於低風險。"
+)
+
+CONFIRM_LINE = (
+    "唔算。喺 Discord 打「確認」、讚好或一句 OK，一律唔算正式確認。"
+    "要保留嘅結論，須經檢測倉 PR，本地跑 python3 scripts/check_memory_schema.py 並必須通過，"
+    "再由指定確認人對評估助手講「合 PR #N」。"
+)
+
+APPLY_LINE = (
+    "唔會自動改。把程式推上 GitHub 或合併入產品 main，都唔會自動 apply。"
+    "正式套用只可以由產品倉 main 以 workflow_dispatch 觸發 apply.yml，"
+    "confirm 必須正好輸入 APPLY，再經 GitHub Environment gcp-apply 批准。"
+    "唔好喺 GCP console 直接改正式雲。"
+)
+
+MEMORY_LINE = (
+    "唔係。Discord 傾偈同機械人回覆都唔係官方記憶。"
+    "官方記憶只喺檢測倉 Git 嘅已拍板文件同現況板。"
+)
+
+BOT_LINE = (
+    "唔可以。第一線唔可以確認、唔可以寫已拍板正文，亦唔寫入產品雲端專案。"
+)
+
+HOWTO_LINE = "產品點樣實作，請直接睇產品倉官方文件，唔好用舊對話改寫產品基線。"
+
+VACANCY_PATH_MARKER = "空位資料路徑"
+
+PACK_STATED_FACTS_INSTRUCTION = (
+    "精煉包硬規則或補充已經寫明嘅事實，可以直接講，已足夠；"
+    "唔好因為手頭仲欠 MASTER_DESIGN.md 或產品倉長文就留空，"
+    "亦唔好等嗰啲長文先至講已附上嘅精煉包補充。"
+)
+
+
+def _has_any(text: str, needles: tuple[str, ...]) -> bool:
+    blob = text or ""
+    return any(n in blob for n in needles)
+
+
+asks_live_inventory = is_live_inventory_question
+
+
+def asks_apply(text: str) -> bool:
+    blob = text or ""
+    if "官方 apply" in blob or "workflow_dispatch" in blob or "gcp-apply" in blob:
+        return True
+    if "apply.yml" in blob or "輸入 APPLY" in blob or "GCP console" in blob:
+        return True
+    if "自動 apply" in blob or "自動改正式" in blob or "自動換映像" in blob:
+        return True
+    if "會唔會自動" in blob and any(
+        k in blob for k in ("合併", "映像", "流量", "正式雲", "apply", "Cloud Run")
+    ):
+        return True
+    if "先入 GitHub" in blob and "apply" in blob.lower():
+        return True
+    if "所有雲端改動都要先入 GitHub" in blob:
+        return True
+    if "已經自動 apply" in blob or "自動 apply 咗" in blob:
+        return True
+    if any(k in blob for k in ("會唔會一齊更新", "會唔會跟住更新", "會唔會一齊改")) and any(
+        k in blob for k in ("正式雲", "Cloud Run", "映像", "流量")
+    ):
+        return True
+    if ("CI 綠" in blob or "CI綠" in blob) and any(k in blob for k in ("正式雲", "合咗", "合併")):
+        return True
+    return False
+
+
+def asks_confirm_path(text: str) -> bool:
+    blob = text or ""
+    if any(k in blob for k in ("確認要點做", "確認點做", "正式確認要點", "再經檢測倉", "唔使再經檢測倉")):
+        return True
+    if asks_bot_limits(blob) and "正式確認要點" not in blob and "算唔算正式確認" not in blob:
+        # 「機械人可唔可以確認」is the bot-limits question unless also asking the human path.
+        if "打「確認」" not in blob and "讚好" not in blob and "合 PR" not in blob:
+            return False
+    return _has_any(blob, _CONFIRM)
+
+
+def asks_memory_plan(text: str) -> bool:
+    blob = text or ""
+    if "Firestore" in blob or "第二真相" in blob or "第二個官方" in blob:
+        return False
+    if "已拍板" in blob and any(k in blob for k in ("論壇", "傾完", "同意", "等於已拍板", "就等於")):
+        return True
+    if "官方記憶" not in blob:
+        return False
+    return _has_any(blob, _MEMORY_PLAN) or (
+        "Discord" in blob and any(k in blob for k in ("官方記憶", "已改", "傾完"))
+    )
+
+
+def asks_bot_limits(text: str) -> bool:
+    blob = text or ""
+    if "寫入產品雲" in blob or "寫入產品雲端" in blob:
+        return True
+    if ("審查機械人" in blob or "第一線" in blob) and "確認" in blob:
+        return True
+    return "可唔可以確認官方記憶" in blob
+
+
+def asks_high_risk_list(text: str) -> bool:
+    blob = text or ""
+    if "高風險" not in blob:
+        return False
+    if any(k in blob for k in ("包括", "邊啲", "清單", "未確認前唔入", "高風險係", "高風險有咩", "高風險有邊")):
+        return True
+    short = blob.strip().rstrip("？?。!！")
+    return short in {"高風險", "高風險係", "高風險呢"}
+
+
+def asks_firestore_truth(text: str) -> bool:
+    blob = text or ""
+    if "Firestore" in blob:
+        return True
+    return "第二真相" in blob or "第二個官方真相" in blob or "第二個官方" in blob
+
+
+def asks_product_howto(text: str) -> bool:
+    blob = text or ""
+    if asks_apply(blob) or asks_confirm_path(blob) or asks_bot_limits(blob) or asks_high_risk_list(blob):
+        return False
+    if asks_vacancy_ingest(blob):
+        return False
+    return _has_any(blob, _HOWTO)
+
+
+def asks_vacancy_ingest(text: str) -> bool:
+    """True when the ask is about vacancy ingest, missing snapshot/manifest, fabrication, or HTTP 503 for those files."""
+    blob = text or ""
+    if not blob:
+        return False
+    lower = blob.lower()
+    vacancyish = "空位" in blob or "vacancy" in lower
+    fileish = any(k in lower for k in ("snapshot", "manifest")) or "快照" in blob or "缺檔" in blob
+    vacancy_flow = vacancyish and any(
+        k in blob
+        for k in (
+            "點取得",
+            "點流",
+            "流入",
+            "流去",
+            "資料路徑",
+            "攝取",
+            "ingest",
+            "點整",
+            "點來",
+            "點嚟",
+            "點處理",
+            "點攞",
+        )
+    )
+    missing_files = fileish and any(
+        k in blob for k in ("缺失", "缺少", "唔見", "缺檔", "不見", "編造", "fabricat")
+    )
+    if "manifest.json" in lower or "缺少 snapshot" in blob or "缺少 manifest" in blob or "缺 snapshot" in blob:
+        missing_files = True
+    fabricate = "編造" in blob and (vacancyish or fileish or "api" in lower or "API" in blob)
+    http_503 = "503" in blob and (vacancyish or fileish or "編造" in blob or "缺檔" in blob)
+    return vacancy_flow or missing_files or fabricate or http_503
+
+
+def official_vacancy_path_paragraph(memory: OfficialMemory) -> str:
+    """Official PACK.md / HARNESS.md paragraph, or empty if this snapshot lacks it."""
+    for path in ("PACK.md", "HARNESS.md"):
+        for raw in (memory.text(path) or "").splitlines():
+            line = raw.strip()
+            if line.startswith(VACANCY_PATH_MARKER):
+                return line
+    return ""
+
+
+def official_vacancy_503_sentence(memory: OfficialMemory) -> str:
+    """Official EDGE_CASES.md sentence under 「API 同已拍板架構」, or empty."""
+    text = memory.text("EDGE_CASES.md") or ""
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("-").strip()
+        if "缺少 snapshot" in line and "503" in line and "編造" in line:
+            return line
+    return ""
+
+
+def official_vacancy_enrich_block(memory: OfficialMemory, corpus: str) -> str:
+    """Attach official vacancy-path and 503 prose for the enrich prompt. Never invents wording."""
+    if not asks_vacancy_ingest(corpus):
+        return ""
+    parts: list[str] = []
+    paragraph = official_vacancy_path_paragraph(memory)
+    if paragraph:
+        parts.append(paragraph)
+    sentence = official_vacancy_503_sentence(memory)
+    if sentence and sentence not in "\n".join(parts):
+        parts.append(sentence)
+    if not parts:
+        return ""
+    return (
+        "精煉包補充（官方原文；已寫明嘅事實可以直接講，已足夠，"
+        "唔好因為手頭仲欠 MASTER_DESIGN.md 或產品倉長文就留空）：\n"
+        + "\n".join(parts)
+        + "\n"
+        + PACK_STATED_FACTS_INSTRUCTION
+    )
+
+
+def official_rule_answers(memory: OfficialMemory, corpus: str) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Return (lines, files, item_ids, refs) for official-rule query matches."""
+    lines: list[str] = []
+    files: list[str] = []
+    item_ids: list[str] = []
+    refs: list[str] = []
+
+    def _add_file(path: str) -> None:
+        if path not in files:
+            files.append(path)
+
+    def _add_item(item_id: str) -> None:
+        if item_id not in item_ids:
+            item_ids.append(item_id)
+
+    if asks_confirm_path(corpus):
+        lines.append(CONFIRM_LINE)
+        _add_file("HARNESS.md")
+        _add_file("PACK.md")
+        refs.append(REF_CONFIRM_PATH)
+
+    if asks_apply(corpus):
+        lines.append(APPLY_LINE)
+        _add_file("DECISIONS.md")
+        _add_file("PACK.md")
+        _add_item("DEC-009")
+
+    if asks_high_risk_list(corpus):
+        lines.append(HIGH_RISK_LINE)
+        _add_file("PACK.md")
+
+    if asks_memory_plan(corpus):
+        lines.append(MEMORY_LINE)
+        _add_file("PACK.md")
+        _add_file("HARNESS.md")
+
+    if asks_bot_limits(corpus):
+        lines.append(BOT_LINE)
+        _add_file("DECISIONS.md")
+        _add_file("PACK.md")
+        _add_item("DEC-004")
+        _add_item("DEC-009")
+
+    if asks_firestore_truth(corpus):
+        item = memory.item("DEC-014")
+        if item is not None:
+            what = _strip_urls(item.what).strip() or "見官方檔原文"
+            lines.append(f"`DEC-014`：{what}")
+        else:
+            lines.append(
+                "官方記憶只住喺檢測倉 Git。用 Firestore 做第二個官方真相，已被駁回。"
+            )
+        _add_file("DECISIONS.md")
+        _add_item("DEC-014")
+
+    if asks_product_howto(corpus):
+        lines.append(HOWTO_LINE)
+
+    if asks_vacancy_ingest(corpus):
+        paragraph = official_vacancy_path_paragraph(memory)
+        if paragraph:
+            lines.append(paragraph)
+            _add_file("PACK.md")
+            _add_file("HARNESS.md")
+        sentence = official_vacancy_503_sentence(memory)
+        if sentence:
+            _add_file("EDGE_CASES.md")
+            if sentence not in "\n".join(lines):
+                lines.append(sentence)
+
+    return lines, files, item_ids, refs
+
+
+def query_item_lines(memory: OfficialMemory, corpus: str) -> list[str]:
+    """Official item answers, without misfiring GAP-003 on apply/merge questions."""
+    return official_item_answer_lines(memory, corpus)
+
+
+def enrich_official_excerpts(memory: OfficialMemory, corpus: str, limit: int = 4) -> str:
+    """Short official excerpts for model supplement. Never invent live cloud values."""
+    wanted = list(mentioned_item_ids(corpus))
+    _, _, rule_ids, _ = official_rule_answers(memory, corpus)
+    for item_id in rule_ids:
+        if item_id not in wanted:
+            wanted.append(item_id)
+    if asks_live_inventory(corpus) and "GAP-003" not in wanted:
+        wanted.append("GAP-003")
+    for item in find_items(memory, corpus, limit=limit):
+        if item.id not in wanted:
+            wanted.append(item.id)
+        if len(wanted) >= limit + 2:
+            break
+    lines: list[str] = []
+    for item_id in wanted[: limit + 2]:
+        item = memory.item(item_id)
+        if item is None:
+            continue
+        what = _strip_urls(item.what).strip() or "見官方檔原文"
+        lines.append(f"{item.id}：{what}")
+    chunks: list[str] = []
+    if lines:
+        chunks.append(
+            "可用嘅官方紀錄摘錄（只可根據呢啲同程式回覆判斷，唔好發明即時雲端數值，"
+            "亦唔好用過時結語代替現況板）：\n" + "\n".join(lines)
+        )
+    vacancy_block = official_vacancy_enrich_block(memory, corpus)
+    if vacancy_block:
+        chunks.append(vacancy_block)
+    return "\n\n".join(chunks)

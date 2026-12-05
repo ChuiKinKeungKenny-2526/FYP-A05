@@ -1,0 +1,71 @@
+"""Confirmation is never done in Discord, by this bot, or by reactions.
+
+Temporary official gate (until IDEA-003 exists):
+檢測倉 pull request + python3 scripts/check_memory_schema.py + designated confirmer review.
+"""
+
+from __future__ import annotations
+
+import re
+
+from parking_review.models import ForumEvent
+
+CONFIRM_TEMP_GATE = (
+    "呢個唔算確認。Emoji、讚好、一句「OK」，或者喺 Discord 打「確認」，永遠唔會寫入已拍板。"
+)
+
+# Short confirm-like utterances. Longer design discussion that merely contains
+# the word 確認 in a sentence about the process is handled more loosely.
+_SHORT = re.compile(
+    r"^\s*(確認|我確認|正式確認|批准|准許|通過|可以確認|"
+    r"OK|ok|okay|lgtm|LGTM|👍|✅|✔️|✔)\s*[。.!！]*\s*$"
+)
+_PHRASE = re.compile(
+    r"(我(而家)?確認(呢|呢個|呢項|以上)|當作已確認|當已拍板|"
+    r"寫入已拍板|合併進官方記憶|把呢份變成官方記憶)"
+)
+_UNOFFICIAL_AS_MEMORY = re.compile(
+    r"(審查稿|審閱稿|對齊\s*ZIP|導航行為整理)(.{0,40})(官方記憶|已拍板|唯一參考)"
+)
+# A correct denial ("都唔可以單獨變成官方記憶") must not be treated as an attempt.
+_UNOFFICIAL_NEGATION = re.compile(
+    r"(唔可以|不可以|唔係|不是|唔算|並非|不可單獨|唔好當|不要當)"
+)
+
+
+def is_reaction_confirm(event: ForumEvent) -> bool:
+    return bool(event.is_reaction)
+
+
+def is_short_confirm_only(text: str) -> bool:
+    """A one-word or one-line confirm, with no other question to answer."""
+    return bool(_SHORT.match(text or ""))
+
+
+def is_text_confirm_attempt(text: str) -> bool:
+    if not text or not text.strip():
+        return False
+    if is_short_confirm_only(text):
+        return True
+    if _PHRASE.search(text):
+        return True
+    return False
+
+
+def is_unofficial_memory_attempt(text: str) -> bool:
+    for match in _UNOFFICIAL_AS_MEMORY.finditer(text or ""):
+        if _UNOFFICIAL_NEGATION.search(match.group(0)):
+            continue
+        return True
+    return False
+
+
+def detect(event: ForumEvent) -> str | None:
+    """Return a reason code if this event must not be treated as confirmation."""
+    if is_reaction_confirm(event):
+        return "reaction"
+    if is_text_confirm_attempt(event.content):
+        return "discord_text"
+    if is_unofficial_memory_attempt(event.content):
+        return "unofficial_source"
+    return None
