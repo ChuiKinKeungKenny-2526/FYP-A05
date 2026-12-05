@@ -1,0 +1,111 @@
+# Independent ai-explain check for pull requests into main.
+# The Vertex job runs from this default-branch file via workflow_run after
+# the workflow named "High risk" completes. A pull_request job only runs the
+# self-test and must not request an identity token. Project B WIF allows this
+# file path only: .github/workflows/ai-explain.yml.
+# The pull request status is a Check Run named ai-explain on the head SHA
+# (GitHub Actions app id 15368). The job names are self-test and explain.
+# Naming a job ai-explain would satisfy a later required check with the
+# self-test, so the job name stays different from the Check Run name.
+# 呢個檢查尚未接入合併掣。呢份 workflow 唔改分支保護。
+# No GitHub Environment (including gcp-apply), no product-cloud WIF
+# (GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_PLAN_SERVICE_ACCOUNT,
+# GCP_APPLY_SERVICE_ACCOUNT), no parking-review-sa, no terraform apply,
+# and no dispatch of apply.yml.
+
+name: AI explain
+
+"on":
+  workflow_run:
+    workflows: ["High risk"]
+    types: [completed]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-explain-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.head_branch || github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  self-test:
+    name: self-test
+    if: "github.event_name == 'pull_request' && github.repository == 'ChuiKinKeungKenny-2526/FYP-A05'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Self-test ai-explain without Vertex
+        run: python3 ci/ai_explain.py --self-test
+
+      - name: Self-test the path classifier
+        run: python3 ci/high_risk_paths.py --self-test
+
+  explain:
+    name: explain
+    if: "github.event_name == 'workflow_run' && github.event.workflow_run.name == 'High risk' && github.event.workflow_run.path == '.github/workflows/high-risk.yml' && github.ref == 'refs/heads/main' && github.repository == 'ChuiKinKeungKenny-2526/FYP-A05'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+      checks: write
+    steps:
+      # github.sha on workflow_run is the default-branch commit. The
+      # classifier and this script must be the copies on main.
+      - name: Checkout the default-branch copies
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the pull request
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_PATH: ${{ github.event_path }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATE_PATH: ${{ runner.temp }}/ai-explain-state.json
+        run: python3 ci/ai_explain.py --phase gate
+
+      - name: Authenticate to Project B Vertex
+        id: auth
+        if: "steps.gate.outputs.continue == 'true'"
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.PROJECT_B_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PROJECT_B_AI_EXPLAIN_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Judge with Project B Vertex
+        if: "steps.gate.outputs.continue == 'true' && steps.auth.outcome == 'success'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VERTEX_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          PROJECT_B_ID: ${{ vars.PROJECT_B_ID }}
+          PROJECT_B_VERTEX_LOCATION: ${{ vars.PROJECT_B_VERTEX_LOCATION }}
+          STATE_PATH: ${{ runner.temp }}/ai-explain-state.json
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 ci/ai_explain.py --phase review
+
+      - name: Fail closed when Vertex auth is missing
+        if: "steps.gate.outputs.continue == 'true' && steps.auth.outcome != 'success'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          STATE_PATH: ${{ runner.temp }}/ai-explain-state.json
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 ci/ai_explain.py --phase auth-failed
