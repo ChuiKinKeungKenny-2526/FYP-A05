@@ -815,6 +815,13 @@ def _git_env() -> dict[str, str]:
     return env
 
 
+def _pull_head_ref(number: object) -> str:
+    """GitHub publishes a fork head on the base repo as refs/pull/<n>/head."""
+    if type(number) is not int or number <= 0:
+        raise FailClosed("攞唔到 head SHA 或 base SHA。檢查失敗關閉。")
+    return "refs/pull/%d/head" % number
+
+
 class LiveGit:
     def __init__(self, cwd: str):
         self.cwd = cwd
@@ -829,17 +836,34 @@ class LiveGit:
             timeout=60,
         )
 
-    def _ensure_commit(self, sha: str) -> None:
+    def _have_commit(self, sha: str) -> bool:
+        probe = self._run(["cat-file", "-e", norm_sha(sha) + "^{commit}"])
+        return probe.returncode == 0
+
+    def _fetch_origin(self, target: str) -> int:
+        # target is either a full SHA or refs/pull/<n>/head built from an int.
+        if not valid_sha(target) and re.fullmatch(r"refs/pull/[1-9][0-9]*/head", target) is None:
+            raise FailClosed("攞唔到 head SHA 或 base SHA。檢查失敗關閉。")
+        # Empty credential.helper avoids prompting and writing stored credentials.
+        fetched = self._run(
+            ["-c", "credential.helper=", "fetch", "--no-tags", "origin", target]
+        )
+        return fetched.returncode
+
+    def _ensure_commit(self, sha: str, pull_number: int | None = None) -> None:
         if not valid_sha(sha):
             raise FailClosed("攞唔到 head SHA 或 base SHA。檢查失敗關閉。")
-        probe = self._run(["cat-file", "-e", norm_sha(sha) + "^{commit}"])
-        if probe.returncode == 0:
+        if self._have_commit(sha):
             return
-        fetched = self._run(["fetch", "--no-tags", "origin", norm_sha(sha)])
-        if fetched.returncode != 0:
+        self._fetch_origin(norm_sha(sha))
+        if self._have_commit(sha):
+            return
+        # A fork head is often absent from origin branch tips. GitHub still
+        # keeps it on the base repository at refs/pull/<number>/head.
+        if pull_number is None:
             raise FailClosed("攞唔到 head SHA 或 base SHA。檢查失敗關閉。")
-        probe = self._run(["cat-file", "-e", norm_sha(sha) + "^{commit}"])
-        if probe.returncode != 0:
+        self._fetch_origin(_pull_head_ref(pull_number))
+        if not self._have_commit(sha):
             raise FailClosed("攞唔到 head SHA 或 base SHA。檢查失敗關閉。")
 
     def parents(self, sha: str) -> list[str] | None:
@@ -863,11 +887,11 @@ class LiveGit:
         proc = self._run(["merge-base", "--is-ancestor", norm_sha(older), norm_sha(newer)])
         return proc.returncode == 0
 
-    def diff_pair(self, base: str, head: str) -> tuple[str, bytes, str]:
+    def diff_pair(self, base: str, head: str, pull_number: int | None = None) -> tuple[str, bytes, str]:
         if not valid_sha(base) or not valid_sha(head):
             raise FailClosed("攞唔到 head SHA 或 base SHA。檢查失敗關閉。")
-        self._ensure_commit(base)
-        self._ensure_commit(head)
+        self._ensure_commit(base, pull_number)
+        self._ensure_commit(head, pull_number)
         merge = self._run(["merge-base", norm_sha(base), norm_sha(head)])
         if merge.returncode != 0:
             raise FailClosed("攞唔到 merge-base。檢查失敗關閉。")
@@ -1029,7 +1053,9 @@ def run_gate(event: dict[str, Any], api: Any, git: Any, *, details_url: str = ""
                 sys.stdout.write(exc.message + "\n")
             _set_output("continue", "false")
             return 0
-        merge_base, name_status, diff = git.diff_pair(resolved.base_sha, resolved.head_sha)
+        merge_base, name_status, diff = git.diff_pair(
+            resolved.base_sha, resolved.head_sha, pull_number=resolved.number
+        )
         change_set = build_change_set(merge_base, name_status, diff)
         sys.stdout.write("ai-explain paths=%s hits=%s\n" % (len(change_set.changes), len(change_set.hits)))
         check_id = publish_check(
@@ -1400,7 +1426,7 @@ def _self_test() -> int:
         def is_ancestor(self, older_sha: str, newer_sha: str) -> bool:
             return (older_sha, newer_sha) in self.ancestors
 
-        def diff_pair(self, pr_base: str, pr_head: str) -> tuple[str, bytes, str]:
+        def diff_pair(self, pr_base: str, pr_head: str, pull_number: int | None = None) -> tuple[str, bytes, str]:
             key = (pr_base, pr_head)
             if key not in self.diffs:
                 raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
@@ -2210,6 +2236,113 @@ def _self_test() -> int:
     except FailClosed as exc:
         missing_sha = "SHA" in exc.message
     check("live git fails closed when a SHA is missing", missing_sha)
+
+    bad_ref = False
+    try:
+        _pull_head_ref(True)
+    except FailClosed:
+        bad_ref = True
+    check(
+        "pull ref accepts only a positive pull number",
+        bad_ref and _pull_head_ref(15) == "refs/pull/15/head",
+    )
+
+    origin_dir = tempfile.mkdtemp()
+    fork_work = tempfile.mkdtemp()
+
+    def origin_git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", *args],
+            cwd=origin_dir,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return done.stdout.strip()
+
+    origin_git("init", "-b", "main")
+    origin_git("config", "user.email", "ai-explain@example.com")
+    origin_git("config", "user.name", "ai-explain")
+    Path(origin_dir, "keep.txt").write_text("base\n", encoding="utf-8")
+    origin_git("add", "keep.txt")
+    origin_git("commit", "-m", "base")
+    fork_base = origin_git("rev-parse", "HEAD")
+    origin_git("checkout", "-b", "same-repo-feature")
+    Path(origin_dir, "feature.txt").write_text("feature\n", encoding="utf-8")
+    origin_git("add", "feature.txt")
+    origin_git("commit", "-m", "feature")
+    feature_sha = origin_git("rev-parse", "HEAD")
+    origin_git("checkout", "-b", "fork-only", "main")
+    Path(origin_dir, "fork.txt").write_text("fork\n", encoding="utf-8")
+    origin_git("add", "fork.txt")
+    origin_git("commit", "-m", "fork")
+    fork_sha = origin_git("rev-parse", "HEAD")
+    origin_git("update-ref", "refs/pull/15/head", fork_sha)
+    origin_git("checkout", "main")
+    origin_git("branch", "-D", "fork-only")
+    # file:// plus --single-branch keeps other branch tips and refs/pull off the clone.
+    subprocess.run(
+        ["git", "clone", "--single-branch", "--branch", "main", "file://" + origin_dir, fork_work],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+
+    class RecordingGit(LiveGit):
+        """SHA fetches of hidden commits fail, matching a fork head GitHub will not advertise."""
+
+        def __init__(self, cwd: str, reject: set[str]) -> None:
+            super().__init__(cwd)
+            self.reject = {norm_sha(item) for item in reject}
+            self.argvs: list[list[str]] = []
+
+        def _run(self, args: list[str]) -> subprocess.CompletedProcess[bytes]:
+            self.argvs.append(list(args))
+            if (
+                "fetch" in args
+                and args[-1:] 
+                and valid_sha(args[-1])
+                and norm_sha(args[-1]) in self.reject
+            ):
+                return subprocess.CompletedProcess(args, 1, b"", b"refused")
+            return super()._run(args)
+
+    recorded = RecordingGit(fork_work, {fork_sha})
+    fork_merge, fork_bytes, _fork_diff = recorded.diff_pair(fork_base, fork_sha, pull_number=15)
+    fork_changes = parse_name_status_z(fork_bytes)
+    fetch_argvs = [args for args in recorded.argvs if "fetch" in args]
+    fetch_ok = (
+        any(args[-1] == fork_sha for args in fetch_argvs)
+        and any(args[-1] == "refs/pull/15/head" for args in fetch_argvs)
+        and all("--no-tags" in args and "credential.helper=" in args and "origin" in args for args in fetch_argvs)
+        and all("extraheader" not in " ".join(args) and "--tags" not in args for args in fetch_argvs)
+    )
+    check(
+        "fork head is fetched from refs/pull/<number>/head and then checked",
+        fetch_ok
+        and valid_sha(fork_merge)
+        and any(change.path == "fork.txt" for change in fork_changes),
+    )
+    wrong = RecordingGit(fork_work, {"a" * 40})
+    wrong_number = False
+    try:
+        wrong.diff_pair(fork_base, "a" * 40, pull_number=15)
+    except FailClosed as exc:
+        wrong_number = "SHA" in exc.message
+    check("pull ref that lacks the expected SHA still fails closed", wrong_number)
+
+    same_repo = RecordingGit(fork_work, set())
+    same_merge, same_bytes, _same_diff = same_repo.diff_pair(fork_base, feature_sha)
+    same_changes = parse_name_status_z(same_bytes)
+    same_fetches = [args for args in same_repo.argvs if "fetch" in args]
+    check(
+        "same-repo branch tip is fetched by SHA without the pull ref",
+        valid_sha(same_merge)
+        and any(change.path == "feature.txt" for change in same_changes)
+        and any(args[-1] == feature_sha for args in same_fetches)
+        and all(not str(args[-1]).startswith("refs/pull/") for args in same_fetches),
+    )
 
     cli_keys = ["EVENT_PATH", "GITHUB_EVENT_PATH", "GH_TOKEN", "GITHUB_TOKEN", "VERTEX_ACCESS_TOKEN", "STATE_PATH"]
     cli_saved = {key: os.environ.get(key) for key in cli_keys}
