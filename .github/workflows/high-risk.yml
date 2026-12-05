@@ -1,0 +1,82 @@
+# Independent deterministic path check for pull requests into main.
+# Job name `high-risk` is a separate check from the aggregate `ci` job.
+# This workflow does not change detect-changes, does not use ACMRTUXB, and
+# is not a required status check. It never runs terraform apply, never
+# dispatches apply.yml, and must not reference a GitHub Environment named
+# gcp-apply.
+
+name: High risk
+
+"on":
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: high-risk-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  high-risk:
+    name: high-risk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pull request head
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Self-test the path classifier
+        run: python3 ci/high_risk_paths.py --self-test
+
+      - name: Classify changed paths from the merge-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ || ! "${HEAD_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "攞唔到 base SHA 或 head SHA。檢查失敗關閉。"
+            exit 1
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${BASE_SHA}" || {
+              echo "攞唔到 base commit。檢查失敗關閉。"
+              exit 1
+            }
+          fi
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${HEAD_SHA}" || {
+              echo "攞唔到 head commit。檢查失敗關閉。"
+              exit 1
+            }
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" || ! git cat-file -e "${HEAD_SHA}^{commit}"; then
+            echo "攞唔到 commit。檢查失敗關閉。"
+            exit 1
+          fi
+          if ! merge_base="$(git merge-base "${BASE_SHA}" "${HEAD_SHA}")"; then
+            echo "攞唔到 merge-base。檢查失敗關閉。"
+            exit 1
+          fi
+          if [[ -z "${merge_base}" ]]; then
+            echo "攞唔到 merge-base。檢查失敗關閉。"
+            exit 1
+          fi
+          echo "base=${BASE_SHA}"
+          echo "head=${HEAD_SHA}"
+          echo "merge-base=${merge_base}"
+          list="${RUNNER_TEMP}/high-risk-name-status"
+          if ! git diff --name-status --find-renames -z "${merge_base}" "${HEAD_SHA}" > "${list}"; then
+            echo "列唔到改動檔。檢查失敗關閉。"
+            exit 1
+          fi
+          git diff --name-status --find-renames "${merge_base}" "${HEAD_SHA}"
+          python3 ci/high_risk_paths.py \
+            --base-sha "${BASE_SHA}" \
+            --head-sha "${HEAD_SHA}" \
+            --name-status "${list}"
