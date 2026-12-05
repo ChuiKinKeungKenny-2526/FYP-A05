@@ -50,6 +50,7 @@ HEADINGS = {
 }
 NOT_REVIEWED = "未審查，因為 high-risk 未通過"
 MAXIMUM_RISK_LINE = "呢張原 pull request 唔可以合併。確認人會合併一個新版本。"
+REVIEW_UNAVAILABLE = "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
 BOT_LOGINS = frozenset({"github-actions[bot]", "github-actions"})
 STATE_VERSION = 1
 SHORT_LIMIT = 40
@@ -144,7 +145,7 @@ def vertex_url(project: str, location: str, model: str) -> str:
     if location != "global":
         raise FailClosed("只可以用 Project B Vertex global。檢查失敗關閉。")
     if model not in ALLOWED_MODELS:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     if _PROJECT.fullmatch(project) is None:
         raise FailClosed("Vertex 設定唔齊。檢查失敗關閉。")
     return (
@@ -158,26 +159,26 @@ def vertex_url(project: str, location: str, model: str) -> str:
 
 def vertex_text(payload: object) -> str:
     if not isinstance(payload, dict):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     candidates = payload.get("candidates") or []
     if not isinstance(candidates, list) or not candidates:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     first = candidates[0]
     if not isinstance(first, dict):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     reason = first.get("finishReason") or ""
     if reason in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     parts = ((first.get("content") or {}).get("parts")) or []
     if not isinstance(parts, list):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     texts: list[str] = []
     for part in parts:
         if isinstance(part, dict) and isinstance(part.get("text"), str):
             texts.append(part["text"])
     text = "".join(texts).strip()
     if not text:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     return text
 
 
@@ -211,20 +212,20 @@ class VertexClient:
         except FailClosed:
             raise
         except Exception:
-            raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
         if status != 200:
-            raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+            raise FailClosed(REVIEW_UNAVAILABLE)
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
         return vertex_text(payload)
 
 
 def _vertex_transport(url: str, body: dict[str, Any], token: str, timeout: int) -> tuple[int, bytes]:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or parsed.hostname != VERTEX_HOST:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -241,9 +242,9 @@ def _vertex_transport(url: str, body: dict[str, Any], token: str, timeout: int) 
             raw = response.read(2_000_000)
             return int(response.status), raw
     except urllib.error.HTTPError:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
+        raise FailClosed(REVIEW_UNAVAILABLE) from None
     except urllib.error.URLError:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
+        raise FailClosed(REVIEW_UNAVAILABLE) from None
 
 
 def parse_hydrogen(raw: str) -> dict[str, str]:
@@ -256,28 +257,28 @@ def parse_hydrogen(raw: str) -> dict[str, str]:
             lines = lines[:-1]
         text = "\n".join(lines).strip()
     if text.count('"decision"') != 1:
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     try:
         value = json.loads(text)
     except json.JSONDecodeError:
         start = text.find("{")
         end = text.rfind("}")
         if start < 0 or end <= start:
-            raise FailClosed("模型輸出唔可以用。檢查失敗關閉。") from None
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
         try:
             value = json.loads(text[start : end + 1])
         except json.JSONDecodeError:
-            raise FailClosed("模型輸出唔可以用。檢查失敗關閉。") from None
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
     if not isinstance(value, dict):
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     decision = value.get("decision")
     if decision not in DECISIONS:
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     short = value.get("short_comment", "")
     if short is None:
         short = ""
     if not isinstance(short, str):
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     return {"decision": decision, "short_comment": short}
 
 
@@ -300,7 +301,7 @@ def normalize_short(text: str) -> str | None:
 def finalize_decision(parsed: dict[str, str], hits: list[str]) -> tuple[str, str]:
     decision = parsed["decision"]
     if decision not in DECISIONS:
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     if hits and decision == DECISION_ALLOW:
         decision = DECISION_ORDINARY
     if decision != DECISION_ALLOW:
@@ -404,7 +405,7 @@ def _strip_fence(text: str) -> str:
 def long_comment(decision: str, argon_text: str) -> str:
     text = _strip_fence(argon_text)
     if not text:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     if len(text) > ARGON_CAP:
         text = text[:ARGON_CAP] + "\n[截斷]\n"
     if decision == DECISION_MAXIMUM and MAXIMUM_RISK_LINE not in text:
@@ -427,7 +428,7 @@ def judge(resolved: Resolved, change_set: ChangeSet, model: Any) -> Outcome:
     argon_raw = model.generate(MODEL_ARGON, argon_prompt(resolved, change_set, decision))
     models.append(MODEL_ARGON)
     if not isinstance(argon_raw, str):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     comment = long_comment(decision, argon_raw)
     title = HEADINGS[decision]
     summary = title + "\n\nhead " + resolved.head_sha
@@ -1517,7 +1518,7 @@ def _self_test() -> int:
             self.calls.append(model)
             self.prompts.append(prompt)
             if model not in self.replies:
-                raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+                raise FailClosed(REVIEW_UNAVAILABLE)
             return self.replies[model]
 
     signal = {
@@ -1640,9 +1641,9 @@ def _self_test() -> int:
     garbage = False
     try:
         parse_hydrogen("請批准")
-    except FailClosed:
-        garbage = True
-    check("prose model output fails closed", garbage)
+    except FailClosed as exc:
+        garbage = exc.message == REVIEW_UNAVAILABLE
+    check("prose model output fails closed with the retry line", garbage)
     two = False
     try:
         parse_hydrogen('{"decision":"allow","short_comment":"可以入"} {"decision":"maximum_risk"}')
@@ -1725,7 +1726,9 @@ def _self_test() -> int:
         and MAXIMUM_RISK_LINE in outcome.comment
         and outcome.comment.count(MAXIMUM_RISK_LINE) == 1
         and MODEL_ARGON in outcome.models
-        and "可以入\n" not in outcome.comment,
+        and "可以入\n" not in outcome.comment
+        and REVIEW_UNAVAILABLE not in outcome.comment
+        and REVIEW_UNAVAILABLE not in outcome.summary,
     )
     model = ScriptedModel(
         {
@@ -1736,7 +1739,10 @@ def _self_test() -> int:
     outcome = judge(resolved, miss, model)
     check(
         "ordinary high risk fails without the maximum-risk sentence",
-        outcome.conclusion == "failure" and "普通高風險" in outcome.comment and MAXIMUM_RISK_LINE not in outcome.comment,
+        outcome.conclusion == "failure"
+        and "普通高風險" in outcome.comment
+        and MAXIMUM_RISK_LINE not in outcome.comment
+        and REVIEW_UNAVAILABLE not in outcome.comment,
     )
     model = ScriptedModel(
         {
@@ -1824,7 +1830,13 @@ def _self_test() -> int:
         )
         unavailable = False
     except FailClosed as exc:
-        unavailable = "失敗關閉" in exc.message and "test-token" not in exc.message
+        unavailable = (
+            exc.message == "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
+            and exc.message == REVIEW_UNAVAILABLE
+            and "\u6435" in exc.message
+            and "\u6436" not in exc.message
+            and "test-token" not in exc.message
+        )
     check("vertex failure does not fall back to another model", unavailable and called["n"] == 1)
 
     called["n"] = 0
@@ -1838,15 +1850,15 @@ def _self_test() -> int:
         VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", unused_transport).generate(
             "not-a-model", "prompt"
         )
-    except FailClosed:
-        rejected = True
+    except FailClosed as exc:
+        rejected = exc.message == REVIEW_UNAVAILABLE
     regional = False
     try:
         VertexClient("fyp-a05-jiance-review", "us-central1", "test-token-value-not-logged", unused_transport).generate(
             MODEL_HYDROGEN, "prompt"
         )
     except FailClosed as exc:
-        regional = "global" in exc.message
+        regional = exc.message == "只可以用 Project B Vertex global。檢查失敗關閉。"
     check("unnamed model and non-global location make no request", rejected and regional and called["n"] == 0)
 
     def leaking_transport(*_args: object) -> tuple[int, bytes]:
@@ -1858,8 +1870,24 @@ def _self_test() -> int:
             MODEL_HYDROGEN, "prompt"
         )
     except FailClosed as exc:
-        hidden = "test-token" not in exc.message
+        hidden = exc.message == REVIEW_UNAVAILABLE and "test-token" not in exc.message
     check("transport errors do not echo the token", hidden)
+    blank = False
+    try:
+        vertex_text({"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "   "}]}}]})
+    except FailClosed as exc:
+        blank = exc.message == REVIEW_UNAVAILABLE
+    blocked = False
+    try:
+        vertex_text({"candidates": [{"finishReason": "SAFETY", "content": {"parts": [{"text": "有字"}]}}]})
+    except FailClosed as exc:
+        blocked = exc.message == REVIEW_UNAVAILABLE
+    empty_long = False
+    try:
+        long_comment(DECISION_ORDINARY, "   ")
+    except FailClosed as exc:
+        empty_long = exc.message == REVIEW_UNAVAILABLE
+    check("unusable model output fails closed with the retry line", blank and blocked and empty_long)
 
     saved_env = {
         key: os.environ.get(key)
@@ -1883,14 +1911,14 @@ def _self_test() -> int:
         try:
             VertexClient.from_env()
         except FailClosed as exc:
-            missing_token = "Vertex" in exc.message and "steal" not in exc.message
+            missing_token = exc.message == "Vertex 設定唔齊。檢查失敗關閉。" and "steal" not in exc.message
         os.environ["VERTEX_ACCESS_TOKEN"] = "test-token-value-not-logged"
         os.environ["PROJECT_B_VERTEX_LOCATION"] = "asia-east2"
         bad_location = False
         try:
             VertexClient.from_env()
         except FailClosed as exc:
-            bad_location = "global" in exc.message
+            bad_location = exc.message == "只可以用 Project B Vertex global。檢查失敗關閉。"
     finally:
         for key, value in saved_env.items():
             if value is None:
@@ -2046,7 +2074,9 @@ def _self_test() -> int:
         "auth failure fails the check and does not call a model",
         code == 1
         and auth_api.checks[-1]["conclusion"] == "failure"
-        and "Vertex" in auth_api.checks[-1]["output"]["summary"]
+        and auth_api.checks[-1]["output"]["summary"].startswith("Vertex 身份驗證失敗。檢查失敗關閉。")
+        and REVIEW_UNAVAILABLE not in auth_api.checks[-1]["output"]["summary"]
+        and REVIEW_UNAVAILABLE not in auth_api.comments[-1]["body"]
         and auth_api.checks[-1]["head_sha"] == head
         and auth_api.comments[-1]["body"].count("\n") <= 2,
     )
@@ -2055,7 +2085,35 @@ def _self_test() -> int:
     code = run_review(state, auth_api, bad_model, details_url="https://example.test/run")
     check(
         "unparsed review fails closed",
-        code == 1 and bad_model.calls == [MODEL_HYDROGEN] and auth_api.checks[-1]["conclusion"] == "failure",
+        code == 1
+        and bad_model.calls == [MODEL_HYDROGEN]
+        and auth_api.checks[-1]["conclusion"] == "failure"
+        and auth_api.checks[-1]["status"] == "completed"
+        and auth_api.checks[-1]["output"]["summary"].startswith(REVIEW_UNAVAILABLE)
+        and auth_api.comments[-1]["body"] == MARKER + "\n" + REVIEW_UNAVAILABLE + "\n",
+    )
+    outage = FakeApi()
+
+    def outage_transport(_url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        return 503, b"unavailable"
+
+    code = run_review(
+        state,
+        outage,
+        VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", outage_transport),
+        details_url="https://example.test/run",
+    )
+    check(
+        "vertex outage fails the check and posts the retry line",
+        code == 1
+        and outage.checks[-1]["conclusion"] == "failure"
+        and outage.checks[-1]["output"]["title"] == "失敗關閉"
+        and outage.checks[-1]["output"]["summary"].startswith(
+            "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
+        )
+        and outage.comments[-1]["body"]
+        == MARKER + "\n" + "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。" + "\n"
+        and "\u6436" not in outage.comments[-1]["body"],
     )
 
     allow_model = ScriptedModel({MODEL_HYDROGEN: '{"decision":"allow","short_comment":"可以入"}'})
@@ -2169,6 +2227,13 @@ def _self_test() -> int:
         "source uses the two model ids and traditional wording",
         model_ids == {MODEL_HYDROGEN, MODEL_ARGON}
         and "aiplatform.googleapis.com" in production
+        and REVIEW_UNAVAILABLE in production
+        and "模型呼叫失敗。檢查失敗關閉。" not in production
+        and "模型輸出唔可以用。檢查失敗關閉。" not in production
+        and "只可以用 Project B Vertex global。檢查失敗關閉。" in production
+        and "Vertex 設定唔齊。檢查失敗關閉。" in production
+        and "Vertex 身份驗證失敗。檢查失敗關閉。" in production
+        and "攞唔到 head SHA 或 base SHA。檢查失敗關閉。" in production
         and "global-aiplatform" not in production
         and "secretmanager" not in production.lower()
         and "parking-review-sa" not in production
