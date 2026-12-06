@@ -33,3 +33,14 @@ python3 -m parking_review smoke
 ```
 
 冇 `DISCORD_BOT_TOKEN` 就唔會啟動 Discord Gateway。
+
+## 現況板待確認窄路
+
+第一線程式真係為指定確認人記下待確認項目之後，可以用 `GITHUB_STATUS_TOKEN` 只改檢測倉 `CURRENT_STATUS.md` 嘅「待確認」節（`PEND-###`），跑檢測倉官方 `python3 scripts/check_memory_schema.py`，再開或更新一張檢測倉 pull request。
+
+- 環境變數：`GITHUB_STATUS_TOKEN`。日後 Secret Manager 名稱係 `github-status-token`。範圍只限檢測倉 `contents:write` 同 `pull_requests:write`（或同等細權限）。
+- 唔擴大只讀 `GITHUB_TOKEN`／`github-token`。唔用 `GITHUB_ISSUES_TOKEN`／`github-issues-token` 寫檔。
+- 未設定 token 就略過：唔開 pull request、唔寫檔、唔當成確認。
+- 機械人拒絕推送檢測倉 `main`，亦拒絕合併。合併仍然係指定確認人用「合 PR #N」。
+- 呢條路只寫待確認。唔改 ALIGN、DEMO、IDEA、GAP 或其他節，唔改已拍板檔，唔改精煉包戳。
+- 呢份產品倉改動本身唔建立密鑰、唔部署 Project B、唔寫官方記憶。真寫入要等之後部署，而且要有真正嘅待確認項目。
