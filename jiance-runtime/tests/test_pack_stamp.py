@@ -250,6 +250,12 @@ class ClassifyTests(unittest.TestCase):
             (f"{PREFIX}/MASTER_DESIGN.md",),
             (f"{PREFIX}/EDGE_CASES.md",),
             (f"{PREFIX}/DECISIONS.md",),
+            (f"{PREFIX}/HARNESS.md",),
+            (f"{PREFIX}/DISCORD_USAGE.md",),
+            (f"{PREFIX}/REPLY_REFS.md",),
+            (f"{PREFIX}/README.md",),
+            (f"{PREFIX}/CODEOWNERS",),
+            (f"{PREFIX}/scripts/check_memory_schema.py",),
             (f"{PREFIX}/CURRENT_STATUS.md", f"{PREFIX}/DECISIONS.md"),
         ):
             self.assertEqual(self._kind(_change(paths=paths)), "substantive", paths)
@@ -267,10 +273,12 @@ class ClassifyTests(unittest.TestCase):
         status = _change(paths=(f"{PREFIX}/CURRENT_STATUS.md",))
         self.assertEqual(self._kind(status), "ignore")
         self.assertIn("現況板", ps.classify_change(status, confirmers=OWNERS).reason)
-        harness = _change(paths=(f"{PREFIX}/HARNESS.md",))
-        self.assertEqual(self._kind(harness), "ignore")
-        readme = _change(paths=(f"{PREFIX}/README.md",))
-        self.assertEqual(self._kind(readme), "ignore")
+        runtime_readme = _change(paths=("jiance-runtime/README.md",))
+        self.assertEqual(self._kind(runtime_readme), "ignore")
+        root_readme = _change(paths=("README.md",))
+        self.assertEqual(self._kind(root_readme), "ignore")
+        root_owners = _change(paths=(".github/CODEOWNERS",))
+        self.assertEqual(self._kind(root_owners), "ignore")
         stamp_only = _change(paths=(f"{PREFIX}/PACK.md",), patch=_stamp_patch())
         self.assertEqual(self._kind(stamp_only), "stamp_only")
         owned = _change(

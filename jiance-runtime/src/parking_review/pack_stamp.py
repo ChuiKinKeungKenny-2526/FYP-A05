@@ -5,8 +5,11 @@
 呢條路只做窄路日期戳，唔做嗰兩節，亦唔自動升 pack_version。
 
 觸發：指定確認人合併一張只改官方記憶資料夾嘅產品 pull request，而且確實改到
-已拍板正文（`MASTER_DESIGN.md`、`EDGE_CASES.md`、`DECISIONS.md`），或者改到
-`PACK.md` 硬規則、`required_files`、或日期戳以外嘅精煉包正文。
+已拍板正文，或者改到 `PACK.md` 硬規則、`required_files`、或日期戳以外嘅精煉包正文。
+已拍板正文係官方記憶資料夾入面嘅 `MASTER_DESIGN.md`、`EDGE_CASES.md`、
+`DECISIONS.md`、`HARNESS.md`、`DISCORD_USAGE.md`、`REPLY_REFS.md`、
+`README.md`、`CODEOWNERS`、`scripts/check_memory_schema.py`。
+`jiance-runtime/README.md` 唔算觸發檔。
 
 寫入只可以改兩處，而且要一齊對齊：pack-meta 嘅 `issued_on`，同正文
 「現行版本」括號入面嘅日期。日期係該次合併當日嘅香港日期
@@ -70,12 +73,19 @@ MODEL_REFUSAL = "模型唔可以呼叫呢個寫入器"
 LOOKBACK_DAYS = 14
 HK = ZoneInfo("Asia/Hong_Kong")
 
-# 已拍板正文。現況板、手續同用法檔唔喺呢個集合。
+# 已拍板正文，路徑相對官方記憶資料夾。現況板唔算。
+# README.md 同 CODEOWNERS 只係呢個資料夾入面嗰份。
 RATIFIED_FILES = frozenset(
     {
         "MASTER_DESIGN.md",
         "EDGE_CASES.md",
         "DECISIONS.md",
+        "HARNESS.md",
+        "DISCORD_USAGE.md",
+        "REPLY_REFS.md",
+        "README.md",
+        "CODEOWNERS",
+        "scripts/check_memory_schema.py",
     }
 )
 

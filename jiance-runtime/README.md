@@ -60,7 +60,9 @@ python3 -m parking_review smoke
 
 ## 精煉包日期戳窄路
 
-指定確認人合併一張只改 `jiance檢測倉/` 嘅官方記憶產品 pull request，而且確實改到已拍板正文（`MASTER_DESIGN.md`、`EDGE_CASES.md`、`DECISIONS.md`），或者改到 `PACK.md` 硬規則、`required_files`、或日期戳以外嘅精煉包正文之後，程式可以用同一支 `GITHUB_STATUS_TOKEN` 開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request。
+指定確認人合併一張只改 `jiance檢測倉/` 嘅官方記憶產品 pull request，而且確實改到已拍板正文，或者改到 `PACK.md` 硬規則、`required_files`、或日期戳以外嘅精煉包正文之後，程式可以用同一支 `GITHUB_STATUS_TOKEN` 開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request。
+
+已拍板正文係 `jiance檢測倉/` 入面嘅 `MASTER_DESIGN.md`、`EDGE_CASES.md`、`DECISIONS.md`、`HARNESS.md`、`DISCORD_USAGE.md`、`REPLY_REFS.md`、`README.md`、`CODEOWNERS`、`scripts/check_memory_schema.py`。`jiance-runtime/README.md` 唔算觸發檔。
 
 - 只改兩處，而且要一齊對齊：pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期。日期係該次合併當日嘅香港日期（`Asia/Hong_Kong`），唔用 UTC 日曆。
 - 唔改 `pack_version`。保持檔案入面當下字串，唔會自動升版本。
