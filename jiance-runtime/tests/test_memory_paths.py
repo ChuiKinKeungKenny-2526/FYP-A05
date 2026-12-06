@@ -11,6 +11,7 @@ from parking_review.config import (
     github_memory_source,
     join_memory_path,
 )
+from parking_review.git_memory import fetch_github_file, github_raw_file_url
 from parking_review.official_confirm import list_recently_merged_jiance_prs
 from parking_review.reply_refs import is_official_public_url, official_blob_url
 
@@ -82,6 +83,46 @@ class MemoryPathTests(unittest.TestCase):
             memory_prefix=DEFAULT_JIANCE_MEMORY_PREFIX,
         )
         self.assertEqual([item.number for item in found], [5])
+
+    def test_raw_file_url_percent_encodes_memory_folder(self) -> None:
+        path = join_memory_path(DEFAULT_JIANCE_MEMORY_PREFIX, "PACK.md")
+        url = github_raw_file_url(DEFAULT_JIANCE_REPO, "main", path)
+        self.assertTrue(url.isascii())
+        self.assertEqual(
+            url,
+            "https://raw.githubusercontent.com/ChuiKinKeungKenny-2526/FYP-A05/main/"
+            "jiance%E6%AA%A2%E6%B8%AC%E5%80%89/PACK.md",
+        )
+        self.assertNotIn("檢測", url)
+        self.assertNotIn("測", url)
+        self.assertNotIn("倉", url)
+
+    def test_fetch_github_file_requests_the_encoded_url(self) -> None:
+        import parking_review.git_memory as git_memory
+
+        seen: list[str] = []
+
+        def fake_get(url: str, accept: str = "text/plain") -> bytes:
+            seen.append(url)
+            self.assertEqual(accept, "text/plain")
+            return "pack".encode("utf-8")
+
+        original = git_memory._http_get
+        git_memory._http_get = fake_get
+        try:
+            text = fetch_github_file(
+                DEFAULT_JIANCE_REPO,
+                "main",
+                join_memory_path(DEFAULT_JIANCE_MEMORY_PREFIX, "PACK.md"),
+            )
+        finally:
+            git_memory._http_get = original
+        self.assertEqual(text, "pack")
+        self.assertEqual(seen, [
+            "https://raw.githubusercontent.com/ChuiKinKeungKenny-2526/FYP-A05/main/"
+            "jiance%E6%AA%A2%E6%B8%AC%E5%80%89/PACK.md",
+        ])
+        self.assertTrue(seen[0].isascii())
 
 
 if __name__ == "__main__":
