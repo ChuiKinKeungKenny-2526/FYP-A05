@@ -13,7 +13,7 @@
 
 官方記憶唯一 Git 來源係產品倉資料夾 `jiance檢測倉/`。見 [`DECISIONS.md`](DECISIONS.md) DEC-001。呢個資料夾放官方記憶，唔寫入產品雲端，唔加入產品用嘅 `apply.yml`。產品程式留喺資料夾以外。
 
-把程式推上產品倉 **唔會**自動改產品雲端。產品倉第一版 CI／CD 設計見 [`docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)；統一起點見 [`docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)；官方現況見 [`docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)。對齊產品官方 `main` 至 2026-12-01 19:56（香港時間）`57bc16244555561ba8ebf19d644b3094cd05778c`（產品 PR #30）。即時修訂名、digest、流量百分比唔寫喺呢個資料夾。2026-11-29 21:41:20（香港時間）`ea9a7d6ae61a7e86b09740e6e62b739f5279ba92`（文件 PR #22）只係當時嘅尖端，唔好再寫成現行對齊，亦唔好再寫「該次合併之後冇官方 apply」。
+把程式推上產品倉 **唔會**自動改產品雲端。產品倉第一版 CI／CD 設計見 [`docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)；統一起點見 [`docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)；官方現況見 [`docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)。對齊產品官方 `main` 至 2026-12-06 15:05:10（香港時間）`043a242cae7d5b9042d32e09e16949959e2e71d8`（產品 PR #48 合併）。即時修訂名、digest、流量百分比唔寫喺呢個資料夾。2026-11-29 21:41:20（香港時間）`ea9a7d6ae61a7e86b09740e6e62b739f5279ba92`（文件 PR #22）只係當時嘅尖端，唔好再寫成現行對齊，亦唔好再寫「該次合併之後冇官方 apply」。
 
 ## 2. 官方記憶放喺邊
 
@@ -126,7 +126,7 @@ Demo 暫用必須寫「用到幾時」。過期之後，收集時要再出現，
 - 本地 `terraform apply` 唔係官方。只喺會改雲端嘅合併之後先需要 official apply。合併 ≠ 已上線。
 - 官方記憶資料夾**唔會**加入產品用嘅 `apply.yml`，亦唔改產品倉分支保護。
 
-**官方 Cloud Run 快樂路徑（產品 PR #30 起，已喺產品 `main` `57bc16244555561ba8ebf19d644b3094cd05778c`）：**
+**官方 Cloud Run 快樂路徑（產品 PR #30 起已入產品 `main`）：**
 
 下面係審查要用嘅路徑，唔係第二份 Terraform 基線，亦唔寫 live 修訂名、digest 或流量百分比。要核對即時雲端句子，去產品倉 `docs/OFFICIAL_STATUS.md` 同呢個資料夾現況板，唔好把嗰啲句子再寫成已核實嘅當下事實。
 
@@ -140,7 +140,7 @@ Demo 暫用必須寫「用到幾時」。過期之後，收集時要再出現，
 8. 同時嘅官方 apply 用 concurrency group `terraform-apply`，`cancel-in-progress` 係 false，再加上 Terraform state lock。第二個 apply 排隊，唔取消第一個。
 9. Knob-only 同 traffic-revision-only 仍然喺，用嚟處理未切完嘅舊單或明確回滾。呢兩條唔會自動切流量。
 
-**2026-11-30 嘅滾動只係歷史，唔係現行快樂路徑。** 當時先跑 pin-only 官方 apply [46284422243](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46284422243)（2026-11-30 00:30:48–00:33:14 香港時間；`workflow_dispatch`、結論成功；head `fd84dc07677492da128f02aa86220bf028faa416`，產品 PR #23，更新映像 pin），其後另跑 traffic-revision-only 官方 apply [46289615759](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46289615759)（2026-11-30 01:26:38–01:28:43 香港時間；`workflow_dispatch`、結論成功；head `ed5fcbbf3a8d606c22c9769dfe8a16623b21151b`，產品 PR #26，只改流量指向）。而家唔再係兩次人手 apply，亦唔再係先再開一張只改 traffic 嘅 pull request 先切流量。今次對齊當日，公開 `apply.yml` 列表入面最新一次成功 run 係 46289615759；由佢到產品尖端 `57bc162` 未見新嘅官方 apply run。唔好把「設計已入 `main`」寫成「新快樂路徑已經喺雲端跑過」。
+**2026-11-30 嘅滾動只係歷史，唔係現行快樂路徑。** 當時先跑 pin-only 官方 apply [46284422243](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46284422243)（2026-11-30 00:30:48–00:33:14 香港時間；`workflow_dispatch`、結論成功；head `fd84dc07677492da128f02aa86220bf028faa416`，產品 PR #23，更新映像 pin），其後另跑 traffic-revision-only 官方 apply [46289615759](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46289615759)（2026-11-30 01:26:38–01:28:43 香港時間；`workflow_dispatch`、結論成功；head `ed5fcbbf3a8d606c22c9769dfe8a16623b21151b`，產品 PR #26，只改流量指向）。而家唔再係兩次人手 apply，亦唔再係先再開一張只改 traffic 嘅 pull request 先切流量。當時對齊當日，公開 `apply.yml` 列表入面最新一次成功 run 係 46289615759；由佢到當時產品尖端 `57bc162` 未見新嘅官方 apply run。唔好把「設計已入 `main`」寫成「新快樂路徑已經喺雲端跑過」。
 
 **已經喺產品 main 或呢個資料夾生效（唔好再寫成未落地）：**
 

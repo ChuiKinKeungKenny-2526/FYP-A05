@@ -25,7 +25,7 @@ required_files:
 - 而家官方記憶：https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉
 - 產品倉：https://github.com/ChuiKinKeungKenny-2526/FYP-A05
 - 官方記憶唯一 Git 來源係產品倉資料夾 `jiance檢測倉/`。見 DEC-001
-- 對齊產品官方 `main`：2026-12-01 19:56（香港時間）`57bc16244555561ba8ebf19d644b3094cd05778c`（產品 PR #30 合併）。即時修訂名、digest、流量百分比唔寫喺呢個資料夾。快樂路徑同 2026-11-30 歷史 apply 見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)。
+- 對齊產品官方 `main`：2026-12-06 15:05:10（香港時間）`043a242cae7d5b9042d32e09e16949959e2e71d8`（產品 PR #48 合併）。即時修訂名、digest、流量百分比唔寫喺呢個資料夾。快樂路徑同 2026-11-30 歷史 apply 見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)。
 
 ## 去邊度睇
 
