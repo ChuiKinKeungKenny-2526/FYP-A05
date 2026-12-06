@@ -224,6 +224,7 @@ jobs:
           python3 ci/traffic_pin.py --self-test
           python3 ci/official_apply_guard.py --self-test
           python3 ci/nudge_decision.py --self-test
+          python3 ci/ci_failure_comment.py --self-test
           bash ci/test-apply-pin-cutover.sh
 
       - name: terraform fmt

@@ -1,0 +1,54 @@
+# Comment when the required check `ci` fails on a pull request into main.
+# This file is used from the default branch via workflow_run after the
+# workflow named CI completes. A pull request branch cannot grant itself
+# pull-requests: write by editing this file. The job does not create a
+# check run, is not a required status check, and does not change the merge
+# button or branch protection. Failing to post the comment cannot fail `ci`.
+# No model, no Vertex, no Project B deploy, no Discord change, and no
+# GitHub write token is placed in jiance-runtime.
+
+name: 檢查失敗留言
+
+"on":
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-failure-note-${{ github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  note:
+    name: note
+    if: "github.event_name == 'workflow_run' && github.event.workflow_run.name == 'CI' && github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.event == 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'ChuiKinKeungKenny-2526/FYP-A05'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+      checks: read
+    steps:
+      # 由 main 嘅呢份檔，喺名為 CI 嘅工作流程完結之後先跑。
+      # 唔係由 pull request 分支攞寫入權。
+      # 呢個工作流程唔係必需要求檢查，亦唔改合併掣。
+      # 留言寫唔到，都唔會擋住合併。
+      # 冇用模型，亦唔會改 Discord，亦唔會停用人手用法「解釋檢查失敗」。
+      # 唔會把 GitHub 寫入 token 放入 jiance-runtime。
+      # checks: read 只係讀註解。呢度唔建立 Check Run。
+      - name: Checkout the default-branch copy
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Comment when the required ci check finishes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_PATH: ${{ github.event_path }}
+        run: python3 ci/ci_failure_comment.py
