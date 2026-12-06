@@ -33,6 +33,19 @@ from parking_review.account_map import (
 )
 from parking_review.qa_archive import archive_qa, should_archive
 from parking_review.pack_stamp import run_pack_stamp_cycle
+from parking_review.return_flow import (
+    BUTTON_CALLER,
+    ButtonSpec,
+    collect_surface,
+    collection_card,
+    hong_kong_today,
+    is_collect_command,
+    load_status_for_collect,
+    parse_button,
+    sync_return_flow,
+    thread_id_from_url,
+    Actor,
+)
 from parking_review.status_align import run_status_align_cycle
 from parking_review.status_pending import schedule_status_pending
 from parking_review.notifications import (
@@ -41,6 +54,7 @@ from parking_review.notifications import (
     extract_gap_key,
     format_supplement_ready_notice,
     is_open_gap_notice,
+    safe_notice_text,
 )
 from parking_review.reviewer import (
     enrich_programmatic_reply,
@@ -1030,6 +1044,160 @@ def should_send_inspect_followup_from_event(event: ForumEvent) -> bool:
     return event.usage == Usage.REVIEW_PR
 
 
+def channel_kind_from_discord_channel(channel: Any, config: Config) -> str:
+    """Classify a Discord channel the same way inbound messages are classified."""
+    if channel is None:
+        return ""
+    parent = getattr(channel, "parent", None)
+    parent_id = str(getattr(parent, "id", "") or getattr(channel, "parent_id", "") or "")
+    self_id = str(getattr(channel, "id", "") or "")
+    is_thread = bool(parent_id) and parent_id != self_id
+    return resolve_event_channel_kind(
+        channel_id=parent_id or self_id,
+        channel_name=str(getattr(parent, "name", "") or getattr(channel, "name", "") or ""),
+        parent_id=parent_id,
+        parent_name=str(getattr(parent, "name", "") or ""),
+        is_thread=is_thread,
+        config=config,
+    )
+
+
+def build_component_view(buttons: tuple[ButtonSpec, ...] | list[ButtonSpec]):
+    """Discord 確認掣。未能載入 discord.py 就交俾呼叫方改為只出文字。"""
+    import discord  # type: ignore
+
+    view = discord.ui.View(timeout=None)
+    for spec in buttons:
+        if spec.custom_id.startswith("rf:c:"):
+            style = discord.ButtonStyle.primary
+        elif spec.custom_id.startswith("rf:v:"):
+            style = discord.ButtonStyle.danger
+        else:
+            style = discord.ButtonStyle.secondary
+        view.add_item(
+            discord.ui.Button(label=spec.label, custom_id=spec.custom_id, style=style)
+        )
+    return view
+
+
+async def send_collection_card(channel: Any, card: Any, *, view_builder: Any = None) -> None:
+    view = None
+    if getattr(card, "buttons", ()):
+        builder = view_builder or build_component_view
+        try:
+            view = builder(card.buttons)
+        except Exception as exc:
+            log.warning("回流未能附上確認掣（%s）", type(exc).__name__)
+            view = None
+    chunks = split_discord_text(card.text or "")
+    if not chunks:
+        return
+    if view is None:
+        for chunk in chunks:
+            await channel.send(chunk)
+        return
+    for chunk in chunks[:-1]:
+        await channel.send(chunk)
+    await channel.send(chunks[-1], view=view)
+
+
+async def maybe_handle_collect(
+    config: Config,
+    event: Any,
+    channel: Any,
+    *,
+    loader: Any = None,
+    now: Any = None,
+    view_builder: Any = None,
+) -> bool:
+    """兩個收集入口。其他頻道交返審查。呢句本身唔係確認。"""
+    if getattr(event, "is_reaction", False) or not is_collect_command(getattr(event, "content", "")):
+        return False
+    if not collect_surface(getattr(event, "channel_kind", "")):
+        return False
+    expected = (config.discord_confirmer_user_id or "").strip()
+    author = (getattr(event, "author_id", "") or "").strip()
+    if not expected or author != expected:
+        await _send_text(channel, "只有指定確認人可以收集。呢句唔算確認。")
+        return True
+    load = loader or load_status_for_collect
+    try:
+        status = await asyncio.to_thread(load, config)
+    except Exception as exc:
+        log.warning("回流收集讀唔到現況板（%s）", type(exc).__name__)
+        await _send_text(channel, "而家讀唔到待確認隊列。呢個略過唔算確認。")
+        return True
+    card = collection_card(status, today=hong_kong_today(now))
+    await send_collection_card(channel, card, view_builder=view_builder)
+    return True
+
+
+async def deliver_origin_notice(bot: Any, thread_url: str, text: str) -> bool:
+    """喺原討論通知結果。送唔到就由呼叫方講明，唔當成未駁回。"""
+    thread_id = thread_id_from_url(thread_url)
+    if not thread_id or bot is None:
+        return False
+    channel = await resolve_notify_channel(bot, thread_id, "return-flow")
+    if channel is None:
+        return False
+    try:
+        await _send_text(channel, safe_notice_text(text))
+        return True
+    except Exception as exc:
+        log.warning("回流原討論通知未送出（%s）", type(exc).__name__)
+        return False
+
+
+async def handle_return_component(
+    bot: Any,
+    config: Config,
+    *,
+    user_id: str,
+    custom_id: str,
+    channel: Any,
+    kind: str,
+    runner: Any = None,
+) -> bool:
+    """確認掣同駁回掣。文字同反應唔會入嚟。"""
+    if not str(custom_id or "").startswith("rf:"):
+        return False
+    if channel is None:
+        log.warning("回流掣缺少頻道")
+        return True
+    press = parse_button(custom_id)
+    surface = collect_surface(kind)
+    if press is None or not surface:
+        await _send_text(channel, "呢一下唔算確認。請再發「收集」。")
+        return True
+    actor = Actor(discord_user_id=user_id, surface=surface)
+
+    def _run() -> Any:
+        target = runner or sync_return_flow
+        return target(
+            press,
+            actor=actor,
+            config=config,
+            caller=BUTTON_CALLER,
+            confirmer_user_id=config.discord_confirmer_user_id,
+        )
+
+    outcome = await asyncio.to_thread(_run)
+    if outcome.wrote:
+        await _send_text(
+            channel,
+            f"已開產品倉 pull request #{outcome.pr_number}，未合併，唔算寫入完成。",
+        )
+        if outcome.notice and outcome.thread_url:
+            sent = await deliver_origin_notice(bot, outcome.thread_url, outcome.notice)
+            if not sent:
+                await _send_text(channel, "睇唔到原討論。通知已寫喺嗰張 pull request 說明。")
+        elif outcome.notice:
+            await _send_text(channel, "睇唔到原討論。通知已寫喺嗰張 pull request 說明。")
+    else:
+        await _send_text(channel, outcome.reason or "未寫入。呢一下唔算確認。")
+    return True
+
+
 async def handle_discord_message(bot: Any, config: Config, message: Any) -> None:
     """on_message body, extracted so tests can run it without a live gateway."""
     if getattr(getattr(message, "author", None), "bot", False):
@@ -1070,6 +1238,8 @@ async def handle_discord_message(bot: Any, config: Config, message: Any) -> None
     else:
         event.thread_history = []
     schedule_account_map_collect(message, event, config)
+    if await maybe_handle_collect(config, event, message.channel):
+        return
     await process_review_event(bot, config, event, message.channel)
 
 
@@ -1720,7 +1890,7 @@ def run_bot() -> None:
     intents = discord.Intents.default()
     intents.message_content = True
     intents.guilds = True
-    # Members / presence stay off until IDEA-003 needs them.
+    # 收集用互動入面嘅確認人 id，唔使 members intent。
     bot = commands.Bot(command_prefix="!", intents=intents)
 
     @bot.event
@@ -1740,5 +1910,29 @@ def run_bot() -> None:
     async def on_raw_reaction_add(payload: Any) -> None:  # pragma: no cover
         # Reactions never confirm. Review work is off the Discord loop.
         await handle_discord_reaction(bot, config, payload)
+
+    @bot.event
+    async def on_interaction(interaction: Any) -> None:  # pragma: no cover
+        data = getattr(interaction, "data", None) or {}
+        custom_id = str(data.get("custom_id") or "")
+        if not custom_id.startswith("rf:"):
+            return
+        response = getattr(interaction, "response", None)
+        if response is not None:
+            try:
+                await response.defer()
+            except Exception as exc:
+                log.warning("回流掣未能先回應（%s）", type(exc).__name__)
+        user = getattr(interaction, "user", None)
+        channel = getattr(interaction, "channel", None)
+        kind = channel_kind_from_discord_channel(channel, config) if channel is not None else ""
+        await handle_return_component(
+            bot,
+            config,
+            user_id=str(getattr(user, "id", "") or ""),
+            custom_id=custom_id,
+            channel=channel,
+            kind=kind,
+        )
 
     bot.run(token)
