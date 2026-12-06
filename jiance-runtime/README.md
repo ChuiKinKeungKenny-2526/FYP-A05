@@ -57,3 +57,22 @@ python3 -m parking_review smoke
 - 只改 ALIGN 一節。待確認、Demo、試行中、已知差距、開放問題、理想／未做、已拍板檔、精煉包戳都唔摸。寫入前跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`。
 - 模型唔可以呼叫呢條路。未設定權杖就略過。機械人拒絕推送 `main`，亦拒絕合併。
 - 呢份改動唔建立新 secret、唔部署 Cloud Run、唔改官方記憶。官方記憶仍然寫「寫入尚未上線」，要等指定確認人另合併先至可以改呢句。
+
+## 精煉包日期戳窄路
+
+指定確認人合併一張只改 `jiance檢測倉/` 嘅官方記憶產品 pull request，而且確實改到已拍板正文，或者改到 `PACK.md` 硬規則、`required_files`、或日期戳以外嘅精煉包正文之後，程式可以用同一支 `GITHUB_STATUS_TOKEN` 開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request。
+
+已拍板正文係 `jiance檢測倉/` 入面嘅 `MASTER_DESIGN.md`、`EDGE_CASES.md`、`DECISIONS.md`、`HARNESS.md`、`DISCORD_USAGE.md`、`REPLY_REFS.md`、`README.md`、`CODEOWNERS`、`scripts/check_memory_schema.py`。`jiance-runtime/README.md` 唔算觸發檔。
+
+- 只改兩處，而且要一齊對齊：pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期。日期係該次合併當日嘅香港日期（`Asia/Hong_Kong`），唔用 UTC 日曆。
+- 唔改 `pack_version`。保持檔案入面當下字串，唔會自動升版本。
+- 唔改硬規則、`required_files`、其他精煉包正文，亦唔改其他官方記憶檔。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。
+- 唔觸及只改 `CURRENT_STATUS.md` 嘅 ALIGN／PEND 寫入器 pull request，亦唔觸及只改現況板嘅官方記憶 pull request。
+- 若日期戳已經係該次合併嘅香港日期，或者確認人已經喺同一張官方記憶 pull request 自己改咗戳，就跳過，唔開空 pull request。
+- 只記寫入器第一次出現喺產品 `main` 之後先合併嘅官方記憶 pull request。登陸以 `jiance-runtime/src/parking_review/pack_stamp.py` 喺 `main` 最早一次合併入 main 嘅 pull request 為準。查唔到就當未見登陸，嗰個週期完全唔寫。14 日回望只補登陸之後嘅空窗。
+- 權杖缺失就略過：唔開 pull request、唔寫入、唔算確認。模型同 Discord 訊息處理唔可以呼叫呢條路。只由程式排程觸發。
+- 機械人拒絕推送產品倉 `main`，亦拒絕合併。指定確認人如果同意，先用「合 PR #N」。
+- 唔喺 Discord 原帖發通知。收集／確認掣同原帖通知仍然未做。
+- 寫入前跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`。
+- 官方文字仍然寫「精煉包版本戳寫入仍然尚未上線」。呢條程式路徑唔改呢句，亦唔等於已經上線。
+- 呢份改動唔部署、唔改官方記憶。
