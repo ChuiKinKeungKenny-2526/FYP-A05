@@ -54,7 +54,24 @@ REVIEW_UNAVAILABLE = "AI 審查而家有問題。你可以先等幾分鐘再嘗�
 BOT_LOGINS = frozenset({"github-actions[bot]", "github-actions"})
 STATE_VERSION = 1
 SHORT_LIMIT = 40
-DIFF_CAP = 48000
+# Characters of unified diff kept before a cut. Raised from 48000: product
+# PR #50's diff was about 80k characters, and that cut hid the rest of
+# tests/test_status_align.py. 160000 covers that pull request with margin.
+# A larger diff is still cut. Complete head-file bodies may follow, up to
+# HEAD_SUPPLEMENT_CAP. Together the two caps are the hard ceiling (320000
+# characters) so a huge pull request cannot fill the prompt without bound.
+DIFF_CAP = 160_000
+HEAD_SUPPLEMENT_CAP = 160_000
+# GitHub rejects an issue comment longer than 65536 characters. Stay at
+# 65000 so the visibility line is not sliced off and the post is not rejected.
+GITHUB_COMMENT_BUDGET = 65000
+# One Unicode scalar is at most 4 UTF-8 bytes. The head-file budget is a
+# character count. This factor only skips reading a blob that cannot fit
+# that count. Whether the text is kept is decided after decoding.
+UTF8_MAX_BYTES_PER_CHAR = 4
+VISIBILITY_MARK = "[審查可見性] "
+_LINE_RESERVE = 1800
+_PATH_LIST_LIMIT = 1200
 PATH_TEXT_CAP = 40000
 TITLE_CAP = 500
 BODY_CAP = 8000
@@ -97,6 +114,15 @@ class ChangeSet:
     changes: list[Change]
     hits: list[str]
     diff: str
+    visibility_note: str = ""
+
+
+@dataclass(frozen=True)
+class HeadFile:
+    """Blob at the pull request head. text is set only for a complete text file."""
+
+    status: str
+    text: str = ""
 
 
 @dataclass(frozen=True)
@@ -658,14 +684,16 @@ def judge(resolved: Resolved, change_set: ChangeSet, model: Any) -> Outcome:
     parsed = parse_hydrogen(raw)
     decision, short = finalize_decision(parsed, change_set.hits)
     if decision == DECISION_ALLOW:
-        comment = MARKER + "\n" + short + "\n"
+        comment = attach_visibility_note(
+            MARKER + "\n" + short + "\n", change_set.visibility_note
+        )
         summary = short + "\n\nhead " + resolved.head_sha
         return Outcome("success", "可以入", summary, comment, True, tuple(models))
     argon_raw = model.generate(MODEL_ARGON, argon_prompt(resolved, change_set, decision))
     models.append(MODEL_ARGON)
     if not isinstance(argon_raw, str):
         _fail_model_call("回覆格式唔啱")
-    comment = long_comment(decision, argon_raw)
+    comment = attach_visibility_note(long_comment(decision, argon_raw), change_set.visibility_note)
     title = HEADINGS[decision]
     summary = title + "\n\nhead " + resolved.head_sha
     if decision == DECISION_MAXIMUM:
@@ -694,8 +722,7 @@ def plan_comment(existing: list[dict[str, Any]], body: str, *, create: bool) -> 
 
 
 def apply_comment(api: Any, number: int, body: str, *, create: bool) -> str:
-    if len(body) > 65000:
-        body = body[:65000] + "\n"
+    body = clamp_github_comment(body)
     try:
         existing = api.list_comments(number)
     except ApiError:
@@ -1025,13 +1052,396 @@ def resolve_pull_request(event: dict[str, Any], api: Any, git: Any) -> Resolved:
     return next(iter(bound.values()))
 
 
-def cap_diff(text: str) -> str:
-    if len(text) <= DIFF_CAP:
-        return text
-    return text[:DIFF_CAP] + "\n\n[diff 被截斷。路徑清單仍然係完整嘅。]\n"
+def fit_published_comment(comment: str, note: str) -> str:
+    """Append the visibility note without passing GitHub's comment limit.
+
+    The note stays. If the model text has to give way, the comment says so.
+    A note that itself does not fit says the list was not finished.
+    """
+    note = note.strip()
+    if not note:
+        return comment
+    overflow = "\n[仍然看不全嘅檔案太多，名單未寫完。]\n"
+    if len(note) + 1 > GITHUB_COMMENT_BUDGET:
+        room = GITHUB_COMMENT_BUDGET - len(overflow)
+        note = (note[: max(0, room)].rstrip() + overflow.strip())
+        if len(note) > GITHUB_COMMENT_BUDGET:
+            note = overflow.strip()
+            if len(note) > GITHUB_COMMENT_BUDGET:
+                note = note[:GITHUB_COMMENT_BUDGET]
+    note_block = note if note.endswith("\n") else note + "\n"
+    base = comment
+    if base and not base.endswith("\n"):
+        base += "\n"
+    if len(base) + len(note_block) <= GITHUB_COMMENT_BUDGET:
+        return base + note_block
+    warn = "[評語前面被收短，以免超過 GitHub 評語長度。]\n"
+    room = GITHUB_COMMENT_BUDGET - len(note_block) - len(warn)
+    if room <= 0:
+        return note_block[:GITHUB_COMMENT_BUDGET]
+    return base[:room] + warn + note_block
 
 
-def build_change_set(merge_base: str, name_status: bytes, diff: str) -> ChangeSet:
+def attach_visibility_note(comment: str, note: str) -> str:
+    if not note:
+        return comment
+    return fit_published_comment(comment, note)
+
+
+def clamp_github_comment(body: str) -> str:
+    """Keep a published comment inside the GitHub limit without a silent cut."""
+    if len(body) <= GITHUB_COMMENT_BUDGET:
+        return body
+    stripped = body.rstrip("\n")
+    if "\n" in stripped:
+        head, last = stripped.rsplit("\n", 1)
+    else:
+        head, last = "", stripped
+    if last.startswith(VISIBILITY_MARK):
+        return fit_published_comment(head + ("\n" if head else ""), last)
+    tail = "\n[評語過長，前面被收短，以免超過 GitHub 評語長度。]\n"
+    room = GITHUB_COMMENT_BUDGET - len(tail)
+    if room <= 0:
+        return tail[-GITHUB_COMMENT_BUDGET:]
+    return body[:room] + tail
+
+
+def _git_c_unquote(body: str) -> str:
+    out: list[str] = []
+    index = 0
+    simple = {
+        "a": "\a",
+        "b": "\b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "\\": "\\",
+        '"': '"',
+    }
+    while index < len(body):
+        if body[index] != "\\" or index + 1 >= len(body):
+            out.append(body[index])
+            index += 1
+            continue
+        nxt = body[index + 1]
+        if nxt in simple:
+            out.append(simple[nxt])
+            index += 2
+            continue
+        octal = body[index + 1 : index + 4]
+        if len(octal) == 3 and all(char in "01234567" for char in octal):
+            out.append(chr(int(octal, 8)))
+            index += 4
+            continue
+        out.append(nxt)
+        index += 2
+    return "".join(out)
+
+
+def _take_quoted(text: str) -> tuple[str, str] | None:
+    if not text.startswith('"'):
+        return None
+    index = 1
+    while index < len(text):
+        if text[index] == "\\":
+            index += 2
+            continue
+        if text[index] == '"':
+            return _git_c_unquote(text[1:index]), text[index + 1 :]
+        index += 1
+    return None
+
+
+def _strip_ab(path: str) -> str:
+    if path.startswith("a/") or path.startswith("b/"):
+        return path[2:]
+    return path
+
+
+def _plain_or_quoted(rest: str) -> str:
+    if rest.startswith('"'):
+        taken = _take_quoted(rest)
+        if taken is not None:
+            return taken[0]
+    if rest.endswith("\t"):
+        rest = rest[:-1]
+    return rest
+
+
+def _path_from_pm_line(line: str) -> str | None:
+    if line.startswith("--- "):
+        rest = line[4:]
+    elif line.startswith("+++ "):
+        rest = line[4:]
+    else:
+        return None
+    if rest.startswith('"'):
+        taken = _take_quoted(rest)
+        if taken is None:
+            return None
+        body = taken[0]
+    else:
+        if rest.endswith("\t"):
+            rest = rest[:-1]
+        body = rest
+    if body == "/dev/null":
+        return None
+    return _strip_ab(body)
+
+
+def _path_from_header(line: str) -> str | None:
+    prefix = "diff --git "
+    if not line.startswith(prefix):
+        return None
+    rest = line[len(prefix) :]
+    if rest.startswith('"'):
+        taken = _take_quoted(rest)
+        if taken is None:
+            return None
+        after = taken[1].lstrip()
+        if after.startswith('"'):
+            other = _take_quoted(after)
+            if other is None:
+                return None
+            return _strip_ab(other[0])
+        return _strip_ab(after) if after else None
+    if not rest.startswith("a/"):
+        return None
+    start = 0
+    while True:
+        found = rest.find(" b/", start)
+        if found < 0:
+            break
+        left = rest[2:found]
+        right = rest[found + 3 :]
+        if left and left == right:
+            return right
+        start = found + 1
+    found = rest.rfind(" b/")
+    if found >= 0:
+        return rest[found + 3 :]
+    return None
+
+
+def path_of_hunk(hunk: str) -> str:
+    lines = hunk.splitlines()
+    for line in lines[:60]:
+        if line.startswith("rename to ") or line.startswith("copy to "):
+            return _plain_or_quoted(line.split(" ", 2)[2])
+    new_path = None
+    old_path = None
+    for line in lines[:80]:
+        if line.startswith("+++ "):
+            new_path = _path_from_pm_line(line)
+        elif line.startswith("--- "):
+            old_path = _path_from_pm_line(line)
+    if new_path:
+        return new_path
+    if old_path:
+        return old_path
+    if lines:
+        header = _path_from_header(lines[0])
+        if header:
+            return header
+    return ""
+
+
+def _diff_file_spans(diff: str) -> list[tuple[str, int, int]]:
+    starts: list[int] = []
+    if diff.startswith("diff --git "):
+        starts.append(0)
+    marker = "\ndiff --git "
+    pos = 0
+    while True:
+        found = diff.find(marker, pos)
+        if found < 0:
+            break
+        starts.append(found + 1)
+        pos = found + 1
+    spans: list[tuple[str, int, int]] = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(diff)
+        spans.append((path_of_hunk(diff[start:end]), start, end))
+    return spans
+
+
+def _format_paths(paths: list[str], limit: int) -> str:
+    shown: list[str] = []
+    used = 0
+    for path in paths:
+        piece = path if not shown else "、" + path
+        if used + len(piece) > limit:
+            if not shown:
+                return "（%d 個檔案，名單未寫完）" % len(paths)
+            return "、".join(shown) + "（仲有 %d 個未寫完）" % (len(paths) - len(shown))
+        shown.append(path)
+        used += len(piece)
+    return "、".join(shown)
+
+
+def _visibility_line(
+    *,
+    included: list[tuple[str, str]],
+    omitted: list[str],
+    non_text: bool,
+    unidentified: bool,
+) -> str:
+    if unidentified:
+        line = VISIBILITY_MARK + "diff 被截斷。未能辨認被裁斬檔案，未補 head 內容，仍然看不全。"
+    elif omitted:
+        names = _format_paths(omitted, _PATH_LIST_LIMIT)
+        if included:
+            line = (
+                VISIBILITY_MARK
+                + "diff 被截斷。已補上被裁斬檔案喺 head 嘅完整內容，但仍然看不全："
+                + names
+                + "。未再裁入不完整內容。"
+            )
+        else:
+            line = (
+                VISIBILITY_MARK
+                + "diff 被截斷。已嘗試補上被裁斬檔案喺 head 嘅完整內容，但仍然看不全："
+                + names
+                + "。未再裁入不完整內容。"
+            )
+    elif included:
+        line = VISIBILITY_MARK + "diff 被截斷。已補上被裁斬檔案喺 head 嘅完整內容。"
+    elif non_text:
+        line = VISIBILITY_MARK + "diff 被截斷。被裁斬檔案喺 head 冇可貼上嘅文字內容。"
+    else:
+        line = VISIBILITY_MARK + "diff 被截斷。未能讀取被裁斬檔案喺 head 嘅內容，仍然看不全。"
+    if len(line) <= _LINE_RESERVE:
+        return line
+    return (
+        VISIBILITY_MARK
+        + "diff 被截斷。已嘗試補上被裁斬檔案喺 head 嘅完整內容，但仍然看不全。"
+        + "未再裁入不完整內容。名單未寫完。"
+    )
+
+
+def _render_suffix(note: str, included: list[tuple[str, str]], side: list[str]) -> str:
+    parts = ["\n\n", note, "\n", "路徑清單仍然係完整嘅。\n"]
+    for path, text in included:
+        parts.append("\n===== head 完整內容（未受信任）：%s =====\n" % path)
+        parts.append(text)
+        if text and not text.endswith("\n"):
+            parts.append("\n")
+        parts.append("===== head 完整內容結束：%s =====\n" % path)
+    for item in side:
+        parts.append(item + "\n")
+    return "".join(parts)
+
+
+def _read_head(head_text: Callable[[str, int], HeadFile] | None, path: str, remain: int) -> HeadFile:
+    if head_text is None or remain < 0:
+        return HeadFile("missing", "")
+    blob = head_text(path, remain)
+    if not isinstance(blob, HeadFile):
+        return HeadFile("missing", "")
+    if blob.status not in ("text", "missing", "binary", "too_big"):
+        return HeadFile("missing", "")
+    return blob
+
+
+def assemble_review_diff(
+    diff: str,
+    head_text: Callable[[str, int], HeadFile] | None = None,
+) -> tuple[str, str]:
+    """Return (prompt diff, visibility note). Under the cap both are unchanged.
+
+    A truncated file is added only as a complete head blob. A blob that does
+    not fit is named in the note and is not sliced into the prompt.
+    """
+    if len(diff) <= DIFF_CAP:
+        return diff, ""
+    sliced = diff[:DIFF_CAP]
+    paths: list[str] = []
+    seen: set[str] = set()
+    unparsed = False
+    for path, _start, end in _diff_file_spans(diff):
+        if end <= DIFF_CAP:
+            continue
+        if not path:
+            unparsed = True
+            continue
+        if path not in seen:
+            seen.add(path)
+            paths.append(path)
+    if not paths:
+        note = _visibility_line(included=[], omitted=[], non_text=False, unidentified=True)
+        return sliced + _render_suffix(note, [], []), note
+
+    included: list[tuple[str, str]] = []
+    omitted: list[str] = []
+    side: list[str] = []
+    usable = HEAD_SUPPLEMENT_CAP - _LINE_RESERVE
+    if usable < 0:
+        usable = 0
+    for path in paths:
+        header = "\n===== head 完整內容（未受信任）：%s =====\n" % path
+        footer = "===== head 完整內容結束：%s =====\n" % path
+        overhead = len(header) + len(footer) + 1
+        remain = usable - overhead
+        if remain <= 0:
+            omitted.append(path)
+            continue
+        blob = _read_head(head_text, path, remain)
+        if blob.status == "text" and len(blob.text) <= remain:
+            included.append((path, blob.text))
+            usable -= overhead + len(blob.text)
+            continue
+        if blob.status in ("text", "too_big"):
+            omitted.append(path)
+            continue
+        if blob.status == "binary":
+            line = "[head 唔係文字，未貼入內容：%s]" % path
+        else:
+            line = "[head 已經刪除或者搵唔到，冇內容可補：%s]" % path
+        if len(line) + 1 > usable:
+            omitted.append(path)
+            continue
+        side.append(line)
+        usable -= len(line) + 1
+    if unparsed:
+        extra = "[有部分 diff 未能辨認檔案路徑，該段未補 head 內容。]"
+        if len(extra) + 1 <= usable:
+            side.append(extra)
+    note = _visibility_line(
+        included=included,
+        omitted=omitted,
+        non_text=bool(side) and not included and not omitted,
+        unidentified=False,
+    )
+    suffix = _render_suffix(note, included, side)
+    while included and len(suffix) > HEAD_SUPPLEMENT_CAP:
+        dropped, _text = included.pop()
+        omitted.append(dropped)
+        note = _visibility_line(
+            included=included,
+            omitted=omitted,
+            non_text=False,
+            unidentified=False,
+        )
+        suffix = _render_suffix(note, included, side)
+    if len(suffix) > HEAD_SUPPLEMENT_CAP:
+        note = _visibility_line(
+            included=[],
+            omitted=omitted or paths,
+            non_text=False,
+            unidentified=not (omitted or paths),
+        )
+        suffix = "\n\n" + note + "\n路徑清單仍然係完整嘅。\n"
+    return sliced + suffix, note
+
+
+def build_change_set(
+    merge_base: str,
+    name_status: bytes,
+    diff: str,
+    head_text: Callable[[str, int], HeadFile] | None = None,
+) -> ChangeSet:
     if not valid_sha(merge_base):
         raise FailClosed("攞唔到 merge-base。檢查失敗關閉。")
     try:
@@ -1040,7 +1450,8 @@ def build_change_set(merge_base: str, name_status: bytes, diff: str) -> ChangeSe
         raise FailClosed("改動檔清單格式唔正確。檢查失敗關閉。") from None
     if not isinstance(diff, str):
         raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
-    return ChangeSet(norm_sha(merge_base), changes, hit_paths(changes), cap_diff(diff))
+    reviewed, note = assemble_review_diff(diff, head_text)
+    return ChangeSet(norm_sha(merge_base), changes, hit_paths(changes), reviewed, note)
 
 
 def _git_env() -> dict[str, str]:
@@ -1146,6 +1557,47 @@ class LiveGit:
             raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
         return norm_sha(merge_base), name.stdout, unified.stdout.decode("utf-8", "replace")
 
+    def show_head_text(self, sha: str, path: str, *, max_chars: int) -> HeadFile:
+        """Read one complete text blob if it fits max_chars characters.
+
+        max_chars is the same character budget the prompt uses. The size
+        probe only skips a blob larger than max_chars * 4 bytes. After
+        decoding, the character length decides. A blob that does not fit
+        is not returned in part.
+        """
+        if (
+            not valid_sha(sha)
+            or not _safe_blob_path(path)
+            or not isinstance(max_chars, int)
+            or isinstance(max_chars, bool)
+            or max_chars < 0
+        ):
+            return HeadFile("missing", "")
+        spec = norm_sha(sha) + ":" + path
+        sized = self._run(["cat-file", "-s", spec])
+        if sized.returncode != 0:
+            return HeadFile("missing", "")
+        raw_size = sized.stdout.strip()
+        if not raw_size.isdigit():
+            return HeadFile("missing", "")
+        if int(raw_size) > max_chars * UTF8_MAX_BYTES_PER_CHAR:
+            return HeadFile("too_big", "")
+        blob = self._run(["cat-file", "blob", spec])
+        if blob.returncode != 0:
+            return HeadFile("missing", "")
+        if b"\x00" in blob.stdout:
+            return HeadFile("binary", "")
+        text = blob.stdout.decode("utf-8", "replace")
+        if len(text) > max_chars:
+            return HeadFile("too_big", "")
+        return HeadFile("text", text)
+
+
+def _safe_blob_path(path: str) -> bool:
+    if not isinstance(path, str) or not path or path.startswith(("/", "-")):
+        return False
+    return "\n" not in path and "\r" not in path and "\x00" not in path
+
 
 def _write_state(path: str, state: dict[str, Any]) -> None:
     temporary = path + ".tmp"
@@ -1209,7 +1661,10 @@ def change_set_from_state(state: dict[str, Any]) -> ChangeSet:
         raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
     if not valid_sha(merge_base):
         raise FailClosed("攞唔到 merge-base。檢查失敗關閉。")
-    return ChangeSet(norm_sha(merge_base), changes, hit_paths(changes), diff)
+    note = state.get("visibility_note") or ""
+    if not isinstance(note, str):
+        raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
+    return ChangeSet(norm_sha(merge_base), changes, hit_paths(changes), diff, note)
 
 
 def _set_output(name: str, value: str) -> None:
@@ -1293,7 +1748,20 @@ def run_gate(event: dict[str, Any], api: Any, git: Any, *, details_url: str = ""
         merge_base, name_status, diff = git.diff_pair(
             resolved.base_sha, resolved.head_sha, pull_number=resolved.number
         )
-        change_set = build_change_set(merge_base, name_status, diff)
+        head_text = None
+        if isinstance(diff, str) and len(diff) > DIFF_CAP:
+            head_sha = resolved.head_sha
+
+            def head_text(path: str, max_chars: int, _sha: str = head_sha, _git: Any = git) -> HeadFile:
+                show = getattr(_git, "show_head_text", None)
+                if show is None:
+                    return HeadFile("missing", "")
+                found = show(_sha, path, max_chars=max_chars)
+                if not isinstance(found, HeadFile):
+                    return HeadFile("missing", "")
+                return found
+
+        change_set = build_change_set(merge_base, name_status, diff, head_text=head_text)
         sys.stdout.write("ai-explain paths=%s hits=%s\n" % (len(change_set.changes), len(change_set.hits)))
         check_id = publish_check(
             api,
@@ -1319,6 +1787,7 @@ def run_gate(event: dict[str, Any], api: Any, git: Any, *, details_url: str = ""
                 "merge_base": change_set.merge_base,
                 "changes": [_change_json(change) for change in change_set.changes],
                 "diff": change_set.diff,
+                "visibility_note": change_set.visibility_note,
                 "check_run_id": check_id,
             },
         )
@@ -1657,6 +2126,7 @@ def _self_test() -> int:
             self.parent_map: dict[str, list[str] | None] = {}
             self.ancestors: set[tuple[str, str]] = set()
             self.diffs: dict[tuple[str, str], tuple[str, bytes, str]] = {}
+            self.head_files: dict[tuple[str, str], HeadFile] = {}
 
         def parents(self, sha: str) -> list[str] | None:
             return self.parent_map.get(sha)
@@ -1669,6 +2139,20 @@ def _self_test() -> int:
             if key not in self.diffs:
                 raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
             return self.diffs[key]
+
+        def show_head_text(self, sha: str, path: str, *, max_chars: int) -> HeadFile:
+            blob = self.head_files.get((sha, path))
+            if blob is None:
+                return HeadFile("missing", "")
+            if blob.status != "text":
+                return blob
+            if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 0:
+                return HeadFile("missing", "")
+            if len(blob.text.encode("utf-8")) > max_chars * UTF8_MAX_BYTES_PER_CHAR:
+                return HeadFile("too_big", "")
+            if len(blob.text) > max_chars:
+                return HeadFile("too_big", "")
+            return blob
 
     class FakeApi:
         def __init__(self) -> None:
@@ -1933,6 +2417,218 @@ def _self_test() -> int:
     check(
         "title is not a path source",
         "lib/a.dart" in path_section and "ingestion.tf" not in path_section and "ingestion.tf" in title_section,
+    )
+
+    def review_hunk(path: str, payload: str) -> str:
+        return (
+            "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+%s\n"
+            % (path, path, path, path, payload)
+        )
+
+    short_hunk = review_hunk("a.txt", "hello")
+    short_calls: list[str] = []
+
+    def short_reader(path: str, max_chars: int) -> HeadFile:
+        short_calls.append(path)
+        return HeadFile("text", "SHOULD-NOT-APPEAR")
+
+    short_text, short_note = assemble_review_diff(short_hunk, short_reader)
+    exact = "x" * DIFF_CAP
+    exact_text, exact_note = assemble_review_diff(exact, short_reader)
+    short_built = build_change_set(merge, b"M\0a.txt\0", short_hunk, head_text=short_reader)
+    check(
+        "a diff inside the cap is unchanged and does not read head blobs",
+        short_text == short_hunk
+        and short_note == ""
+        and short_calls == []
+        and exact_text == exact
+        and exact_note == ""
+        and short_built.diff == short_hunk
+        and short_built.visibility_note == "",
+    )
+    short_set = ChangeSet(merge, [Change("modified", "a.txt")], [], short_text, short_note)
+    short_model = ScriptedModel({MODEL_HYDROGEN: '{"decision":"allow","short_comment":"可以入"}'})
+    short_outcome = judge(resolved, short_set, short_model)
+    check(
+        "an uncut diff does not add a truncation line to the comment",
+        "可以入" in short_outcome.comment
+        and "被截斷" not in short_outcome.comment
+        and "裁斬" not in short_outcome.comment
+        and "SHOULD-NOT-APPEAR" not in short_model.prompts[0],
+    )
+
+    check(
+        "diff headers yield the head path",
+        path_of_hunk(
+            "diff --git a/old name.txt b/new name.txt\n"
+            "rename from old name.txt\n"
+            "rename to new name.txt\n"
+            "--- a/old name.txt\t\n"
+            "+++ b/new name.txt\t\n"
+        )
+        == "new name.txt"
+        and path_of_hunk(
+            "diff --git a/gone.txt b/gone.txt\n"
+            "deleted file mode 100644\n"
+            "--- a/gone.txt\n"
+            "+++ /dev/null\n"
+        )
+        == "gone.txt"
+        and path_of_hunk(
+            'diff --git "a/say \\"hi\\".txt" "b/say \\"hi\\".txt"\n'
+            "--- /dev/null\n"
+            '+++ "b/say \\"hi\\".txt"\t\n'
+        )
+        == 'say "hi".txt'
+        and path_of_hunk(
+            "diff --git a/bin file.dat b/bin file.dat\n"
+            "Binary files /dev/null and b/bin file.dat differ\n"
+        )
+        == "bin file.dat",
+    )
+
+    keep_hunk = review_hunk("keep.txt", "k")
+    cut_pad = DIFF_CAP - len(keep_hunk) + 40
+    cut_hunk = review_hunk("cut.txt", "b" * cut_pad)
+    later_hunk = review_hunk("later.txt", "later-line")
+    wide_diff = keep_hunk + cut_hunk + later_hunk
+    asked: list[str] = []
+
+    def wide_reader(path: str, max_chars: int) -> HeadFile:
+        asked.append(path)
+        bodies = {"cut.txt": "CUT-HEAD-COMPLETE", "later.txt": "LATER-HEAD-COMPLETE", "keep.txt": "KEEP-SHOULD-NOT-APPEAR"}
+        return HeadFile("text", bodies[path])
+
+    wide_text, wide_note = assemble_review_diff(wide_diff, wide_reader)
+    wide_set = ChangeSet(
+        merge,
+        [Change("modified", "keep.txt"), Change("modified", "cut.txt"), Change("modified", "later.txt")],
+        [],
+        wide_text,
+        wide_note,
+    )
+    wide_model = ScriptedModel({MODEL_HYDROGEN: '{"decision":"allow","short_comment":"可以入"}'})
+    wide_outcome = judge(resolved, wide_set, wide_model)
+    check(
+        "a cut diff adds complete head bodies and the comment says so",
+        len(wide_diff) > DIFF_CAP
+        and wide_text.startswith(wide_diff[:DIFF_CAP])
+        and asked == ["cut.txt", "later.txt"]
+        and "CUT-HEAD-COMPLETE" in wide_text
+        and "LATER-HEAD-COMPLETE" in wide_text
+        and "KEEP-SHOULD-NOT-APPEAR" not in wide_text
+        and "被截斷" in wide_note
+        and "已補上" in wide_note
+        and "裁斬" in wide_note
+        and "head" in wide_note
+        and "仍然看不全" not in wide_note
+        and wide_note in wide_text
+        and "CUT-HEAD-COMPLETE" in wide_model.prompts[0]
+        and "被截斷" in wide_outcome.comment
+        and "已補上" in wide_outcome.comment
+        and "裁斬" in wide_outcome.comment
+        and "head" in wide_outcome.comment
+        and len(wide_outcome.comment) <= GITHUB_COMMENT_BUDGET,
+    )
+
+    zh_body = "測" * 60000
+    zh_keep = review_hunk("keep.txt", "k")
+    zh_cut = review_hunk("zh.txt", "b" * (DIFF_CAP - len(zh_keep) + 20))
+    zh_diff = zh_keep + zh_cut
+    zh_git = FakeGit()
+    zh_git.head_files[(head, "zh.txt")] = HeadFile("text", zh_body)
+    zh_git.head_files[(head, "keep.txt")] = HeadFile("text", "KEEP-ZH")
+    zh_budgets: list[int] = []
+
+    def zh_reader(path: str, max_chars: int) -> HeadFile:
+        zh_budgets.append(max_chars)
+        return zh_git.show_head_text(head, path, max_chars=max_chars)
+
+    zh_text, zh_note = assemble_review_diff(zh_diff, zh_reader)
+    check(
+        "chinese head text within the character budget is kept when its bytes exceed that budget",
+        len(zh_diff) > DIFF_CAP
+        and zh_budgets
+        and len(zh_body) <= zh_budgets[0]
+        and len(zh_body.encode("utf-8")) > zh_budgets[0]
+        and zh_body in zh_text
+        and "KEEP-ZH" not in zh_text
+        and "已補上" in zh_note
+        and "仍然看不全" not in zh_note,
+    )
+
+    sentinel = "BEGIN" + ("Q" * (HEAD_SUPPLEMENT_CAP + 50)) + "END"
+
+    def oversized_reader(path: str, max_chars: int) -> HeadFile:
+        if path == "cut.txt":
+            return HeadFile("text", sentinel)
+        if path == "later.txt":
+            return HeadFile("text", "LATER-HEAD-COMPLETE")
+        return HeadFile("missing", "")
+
+    over_text, over_note = assemble_review_diff(wide_diff, oversized_reader)
+    over_set = ChangeSet(merge, [Change("modified", "cut.txt")], [], over_text, over_note)
+    over_model = ScriptedModel({MODEL_HYDROGEN: '{"decision":"allow","short_comment":"可以入"}'})
+    over_outcome = judge(resolved, over_set, over_model)
+    check(
+        "a head blob that does not fit is named and not sliced",
+        "BEGIN" not in over_text
+        and "END" not in over_text
+        and "Q" * 80 not in over_text
+        and "LATER-HEAD-COMPLETE" in over_text
+        and "cut.txt" in over_note
+        and "仍然看不全" in over_note
+        and "未再裁入不完整內容" in over_note
+        and "已補上" in over_note
+        and "仍然看不全" in over_outcome.comment
+        and "未再裁入不完整內容" in over_outcome.comment
+        and len(over_outcome.comment) <= GITHUB_COMMENT_BUDGET
+        and len(over_outcome.comment) < 65536,
+    )
+
+    def missing_reader(path: str, max_chars: int) -> HeadFile:
+        return HeadFile("missing", "")
+
+    missing_text, missing_note = assemble_review_diff(wide_diff, missing_reader)
+    check(
+        "a deleted head blob is named and is not described as supplemented text",
+        "冇內容可補" in missing_text
+        and "冇可貼上嘅文字內容" in missing_note
+        and "已補上被裁斬檔案喺 head 嘅完整內容。" not in missing_note,
+    )
+
+    def binary_reader(path: str, max_chars: int) -> HeadFile:
+        return HeadFile("binary", "SHOULD-NOT-PASTE")
+
+    binary_text, binary_note = assemble_review_diff(wide_diff, binary_reader)
+    check(
+        "a binary head blob is not pasted into the review context",
+        "SHOULD-NOT-PASTE" not in binary_text
+        and "唔係文字" in binary_text
+        and "已補上被裁斬檔案喺 head 嘅完整內容。" not in binary_note,
+    )
+
+    fitted = fit_published_comment("C" * (GITHUB_COMMENT_BUDGET - 10), wide_note)
+    huge_note = VISIBILITY_MARK + ("名" * 70000)
+    fitted_note = fit_published_comment("hi\n", huge_note)
+    check(
+        "a published comment stays under the GitHub limit and says when it was shortened",
+        len(fitted) <= GITHUB_COMMENT_BUDGET
+        and wide_note in fitted
+        and "收短" in fitted
+        and len(fitted_note) <= GITHUB_COMMENT_BUDGET
+        and "名單未寫完" in fitted_note
+        and ("名" * 70000) not in fitted_note,
+    )
+    publisher = FakeApi()
+    apply_comment(publisher, 7, ("Z" * 70000) + "\n" + wide_note + "\n", create=True)
+    posted = publisher.comments[-1]["body"]
+    check(
+        "publishing a long comment keeps the visibility line and does not exceed GitHub",
+        len(posted) <= GITHUB_COMMENT_BUDGET
+        and len(posted) < 65536
+        and wide_note in posted
+        and "收短" in posted,
     )
 
     model = ScriptedModel(
@@ -2818,7 +3514,8 @@ def _self_test() -> int:
             and finished
             and finished[-1]["id"] == progress[-1]["id"]
             and finished[-1]["head_sha"] == head
-            and any(item["body"].startswith(MARKER) and "普通高風險" in item["body"] for item in gate_api.comments),
+            and any(item["body"].startswith(MARKER) and "普通高風險" in item["body"] for item in gate_api.comments)
+            and all("被截斷" not in item["body"] for item in gate_api.comments),
         )
     finally:
         os.environ.pop("GITHUB_OUTPUT", None)
@@ -2840,6 +3537,43 @@ def _self_test() -> int:
         state_path=os.path.join(directory, "bad.json"),
     )
     check("malformed name-status fails closed", code == 1 and "格式" in gate_api.checks[-1]["output"]["summary"])
+
+    long_keep = "diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-old\n+k\n"
+    long_pad = DIFF_CAP - len(long_keep) + 40
+    long_cut = (
+        "diff --git a/cut.txt b/cut.txt\n--- a/cut.txt\n+++ b/cut.txt\n@@ -1 +1 @@\n-old\n+"
+        + ("b" * long_pad)
+        + "\n"
+    )
+    long_diff = long_keep + long_cut
+    gate_api = FakeApi()
+    gate_api.run_error = True
+    gate_api.pulls[7] = make_pr(7, head, base)
+    gate_git = FakeGit()
+    gate_git.diffs[(base, head)] = (merge, b"M\0keep.txt\0M\0cut.txt\0", long_diff)
+    gate_git.head_files[(head, "cut.txt")] = HeadFile("text", "GATE-HEAD-CUT")
+    gate_git.head_files[(head, "keep.txt")] = HeadFile("text", "GATE-HEAD-KEEP")
+    long_state_path = os.path.join(directory, "long.json")
+    code = run_gate(
+        make_event("success", head, [signal]),
+        gate_api,
+        gate_git,
+        state_path=long_state_path,
+    )
+    stored_long = load_state(long_state_path)
+    check(
+        "a cut diff stores the truncated file's head body and says so",
+        code == 0
+        and len(long_diff) > DIFF_CAP
+        and stored_long["diff"].startswith(long_diff[:DIFF_CAP])
+        and "GATE-HEAD-CUT" in stored_long["diff"]
+        and "GATE-HEAD-KEEP" not in stored_long["diff"]
+        and "被截斷" in stored_long["visibility_note"]
+        and "已補上" in stored_long["visibility_note"]
+        and "裁斬" in stored_long["visibility_note"]
+        and "head" in stored_long["visibility_note"]
+        and "仍然看不全" not in stored_long["visibility_note"],
+    )
 
     none_event = make_event("success", run_sha, [], branch="no-such")
     lonely = FakeApi()
@@ -3082,6 +3816,44 @@ def _self_test() -> int:
         and len(live_changes) == 1
         and live_changes[0].old_path == "ingestion.tf"
         and live_changes[0].path == "docs/moved.md",
+    )
+    moved_blob = live.show_head_text(second, "docs/moved.md", max_chars=100)
+    missing_blob = live.show_head_text(second, "missing.txt", max_chars=100)
+    oversized_blob = live.show_head_text(second, "docs/moved.md", max_chars=0)
+    (Path(git_dir) / "bin.dat").write_bytes(b"a\0b")
+    git_cmd("add", "bin.dat")
+    git_cmd("commit", "-m", "bin")
+    binary_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_dir, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    binary_blob = live.show_head_text(binary_sha, "bin.dat", max_chars=100)
+    zh_live = "測" * 40
+    (Path(git_dir) / "zh.txt").write_text(zh_live, encoding="utf-8")
+    git_cmd("add", "zh.txt")
+    git_cmd("commit", "-m", "zh")
+    zh_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_dir, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    zh_fitted = live.show_head_text(zh_sha, "zh.txt", max_chars=len(zh_live))
+    zh_over = live.show_head_text(zh_sha, "zh.txt", max_chars=len(zh_live) - 1)
+    check(
+        "live git reads a complete head blob and does not return a partial or binary body",
+        moved_blob.status == "text"
+        and moved_blob.text == "old\n"
+        and missing_blob.status == "missing"
+        and missing_blob.text == ""
+        and oversized_blob.status == "too_big"
+        and oversized_blob.text == ""
+        and binary_blob.status == "binary"
+        and binary_blob.text == "",
+    )
+    check(
+        "live git keeps chinese text that fits in characters but not if that count were bytes",
+        len(zh_live.encode("utf-8")) > len(zh_live)
+        and zh_fitted.status == "text"
+        and zh_fitted.text == zh_live
+        and zh_over.status == "too_big"
+        and zh_over.text == "",
     )
     missing_sha = False
     try:
