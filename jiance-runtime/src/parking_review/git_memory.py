@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+import subprocess
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
@@ -13,6 +16,7 @@ import yaml
 
 from parking_review.config import (
     OPTIONAL_MEMORY_FILES,
+    PRODUCT_DOC_FILES,
     REQUIRED_MEMORY_FILES,
     github_memory_source,
     join_memory_path,
@@ -20,6 +24,8 @@ from parking_review.config import (
     Config,
 )
 from parking_review.models import MemoryItem, OfficialMemory
+
+log = logging.getLogger(__name__)
 
 USER_AGENT = "parking-review-box-draft/0.1 (read-only official memory)"
 
@@ -221,14 +227,120 @@ def _load_github(config: Config) -> OfficialMemory:
     )
 
 
+def product_doc_candidates(config: Config, path: str) -> list[Path]:
+    """Local files that may hold one product official doc.
+
+    When the memory prefix is set, MEMORY_LOCAL_ROOT is the product repo root,
+    so README.md and docs/ live beside jiance檢測倉/. The legacy
+    ``<root>/product/<path>`` layout still counts. A missing file is empty,
+    not a second official baseline.
+    """
+    root = config.memory_local_root
+    if root is None:
+        return []
+    found: list[Path] = []
+    if memory_prefix(config.jiance_memory_prefix):
+        found.append(root / path)
+    found.append(root / "product" / path)
+    return found
+
+
 def load_product_doc(config: Config, path: str) -> str:
     """Optional product official doc. Never treated as 檢測倉 official memory."""
-    if config.memory_source == "local":
-        # Product docs are not in the jiance fixture; callers should use github
-        # or skip. A missing local product tree is not a memory failure.
-        if config.memory_local_root:
-            candidate = config.memory_local_root / "product" / path
+    if (config.memory_source or "").lower() == "local":
+        for candidate in product_doc_candidates(config, path):
             if candidate.is_file():
                 return candidate.read_text(encoding="utf-8")
         return ""
     return fetch_github_file(config.product_repo, config.product_ref, path)
+
+
+def _local_product_commit(config: Config) -> str:
+    """Explicit product tip file only. Do not reuse a 檢測倉 fixture COMMIT.txt."""
+    root = config.memory_local_root
+    if root is None:
+        return ""
+    names = ["PRODUCT_COMMIT.txt"]
+    roots: list[Path] = []
+    if memory_prefix(config.jiance_memory_prefix):
+        roots.append(root)
+    roots.append(root / "product")
+    for base in roots:
+        for name in names:
+            candidate = base / name
+            if candidate.is_file():
+                token = candidate.read_text(encoding="utf-8").strip().split()
+                return token[0] if token else ""
+    return ""
+
+
+def git_ref_commit(root: Path, ref: str) -> str:
+    """Resolve a ref in a local checkout. Empty when git cannot answer."""
+    name = (ref or "").strip()
+    if root is None or not name:
+        return ""
+    for candidate in (name, f"origin/{name}"):
+        try:
+            out = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "--verify", f"{candidate}^{{commit}}"],
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
+            continue
+        token = out.decode("utf-8", errors="replace").strip()
+        if re.fullmatch(r"[0-9a-fA-F]{7,40}", token):
+            return token
+    return ""
+
+
+@dataclass(frozen=True)
+class ProductDocSnapshot:
+    """Product-repo official docs read for one question. Not a second baseline."""
+
+    commit_sha: str = ""
+    ref: str = "main"
+    files: dict[str, str] = field(default_factory=dict)
+
+
+def load_product_snapshot(
+    config: Config, paths: tuple[str, ...] | None = None
+) -> ProductDocSnapshot:
+    """Read product official docs at the configured ref. Never raises.
+
+    GitHub loads use the ref's commit, so the citation can name the current
+    tip without a hardcoded sha. A failed read leaves that file out.
+    """
+    wanted = paths or PRODUCT_DOC_FILES
+    ref = (config.product_ref or "main").strip() or "main"
+    files: dict[str, str] = {}
+    sha = ""
+    if (config.memory_source or "").lower() == "local":
+        sha = _local_product_commit(config)
+        if (
+            not sha
+            and memory_prefix(config.jiance_memory_prefix)
+            and config.memory_local_root is not None
+        ):
+            sha = git_ref_commit(config.memory_local_root, ref)
+        for path in wanted:
+            try:
+                text = load_product_doc(config, path)
+            except OSError:
+                log.warning("local product doc unreadable: %s", path)
+                continue
+            if text:
+                files[path] = text
+        return ProductDocSnapshot(commit_sha=sha, ref=ref, files=files)
+
+    try:
+        sha = fetch_commit_sha(config.product_repo, ref)
+    except MemoryLoadError:
+        log.warning("product commit tip unreadable for %s@%s", config.product_repo, ref)
+        sha = ""
+    for path in wanted:
+        try:
+            files[path] = fetch_github_file(config.product_repo, ref, path)
+        except MemoryLoadError:
+            log.warning("product doc unreadable: %s@%s %s", config.product_repo, ref, path)
+    return ProductDocSnapshot(commit_sha=sha, ref=ref, files=files)

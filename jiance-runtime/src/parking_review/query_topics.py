@@ -149,7 +149,26 @@ def asks_apply(text: str) -> bool:
 
 def asks_confirm_path(text: str) -> bool:
     blob = text or ""
-    if any(k in blob for k in ("確認要點做", "確認點做", "正式確認要點", "再經檢測倉", "唔使再經檢測倉")):
+    lower = blob.lower()
+    if any(
+        k in blob
+        for k in (
+            "確認要點做",
+            "確認點做",
+            "正式確認要點",
+            "再經檢測倉",
+            "唔使再經檢測倉",
+            "先算正式確認",
+            "要點樣先算",
+            "點樣先算確認",
+            "點先算正式確認",
+        )
+    ):
+        return True
+    if any(
+        k in lower
+        for k in ("how to confirm", "how do i confirm", "how does confirmation", "confirmation path")
+    ):
         return True
     if asks_bot_limits(blob) and "正式確認要點" not in blob and "算唔算正式確認" not in blob:
         # 「機械人可唔可以確認」is the bot-limits question unless also asking the human path.
@@ -203,7 +222,17 @@ def asks_product_howto(text: str) -> bool:
         return False
     if asks_vacancy_ingest(blob):
         return False
-    return _has_any(blob, _HOWTO)
+    hit = _has_any(blob, _HOWTO) or any(
+        k in blob.lower() for k in ("how to implement", "how is it implemented", "how to build")
+    )
+    if not hit:
+        return False
+    # Inventory questions must not be answered by the implementation pointer alone.
+    from parking_review.product_facts import asks_fact_sheet, explicit_implement_ask
+
+    if asks_fact_sheet(blob) and not explicit_implement_ask(blob):
+        return False
+    return True
 
 
 def asks_vacancy_ingest(text: str) -> bool:

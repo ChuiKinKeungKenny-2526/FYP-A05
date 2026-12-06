@@ -219,11 +219,17 @@ def latest_ref_labels(reply_refs_md: str) -> set[str]:
 
 
 def documented_aliases(reply_refs_md: str) -> set[str]:
-    """Short aliases listed as `名稱` → … in the index (e.g. 現況板)."""
+    """Short aliases listed as `名稱` → … in the latest 倉庫索引 section.
+
+    Older sections stay in the file as history. The first heading is often a
+    retired version and does not list 現況板, so reading only that section
+    makes the reply fall back to a blob URL.
+    """
     md = reply_refs_md or ""
-    heading = re.search(r"^##\s*倉庫索引[^\n]*$", md, re.M)
-    if not heading:
+    headings = list(re.finditer(r"^##\s*倉庫索引[^\n]*$", md, re.M))
+    if not headings:
         return set()
+    heading = headings[-1]
     rest = md[heading.end() :]
     nxt = re.search(r"^##\s+", rest, re.M)
     section = rest[: nxt.start()] if nxt else rest

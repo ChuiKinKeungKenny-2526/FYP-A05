@@ -1,0 +1,422 @@
+"""Summarise official docs when a classmate asks for facts.
+
+Retrieval aid only. It does not confirm, does not edit approved text, and
+does not publish a second official baseline. Live cloud numbers are not
+restated as verified.
+
+The programmatic query path must answer these questions itself. A later model
+supplement is told to keep the program reply, so a board-only fallback would
+become the visible answer.
+"""
+
+from __future__ import annotations
+
+import re
+
+from parking_review.config import PRODUCT_DOC_FILES, Config
+from parking_review.excerpts import _strip_urls
+from parking_review.git_memory import ProductDocSnapshot, load_product_snapshot
+from parking_review.models import OfficialMemory
+
+_LIVE_RE = re.compile(
+    r"(sha256:|dest-[0-9a-f]{5,}|\b\d{5}-[a-z0-9]{3}\b|"
+    r"流量.{0,12}\d{1,3}\s*%|\d{1,3}\s*%.{0,12}流量)",
+    re.I,
+)
+
+DISCLAIMER = (
+    "下面係按官方文件摘出嘅摘要，唔係第二份官方基線，亦唔係確認。"
+    "即時雲端數值未經今次核實。"
+)
+
+BOARD_ONLY_FALLBACK = "請直接睇現況板原文"
+
+_USAGE_LABELS = (
+    "查詢／齋討論",
+    "可行性初探",
+    "提交改動建議",
+    "請審查、準備入 main",
+    "解釋檢查失敗",
+)
+
+_IMPLEMENT_ZH = ("點樣實作", "產品點樣實作", "點樣做 App", "點樣做App")
+_IMPLEMENT_EN = ("how to implement", "how is it implemented", "how to build")
+_STATUS_HINTS = ("已上線", "尚未建成", "尚未上線", "未建成", "已經完成", "未上線", "部份已上線")
+
+
+def _explicit_user_inventory(text: str) -> bool:
+    blob = text or ""
+    lower = blob.lower()
+    if any(k in blob for k in ("使用者功能", "用戶功能", "功能清單", "現有功能", "現有嘅功能")):
+        return True
+    return bool(
+        re.search(r"\bfunctions?\b", lower)
+        and any(k in lower for k in ("app", "user", "current", "list"))
+    )
+
+
+def asks_built_status(text: str) -> bool:
+    """True when the classmate asks what is already live or not yet built."""
+    blob = text or ""
+    lower = blob.lower()
+    if any(
+        k in blob
+        for k in ("已上線", "尚未建成", "尚未上線", "未建成", "邊啲未做", "邊啲已經做好", "邊啲未整好")
+    ):
+        return True
+    return any(
+        k in lower
+        for k in ("not yet built", "already live", "which are live", "what is live", "not built yet")
+    )
+
+
+def asks_user_functions(text: str) -> bool:
+    """True when the classmate asks which user-facing functions exist now."""
+    blob = text or ""
+    if asks_built_status(blob) and not _explicit_user_inventory(blob):
+        return False
+    if _explicit_user_inventory(blob):
+        return True
+    if "功能" in blob and any(
+        k in blob for k in ("邊啲", "哪些", "有咩", "列出", "而家", "目前", "清單", "幾多")
+    ):
+        return True
+    return False
+
+
+def asks_api_inventory(text: str) -> bool:
+    """True when the classmate asks which or how many product APIs the plan lists."""
+    blob = text or ""
+    lower = blob.lower()
+    if any(
+        k in blob
+        for k in (
+            "幾多個 API",
+            "幾多個API",
+            "有幾多個 API",
+            "有幾多 API",
+            "要幾多個 API",
+            "要幾多個API",
+            "邊啲 API",
+            "邊啲API",
+            "API 清單",
+            "API清單",
+            "有邊幾個端點",
+            "端點清單",
+            "有幾多個端點",
+        )
+    ):
+        return True
+    if re.search(r"\bapis?\b", lower) and any(
+        k in lower for k in ("how many", "list all", "which ", "what are", "endpoints")
+    ):
+        return True
+    if "endpoint" in lower and any(k in lower for k in ("how many", "list", "which", "what")):
+        return True
+    return False
+
+
+def asks_usage_tags(text: str) -> bool:
+    """True when the classmate asks which forum usage tags exist."""
+    blob = text or ""
+    lower = blob.lower()
+    if any(
+        k in blob
+        for k in ("用法標籤", "有邊啲用法", "邊幾個用法", "有邊幾個用法", "五個用法", "五種用法", "邊啲用法")
+    ):
+        return True
+    if "標籤" in blob and "用法" in blob:
+        return True
+    if any(k in lower for k in ("usage tag", "usage tags", "which usage", "what usages")):
+        return True
+    return False
+
+
+def asks_fact_sheet(text: str) -> bool:
+    blob = text or ""
+    return any(
+        (
+            asks_user_functions(blob),
+            asks_api_inventory(blob),
+            asks_usage_tags(blob),
+            asks_built_status(blob),
+        )
+    )
+
+
+def explicit_implement_ask(text: str) -> bool:
+    """True only for a real「點樣實作」ask, not a plain inventory question."""
+    blob = text or ""
+    if any(k in blob for k in _IMPLEMENT_ZH):
+        return True
+    lower = blob.lower()
+    return any(k in lower for k in _IMPLEMENT_EN)
+
+
+def tip_label(ref: str, sha: str) -> str:
+    """Short index for the ref that was actually read. No hardcoded commit."""
+    name = (ref or "main").strip() or "main"
+    shown = "main" if name == "main" else name
+    raw = (sha or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{7,40}", raw):
+        return f"{shown} 尖 `{raw[:8]}`"
+    return f"{shown} 尖（今次讀到嘅檔，未另記 commit）"
+
+
+def _heading(line: str) -> tuple[int, str] | None:
+    match = re.match(r"^(#{1,6})\s+(.*?)\s*$", (line or "").strip())
+    if not match:
+        return None
+    return len(match.group(1)), match.group(2).strip()
+
+
+def section_lines(markdown: str, title: str, *, any_heading: bool = False) -> list[str]:
+    """Body under the first heading that starts with `title`. Fences omitted."""
+    lines = (markdown or "").splitlines()
+    start: int | None = None
+    level: int | None = None
+    for index, raw in enumerate(lines):
+        parsed = _heading(raw)
+        if not parsed:
+            continue
+        lvl, heading = parsed
+        if heading == title or heading.startswith(title):
+            start = index + 1
+            level = lvl
+            break
+    if start is None or level is None:
+        return []
+    body: list[str] = []
+    fence = False
+    for raw in lines[start:]:
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        parsed = _heading(raw)
+        if parsed and (any_heading or parsed[0] <= level):
+            break
+        body.append(raw)
+    return body
+
+
+def _cell(text: str, limit: int = 140) -> str:
+    cleaned = _strip_urls(text or "").replace("|", "／")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().strip("`").strip()
+    if not cleaned or _LIVE_RE.search(cleaned):
+        return ""
+    if len(cleaned) > limit:
+        return cleaned[:limit].rstrip() + "…"
+    return cleaned
+
+
+def _points(markdown: str, title: str, *, limit: int = 6) -> list[str]:
+    bullets: list[str] = []
+    prose: list[str] = []
+    for raw in section_lines(markdown, title):
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("|"):
+            continue
+        if line.startswith(("- ", "* ")):
+            cell = _cell(line[2:])
+            if cell:
+                bullets.append(cell)
+        elif re.match(r"^\d+\.\s+", line):
+            cell = _cell(re.sub(r"^\d+\.\s+", "", line))
+            if cell:
+                bullets.append(cell)
+        else:
+            cell = _cell(line)
+            if cell:
+                prose.append(cell)
+        if len(bullets) >= limit:
+            break
+    chosen = bullets or prose
+    return chosen[:limit]
+
+
+def _table(rows: list[tuple[str, str]]) -> list[str]:
+    if not rows:
+        return []
+    lines = ["| 來源 | 要點 |", "| --- | --- |"]
+    for source, point in rows:
+        lines.append(f"| {source} | {point} |")
+    return lines
+
+
+def _api_routes(markdown: str) -> list[str]:
+    found: list[str] = []
+    for raw in (markdown or "").splitlines():
+        match = re.search(
+            r"`?(POST|GET|PUT|DELETE|PATCH)\s+(/v1/[A-Za-z0-9_./{}-]+)`?",
+            raw,
+        )
+        if not match:
+            continue
+        item = f"{match.group(1)} {match.group(2)}"
+        if item not in found:
+            found.append(item)
+    return found
+
+
+def _intro(markdown: str, title: str) -> str:
+    for raw in section_lines(markdown, title, any_heading=True):
+        cell = _cell(raw, limit=160)
+        if cell:
+            return cell
+    return ""
+
+
+def _cite_loaded(docs: ProductDocSnapshot, paths: tuple[str, ...]) -> str:
+    loaded = [path for path in paths if (docs.files.get(path) or "").strip()]
+    if not loaded:
+        return ""
+    return f"依據：{'、'.join(loaded)} @ {tip_label(docs.ref, docs.commit_sha)}。"
+
+
+def _missing_product_line() -> str:
+    return (
+        "今次未讀到產品倉官方文件，所以未做呢項摘要。"
+        "唔好當成檢測倉冇清單。"
+        "短索引仍然係 README.md、docs/UNIFIED_BASELINE.md、docs/OFFICIAL_STATUS.md。"
+    )
+
+
+def _user_rows(docs: ProductDocSnapshot) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    readme = docs.files.get("README.md") or ""
+    status = docs.files.get("docs/OFFICIAL_STATUS.md") or ""
+    intro = _intro(readme, "泊車副駕")
+    if intro:
+        rows.append(("README.md「泊車副駕」", intro))
+    for point in _points(readme, "模式", limit=4):
+        rows.append(("README.md「模式」", point))
+    for point in _points(readme, "而家點行", limit=3):
+        rows.append(("README.md「而家點行」", point))
+    for point in _points(status, "元件齊、路徑打通", limit=6):
+        rows.append(("docs/OFFICIAL_STATUS.md「元件齊、路徑打通（線上仍未驗）」", point))
+    return rows[:16]
+
+
+def _status_sentences(line: str) -> list[str]:
+    blob = _strip_urls(line or "").replace("|", "／")
+    found: list[str] = []
+    for part in re.split(r"(?<=。)", blob):
+        if not any(hint in part for hint in _STATUS_HINTS):
+            continue
+        cell = _cell(part, limit=160)
+        if cell:
+            found.append(cell)
+        if len(found) >= 4:
+            break
+    return found
+
+
+def _built_rows(docs: ProductDocSnapshot, memory: OfficialMemory) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    board = memory.text("CURRENT_STATUS.md")
+    for raw in section_lines(board, "理想／未做"):
+        line = raw.strip()
+        if line.startswith("### "):
+            cell = _cell(line[4:], limit=120)
+            if cell:
+                rows.append(("現況板", cell))
+            continue
+        if not line or line.startswith("#") or line.startswith("|") or line.startswith(("- ", "* ")):
+            continue
+        for sentence in _status_sentences(line):
+            rows.append(("現況板「理想／未做」", sentence))
+    status = docs.files.get("docs/OFFICIAL_STATUS.md") or ""
+    for point in _points(status, "未整好", limit=5):
+        rows.append(("docs/OFFICIAL_STATUS.md「未整好」", point))
+    return rows[:16]
+
+
+def _usage_rows(memory: OfficialMemory) -> list[tuple[str, str]]:
+    text = memory.text("DISCORD_USAGE.md")
+    rows: list[tuple[str, str]] = []
+    for label in _USAGE_LABELS:
+        if label in text:
+            rows.append(("DISCORD_USAGE.md", label))
+    if rows and "收集／確認" in text and "唔係" in text:
+        rows.append(("DISCORD_USAGE.md", "收集／確認唔屬同學用法"))
+    return rows
+
+
+def fact_sheet_answer(
+    memory: OfficialMemory, corpus: str, config: Config | None
+) -> tuple[list[str], list[str]]:
+    """Lines and citation files for an explicit fact question. Empty if none."""
+    want_user = asks_user_functions(corpus)
+    want_api = asks_api_inventory(corpus)
+    want_usage = asks_usage_tags(corpus)
+    want_built = asks_built_status(corpus)
+    if not (want_user or want_api or want_usage or want_built):
+        return [], []
+
+    docs = ProductDocSnapshot()
+    if want_user or want_api or want_built:
+        docs = load_product_snapshot(config or Config.from_env(), PRODUCT_DOC_FILES)
+
+    blocks: list[str] = [DISCLAIMER]
+    files: list[str] = []
+    memory_tip = tip_label(getattr(memory, "ref", "") or "main", memory.commit_sha)
+
+    if want_user:
+        rows = _user_rows(docs)
+        if rows:
+            blocks.append("使用者功能（文件摘錄）：")
+            blocks.extend(_table(rows))
+        else:
+            blocks.append(_missing_product_line())
+        cite = _cite_loaded(
+            docs, ("README.md", "docs/UNIFIED_BASELINE.md", "docs/OFFICIAL_STATUS.md")
+        )
+        if cite:
+            blocks.append(cite)
+        for path in ("README.md", "docs/UNIFIED_BASELINE.md", "docs/OFFICIAL_STATUS.md"):
+            if path not in files:
+                files.append(path)
+
+    if want_api:
+        routes = _api_routes(docs.files.get("README.md") or "")
+        if routes:
+            blocks.append(f"產品倉 README.md「Backend API」寫低 {len(routes)} 個端點：")
+            blocks.extend(_table([("README.md", route) for route in routes]))
+        else:
+            blocks.append("今次讀到嘅 README.md 未見 /v1/ 端點清單。唔好當成檢測倉冇清單。")
+        cite = _cite_loaded(docs, ("README.md", "docs/UNIFIED_BASELINE.md"))
+        if cite:
+            blocks.append(cite)
+        if "README.md" not in files:
+            files.append("README.md")
+
+    if want_usage:
+        rows = _usage_rows(memory)
+        if rows:
+            blocks.append("用法標籤（檢測倉已拍板正文摘錄）：")
+            blocks.extend(_table(rows))
+            blocks.append(f"依據：DISCORD_USAGE.md @ {memory_tip}。")
+            if "DISCORD_USAGE.md" not in files:
+                files.append("DISCORD_USAGE.md")
+        else:
+            blocks.append("今次未讀到 DISCORD_USAGE.md 入面嘅用法標籤，所以未另寫第二份清單。")
+
+    if want_built:
+        rows = _built_rows(docs, memory)
+        if rows:
+            blocks.append("已上線／尚未建成（文件紀錄，唔係今次核實嘅即時雲端）：")
+            blocks.extend(_table(rows))
+        else:
+            blocks.append(_missing_product_line())
+        blocks.append(f"依據：現況板 @ {memory_tip}。")
+        cite = _cite_loaded(docs, ("docs/OFFICIAL_STATUS.md",))
+        if cite:
+            blocks.append(cite)
+        for path in ("CURRENT_STATUS.md", "docs/OFFICIAL_STATUS.md"):
+            if path not in files:
+                files.append(path)
+
+    return blocks, files
