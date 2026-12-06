@@ -10,8 +10,9 @@ from pathlib import Path
 PRODUCT_CLOUD_PROJECT = "total-velocity-507606-q2"
 
 # Vertex capacity only. Not billing accounts. Never include the product cloud.
-# Names only. generate() does not call them unless they are also shown callable.
-# That shown set is empty: this checkout cannot show parking-review-sa can call them.
+# parking-review-sa has roles/aiplatform.user on both (read-only IAM, 2026-12-06).
+# One generate() calls only the first after a 429, still at global, then the
+# primary project at eu. The second name is not called on that same request.
 DEFAULT_VERTEX_FAILOVER_PROJECTS = (
     "fyp-a05-jiance-standby",
     "fyp-a05-jiance-standby-3",

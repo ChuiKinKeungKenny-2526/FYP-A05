@@ -112,17 +112,13 @@ class LadderTests(unittest.TestCase):
         self.assertNotIn("maxOutputTokens", source)
         self.assertNotIn("max_output", source.lower())
 
-    def test_default_walk_is_primary_global_then_same_project_eu(self) -> None:
-        # TODO: 第二級「另一個專案仍然 global」未接上。
-        # 呢個環境顯示唔到 parking-review-sa 可以呼叫備用專案。
-        # 接上之前唔好寫死預設路徑會打 fyp-a05-jiance-standby。
-        self.assertEqual(SHOWN_CALLABLE_BACKUP_PROJECTS, ())
+    def test_default_walk_is_primary_standby_then_primary_eu(self) -> None:
+        self.assertEqual(SHOWN_CALLABLE_BACKUP_PROJECTS, (STANDBY, STANDBY_3))
         client = _client()
         self.assertEqual(
             client.quota_rungs(),
-            ((PRIMARY, "global"), (PRIMARY, "eu")),
+            ((PRIMARY, "global"), (STANDBY, "global"), (PRIMARY, "eu")),
         )
-        self.assertNotIn(STANDBY, [name for name, _loc in client.quota_rungs()])
         self.assertNotIn(STANDBY_3, [name for name, _loc in client.quota_rungs()])
 
     def test_success_does_not_load_balance(self) -> None:
@@ -142,9 +138,17 @@ class LadderTests(unittest.TestCase):
 
         seen, state = _record(client, script)
         self.assertEqual(client.generate(system="s", user="u"), "eu-ok")
-        self.assertEqual(seen, [(FAST, PRIMARY, "global"), (FAST, PRIMARY, "eu")])
+        self.assertEqual(
+            seen,
+            [
+                (FAST, PRIMARY, "global"),
+                (FAST, STANDBY, "global"),
+                (FAST, PRIMARY, "eu"),
+            ],
+        )
         self.assertEqual(state["max"], 1)
         self.assertNotIn("us", [loc for _m, _p, loc in seen])
+        self.assertNotIn(STANDBY_3, [project for _m, project, _loc in seen])
 
     def test_non_quota_does_not_walk(self) -> None:
         client = _client()
@@ -175,6 +179,8 @@ class LadderTests(unittest.TestCase):
             [
                 (DEEP, PRIMARY, "global"),
                 (FAST, PRIMARY, "global"),
+                (DEEP, STANDBY, "global"),
+                (FAST, STANDBY, "global"),
                 (DEEP, PRIMARY, "eu"),
                 (FAST, PRIMARY, "eu"),
             ],
@@ -247,7 +253,7 @@ class LadderTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             VertexLlm(PRODUCT_CLOUD_PROJECT, "global", FAST, DEEP)
 
-    def test_get_llm_does_not_mark_standbys_callable(self) -> None:
+    def test_get_llm_walks_first_standby_then_primary_eu(self) -> None:
         client = get_llm(
             "vertex",
             vertex_project=PRIMARY,
@@ -258,8 +264,11 @@ class LadderTests(unittest.TestCase):
         )
         self.assertIsInstance(client, VertexLlm)
         assert isinstance(client, VertexLlm)
-        self.assertEqual(client.callable_backup_projects, ())
-        self.assertEqual(client.quota_rungs(), ((PRIMARY, "global"), (PRIMARY, "eu")))
+        self.assertEqual(client.callable_backup_projects, (STANDBY, STANDBY_3))
+        self.assertEqual(
+            client.quota_rungs(),
+            ((PRIMARY, "global"), (STANDBY, "global"), (PRIMARY, "eu")),
+        )
 
 
 class EuHostTests(unittest.TestCase):

@@ -10,9 +10,11 @@ project at eu. us is not a rung. Everyday traffic is not load-balanced.
 
 The first-line identity is
 parking-review-sa@fyp-a05-jiance-review.iam.gserviceaccount.com.
-This checkout cannot show that identity can call the standby projects, so
-those projects stay listed in config and are not called. A 403 on a standby
-would stop the walk before eu. Same-project eu needs no new IAM.
+A read-only get-iam-policy on 2026-12-06 showed roles/aiplatform.user on the
+primary and both default standbys, so both standbys are callable. One
+generate() still calls only the first listed standby, then the same primary
+project at eu. It does not also call the second standby. Same-project eu
+needs no new IAM. A non-quota error, including 403, still stops the walk.
 """
 
 from __future__ import annotations
@@ -22,7 +24,11 @@ import logging
 import urllib.parse
 from typing import Any, Protocol
 
-from parking_review.config import PRODUCT_CLOUD_PROJECT, parse_vertex_failover_projects
+from parking_review.config import (
+    DEFAULT_VERTEX_FAILOVER_PROJECTS,
+    PRODUCT_CLOUD_PROJECT,
+    parse_vertex_failover_projects,
+)
 
 log = logging.getLogger(__name__)
 
@@ -36,10 +42,12 @@ VERTEX_EU_BASE = "https://aiplatform.eu.rep.googleapis.com/"
 _MAX_QUOTA_RUNGS = 3
 _ERROR_BODY_CAP = 8192
 
-# Intersection gate. Empty until this identity is shown to have
-# generateContent on a standby project. Do not fill this in from the
-# failover list alone: the list is not an IAM binding.
-SHOWN_CALLABLE_BACKUP_PROJECTS: tuple[str, ...] = ()
+# Both default standbys are callable by parking-review-sa (roles/aiplatform.user
+# on 2026-12-06, plus roles/serviceusage.serviceUsageConsumer on each standby).
+# quota_rungs() still takes only the first project that is also in the
+# request's failover list. The second standby is not a third project on
+# the same generate().
+SHOWN_CALLABLE_BACKUP_PROJECTS = DEFAULT_VERTEX_FAILOVER_PROJECTS
 
 
 class _RungUnavailable(RuntimeError):
@@ -228,11 +236,11 @@ class VertexLlm:
 
     Everyday requests call the primary project at VERTEX_LOCATION only.
     After 429 / RESOURCE_EXHAUSTED, walk at most three sequential rungs:
-    primary at the home location (live: global), then one shown backup
-    project still at global, then the same primary project at eu.
-    No backup is shown callable in this checkout, so the live walk is
-    primary global, then primary eu. us is never a rung. A third project
-    is never called. Deep model failure still falls back to model_fast on
+    primary at the home location (live: global), then the first shown
+    backup still at global (default: fyp-a05-jiance-standby), then the
+    same primary project at eu. Both default standbys are callable, and
+    the second one is not called on that same request. us is never a rung.
+    Deep model failure still falls back to model_fast on
     the same project and location before the next rung, and that fallback
     is sequential, not a second concurrent call.
     """
@@ -283,8 +291,7 @@ class VertexLlm:
                 continue
             if name not in shown:
                 shown.append(name)
-        # Only a project that is both listed and shown can be rung 2.
-        # The shown set is empty unless IAM was actually demonstrated.
+        # Rung 2 is the first failover project that is also shown callable.
         self.callable_backup_projects = tuple(shown)
 
     def _shown_backup(self) -> str | None:
