@@ -239,7 +239,7 @@ links:
   - PACK.md
   - MASTER_DESIGN.md
   - CURRENT_STATUS.md
-revision: v9
+revision: v10
 ```
 
 ### IDEA-005 官方記憶搬入產品倉 `jiance檢測倉/`
