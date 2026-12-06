@@ -43,7 +43,39 @@ Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，�
 
 呢一節就係「狀態欄」，只限 `ALIGN-###`。標題係「代碼已入、記憶未確認」。寫入仍然尚未上線。
 
-目前空白。若代碼已入產品 `main`，但已拍板官方記憶尚未對齊，必須喺呢度用 `ALIGN-###` 列出，唔可以無聲消失。項目 `what` 要寫明而家係「只入咗 `main`、未上雲」，定係「已正式上雲、官方記憶未對齊」。純測試，或已經完全對齊嘅細改動，唔使列。已入產品 `main` 嘅 Demo 暫用，記喺下一節，唔用 ALIGN。
+若代碼已入產品 `main`，但已拍板官方記憶尚未對齊，必須喺呢度用 `ALIGN-###` 列出，唔可以無聲消失。項目 `what` 要寫明而家係「只入咗 `main`、未上雲」，定係「已正式上雲、官方記憶未對齊」。純測試，或已經完全對齊嘅細改動，唔使列。已入產品 `main` 嘅 Demo 暫用，記喺下一節，唔用 ALIGN。
+
+### ALIGN-001 產品 PR #51
+
+<!-- align-pr:51 -->
+```memory-item
+id: ALIGN-001
+category: 代碼已入、記憶未確認
+who: 第一線
+what: 只入咗 main、未上雲
+area: 審查流程
+until_when: null
+links:
+  - HARNESS.md
+  - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/51
+revision: v1
+```
+
+### ALIGN-002 產品 PR #52
+
+<!-- align-pr:52 -->
+```memory-item
+id: ALIGN-002
+category: 代碼已入、記憶未確認
+who: 第一線
+what: 只入咗 main、未上雲
+area: 審查流程
+until_when: null
+links:
+  - HARNESS.md
+  - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/52
+revision: v1
+```
 
 ## Demo 暫用
 
