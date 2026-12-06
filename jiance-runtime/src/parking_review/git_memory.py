@@ -7,6 +7,7 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -63,9 +64,21 @@ def fetch_commit_sha(repo: str, ref: str) -> str:
     return str(sha)
 
 
+def github_raw_file_url(repo: str, ref: str, path: str) -> str:
+    """Build a raw.githubusercontent.com URL with each path segment encoded.
+
+    Slashes stay as separators. `ref` is encoded as one piece so a slash
+    inside a ref is not left as an extra path separator. ASCII refs such as
+    `main` stay unchanged.
+    """
+    slug = "/".join(quote(part, safe="") for part in (repo or "").strip().strip("/").split("/") if part)
+    encoded_ref = quote((ref or "").strip(), safe="")
+    encoded_path = "/".join(quote(part, safe="") for part in (path or "").split("/"))
+    return f"https://raw.githubusercontent.com/{slug}/{encoded_ref}/{encoded_path}"
+
+
 def fetch_github_file(repo: str, ref: str, path: str) -> str:
-    url = f"https://raw.githubusercontent.com/{repo}/{ref}/{path}"
-    return _http_get(url).decode("utf-8")
+    return _http_get(github_raw_file_url(repo, ref, path)).decode("utf-8")
 
 
 def _read_local(root: Path, path: str) -> str:
