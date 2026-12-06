@@ -36,6 +36,9 @@ MODEL_HYDROGEN = "gemini-4-hydrogen"
 MODEL_ARGON = "gemini-4-argon"
 ALLOWED_MODELS = frozenset({MODEL_HYDROGEN, MODEL_ARGON})
 VERTEX_HOST = "aiplatform.googleapis.com"
+# EU multi-region host from the Vertex locations page. Not the US multi-region host.
+VERTEX_EU_HOST = "aiplatform.eu.rep.googleapis.com"
+_VERTEX_HOSTS = frozenset({VERTEX_HOST, VERTEX_EU_HOST})
 DECISION_ALLOW = "allow"
 DECISION_ORDINARY = "ordinary_high_risk"
 DECISION_MAXIMUM = "maximum_risk"
@@ -93,6 +96,10 @@ class FailClosed(Exception):
     def __init__(self, message: str):
         super().__init__(message)
         self.message = message
+
+
+class _QuotaExhausted(Exception):
+    """Vertex 429 / RESOURCE_EXHAUSTED. Stays inside one generate() walk."""
 
 
 class ApiError(Exception):
@@ -178,12 +185,47 @@ def vertex_url(project: str, location: str, model: str) -> str:
     if _PROJECT.fullmatch(project) is None:
         raise FailClosed("Vertex 設定唔齊。檢查失敗關閉。")
     return (
-        "https://aiplatform.googleapis.com/v1/projects/"
+        "https://"
+        + VERTEX_HOST
+        + "/v1/projects/"
         + project
         + "/locations/global/publishers/google/models/"
         + model
         + ":generateContent"
     )
+
+
+def vertex_eu_url(project: str, model: str) -> str:
+    """Same project, eu multi-region, once. Not a home location and not us."""
+    if model not in ALLOWED_MODELS:
+        raise FailClosed(REVIEW_UNAVAILABLE)
+    if _PROJECT.fullmatch(project) is None:
+        raise FailClosed("Vertex 設定唔齊。檢查失敗關閉。")
+    return (
+        "https://"
+        + VERTEX_EU_HOST
+        + "/v1/projects/"
+        + project
+        + "/locations/eu/publishers/google/models/"
+        + model
+        + ":generateContent"
+    )
+
+
+def _resource_exhausted(status: object, raw: object) -> bool:
+    """True only for HTTP 429 or a Vertex status of RESOURCE_EXHAUSTED."""
+    if isinstance(status, int) and not isinstance(status, bool) and status == 429:
+        return True
+    if not isinstance(raw, bytes) or not raw:
+        return False
+    try:
+        payload = json.loads(raw[:_ERROR_BODY_CAP].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    error = _error_object(payload)
+    if error is None:
+        return False
+    return _safe_token(error.get("status")) == "RESOURCE_EXHAUSTED"
 
 
 def _log_model_diagnostic(detail: str) -> None:
@@ -359,16 +401,16 @@ def _vertex_error_hint(raw: object, secret: str) -> str:
     return " ".join(parts)
 
 
-def _log_http_failure(status: object, raw: object, secret: str) -> None:
+def _log_http_failure(status: object, raw: object, secret: str, location: str = "") -> None:
     label = _http_status_label(status)
     if not label:
         _log_model_failure("網路/URL 錯誤")
         return
     hint = _vertex_error_hint(raw, secret)
-    if hint:
-        _log_model_failure(label + " " + hint)
-        return
-    _log_model_failure(label)
+    detail = label + " " + hint if hint else label
+    if location == "global" or location == "eu":
+        detail = detail + " 位置=" + location
+    _log_model_failure(detail)
 
 
 def _read_error_body(exc: urllib.error.HTTPError) -> bytes:
@@ -445,7 +487,25 @@ class VertexClient:
         return cls(project, location, token, _vertex_transport)
 
     def generate(self, model: str, prompt: str) -> str:
-        url = vertex_url(self.project, self.location, model)
+        # One request, in order, each rung at most once. No sleep and no
+        # second project. Standby ids fyp-a05-jiance-standby and
+        # fyp-a05-jiance-standby-3 are the first-line bot's projects; this
+        # Actions identity is not shown to be allowed to call them. A 403
+        # there would stop the walk before eu. Only 429 / RESOURCE_EXHAUSTED
+        # moves to the next rung. Any other failure stops.
+        rungs = (
+            ("global", vertex_url(self.project, self.location, model)),
+            ("eu", vertex_eu_url(self.project, model)),
+        )
+        for index, (location, url) in enumerate(rungs):
+            try:
+                return self._generate_at(url, location, model, prompt)
+            except _QuotaExhausted:
+                if index == len(rungs) - 1:
+                    raise FailClosed(REVIEW_UNAVAILABLE) from None
+        raise FailClosed(REVIEW_UNAVAILABLE)
+
+    def _generate_at(self, url: str, location: str, model: str, prompt: str) -> str:
         timeout = ARGON_TIMEOUT_S if model == MODEL_ARGON else HYDROGEN_TIMEOUT_S
         # 4096 is a cap for both models, not a target length. Gemini counts
         # thinking tokens toward maxOutputTokens. There is no thinkingConfig.
@@ -459,7 +519,10 @@ class VertexClient:
             raise
         except urllib.error.HTTPError as exc:
             code = exc.code if isinstance(exc.code, int) and not isinstance(exc.code, bool) else 0
-            _log_http_failure(code, _read_error_body(exc), self.token)
+            observed = _read_error_body(exc)
+            _log_http_failure(code, observed, self.token, location)
+            if _resource_exhausted(code, observed):
+                raise _QuotaExhausted() from None
             raise FailClosed(REVIEW_UNAVAILABLE) from None
         except urllib.error.URLError:
             _log_model_failure("網路/URL 錯誤")
@@ -472,7 +535,9 @@ class VertexClient:
             raise FailClosed(REVIEW_UNAVAILABLE) from None
         if status != 200:
             observed = raw if isinstance(raw, bytes) else b""
-            _log_http_failure(status, observed, self.token)
+            _log_http_failure(status, observed, self.token, location)
+            if _resource_exhausted(status, observed):
+                raise _QuotaExhausted() from None
             raise FailClosed(REVIEW_UNAVAILABLE)
         try:
             payload = json.loads(raw.decode("utf-8"))
@@ -485,9 +550,18 @@ class VertexClient:
             _log_usage(payload)
 
 
-def _vertex_transport(url: str, body: dict[str, Any], token: str, timeout: int) -> tuple[int, bytes]:
+def _endpoint_allowed(url: str) -> bool:
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname != VERTEX_HOST:
+    if parsed.scheme != "https" or parsed.hostname not in _VERTEX_HOSTS:
+        return False
+    path = parsed.path or ""
+    if parsed.hostname == VERTEX_HOST:
+        return "/locations/global/" in path and "/locations/eu/" not in path
+    return parsed.hostname == VERTEX_EU_HOST and "/locations/eu/" in path and "/locations/global/" not in path
+
+
+def _vertex_transport(url: str, body: dict[str, Any], token: str, timeout: int) -> tuple[int, bytes]:
+    if not _endpoint_allowed(url):
         raise FailClosed(REVIEW_UNAVAILABLE)
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
@@ -2765,7 +2839,13 @@ def _self_test() -> int:
         and "gemini-4-argon" in calls[1]
         and "timeout=900" in calls[1]
         and "locations/global" in calls[0]
+        and "locations/global" in calls[1]
         and VERTEX_HOST in calls[0]
+        and VERTEX_HOST in calls[1]
+        and "eu.rep" not in calls[0]
+        and "eu.rep" not in calls[1]
+        and "fyp-a05-jiance-standby" not in calls[0]
+        and "fyp-a05-jiance-standby" not in calls[1]
         and live_err == "ai-explain: 模型呼叫 usageMetadata 無\nai-explain: 模型呼叫 usageMetadata 無\n"
         and "test-token" not in live_err
         and "長評正文" not in live_err,
@@ -2806,6 +2886,273 @@ def _self_test() -> int:
     finally:
         sys.stderr = held_err
     check("vertex failure does not fall back to another model", unavailable and called["n"] == 1)
+
+    def model_ok(text: str) -> bytes:
+        return json.dumps(
+            {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}]}
+        ).encode("utf-8")
+
+    def quota_body() -> bytes:
+        return json.dumps(
+            {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}}
+        ).encode("utf-8")
+
+    def quiet(fn):
+        held = sys.stderr
+        sys.stderr = io.StringIO()
+        try:
+            return fn()
+        finally:
+            sys.stderr = held
+
+    def rung_ok(url: str) -> bool:
+        parsed = urllib.parse.urlparse(url)
+        project = "fyp-a05-jiance-review"
+        if project not in parsed.path or "fyp-a05-jiance-standby" in url:
+            return False
+        if "aiplatform.us.rep" in url or "/locations/us/" in url or "us-central1" in url:
+            return False
+        if parsed.hostname == VERTEX_HOST:
+            return "/locations/global/" in parsed.path and "/locations/eu/" not in parsed.path
+        if parsed.hostname == VERTEX_EU_HOST:
+            return "/locations/eu/" in parsed.path
+        return False
+
+    ladder_calls: list[str] = []
+    ladder_caps: list[object] = []
+
+    def ladder_transport(url: str, body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        ladder_calls.append(url)
+        config = body.get("generationConfig")
+        if not isinstance(config, dict):
+            config = {}
+        ladder_caps.append(config.get("maxOutputTokens"))
+        if "thinkingConfig" in body or "thinkingConfig" in config:
+            raise AssertionError("thinking config")
+        if len(ladder_calls) == 1:
+            return 429, quota_body()
+        if len(ladder_calls) == 2:
+            return 200, model_ok('{"decision":"allow","short_comment":"可以入"}')
+        raise AssertionError("third vertex call " + url)
+
+    held_err = sys.stderr
+    sys.stderr = io.StringIO()
+    try:
+        recovered = VertexClient(
+            "fyp-a05-jiance-review", "global", "test-token-value-not-logged", ladder_transport
+        ).generate(MODEL_HYDROGEN, "prompt")
+        recovered_err = sys.stderr.getvalue()
+        recovered_ok = True
+    except FailClosed:
+        recovered = ""
+        recovered_err = sys.stderr.getvalue()
+        recovered_ok = False
+    finally:
+        sys.stderr = held_err
+    check(
+        "429 on global tries eu once on the same project",
+        recovered_ok
+        and recovered == '{"decision":"allow","short_comment":"可以入"}'
+        and len(ladder_calls) == 2
+        and rung_ok(ladder_calls[0])
+        and rung_ok(ladder_calls[1])
+        and VERTEX_HOST in ladder_calls[0]
+        and "/locations/global/" in ladder_calls[0]
+        and VERTEX_EU_HOST in ladder_calls[1]
+        and "/locations/eu/" in ladder_calls[1]
+        and ladder_calls[0] != ladder_calls[1]
+        and ladder_caps == [4096, 4096]
+        and "位置=global" in recovered_err
+        and "位置=eu" not in recovered_err
+        and "HTTP 429" in recovered_err
+        and "test-token" not in recovered_err,
+    )
+
+    both_calls: list[str] = []
+
+    def both_quota(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        both_calls.append(url)
+        return 429, b""
+
+    both_closed = False
+    try:
+        quiet(
+            lambda: VertexClient(
+                "fyp-a05-jiance-review", "global", "test-token-value-not-logged", both_quota
+            ).generate(MODEL_HYDROGEN, "prompt")
+        )
+    except FailClosed as exc:
+        both_closed = (
+            exc.message == REVIEW_UNAVAILABLE
+            and "\u6435" in exc.message
+            and "\u6436" not in exc.message
+        )
+    check(
+        "429 on both rungs fails closed without a third call",
+        both_closed
+        and len(both_calls) == 2
+        and VERTEX_EU_HOST in both_calls[1]
+        and "fyp-a05-jiance-standby" not in both_calls[0]
+        and "fyp-a05-jiance-standby" not in both_calls[1],
+    )
+
+    mixed_calls: list[str] = []
+
+    def quota_then_denied(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        mixed_calls.append(url)
+        if len(mixed_calls) == 1:
+            return 429, quota_body()
+        return 403, json.dumps({"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "no"}}).encode(
+            "utf-8"
+        )
+
+    mixed_closed = False
+    try:
+        quiet(
+            lambda: VertexClient(
+                "fyp-a05-jiance-review", "global", "test-token-value-not-logged", quota_then_denied
+            ).generate(MODEL_HYDROGEN, "prompt")
+        )
+    except FailClosed as exc:
+        mixed_closed = exc.message == REVIEW_UNAVAILABLE
+    check(
+        "a non-429 after the first 429 does not take another rung",
+        mixed_closed and len(mixed_calls) == 2 and VERTEX_EU_HOST in mixed_calls[1],
+    )
+
+    status_calls: list[str] = []
+
+    def exhausted_500(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        status_calls.append(url)
+        if "/locations/global/" in url:
+            return 500, json.dumps(
+                {"error": {"code": 500, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}}
+            ).encode("utf-8")
+        return 200, model_ok("可以入")
+
+    status_text = ""
+    try:
+        status_text = quiet(
+            lambda: VertexClient(
+                "fyp-a05-jiance-review", "global", "test-token-value-not-logged", exhausted_500
+            ).generate(MODEL_HYDROGEN, "prompt")
+        )
+    except FailClosed:
+        status_text = ""
+    internal_calls: list[str] = []
+
+    def internal_500(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        internal_calls.append(url)
+        return 500, json.dumps({"error": {"code": 500, "status": "INTERNAL", "message": "backend"}}).encode("utf-8")
+
+    internal_closed = False
+    try:
+        quiet(
+            lambda: VertexClient(
+                "fyp-a05-jiance-review", "global", "test-token-value-not-logged", internal_500
+            ).generate(MODEL_HYDROGEN, "prompt")
+        )
+    except FailClosed as exc:
+        internal_closed = exc.message == REVIEW_UNAVAILABLE
+    check(
+        "only RESOURCE_EXHAUSTED walks, other 500s stay on the first rung",
+        status_text == "可以入"
+        and len(status_calls) == 2
+        and VERTEX_EU_HOST in status_calls[1]
+        and internal_closed
+        and len(internal_calls) == 1
+        and VERTEX_EU_HOST not in internal_calls[0],
+    )
+
+    net_calls: list[str] = []
+
+    def net_once(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        net_calls.append(url)
+        raise urllib.error.URLError("timed out")
+
+    net_closed = False
+    try:
+        quiet(
+            lambda: VertexClient(
+                "fyp-a05-jiance-review", "global", "test-token-value-not-logged", net_once
+            ).generate(MODEL_HYDROGEN, "prompt")
+        )
+    except FailClosed as exc:
+        net_closed = exc.message == REVIEW_UNAVAILABLE
+    check("a network error does not walk to eu", net_closed and len(net_calls) == 1)
+
+    home_eu_calls = {"n": 0}
+
+    def home_eu_transport(*_args: object) -> tuple[int, bytes]:
+        home_eu_calls["n"] += 1
+        return 200, model_ok("可以入")
+
+    home_eu = False
+    try:
+        VertexClient("fyp-a05-jiance-review", "eu", "test-token-value-not-logged", home_eu_transport).generate(
+            MODEL_HYDROGEN, "prompt"
+        )
+    except FailClosed as exc:
+        home_eu = exc.message == "只可以用 Project B Vertex global。檢查失敗關閉。"
+    check("eu is not a home location and makes no request", home_eu and home_eu_calls["n"] == 0)
+
+    review_calls: list[str] = []
+
+    def review_ladder(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        review_calls.append(url)
+        if "/locations/global/" in url and MODEL_HYDROGEN in url and len(review_calls) == 1:
+            return 429, quota_body()
+        if VERTEX_EU_HOST in url and MODEL_HYDROGEN in url:
+            return 200, model_ok('{"decision":"needs_long_review","short_comment":""}')
+        if "/locations/global/" in url and MODEL_ARGON in url:
+            return 200, model_ok("普通高風險\n\n長評")
+        if VERTEX_EU_HOST in url and MODEL_ARGON in url:
+            raise AssertionError("argon started on eu")
+        raise AssertionError(url)
+
+    review_outcome = quiet(
+        lambda: judge(
+            resolved,
+            miss,
+            VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", review_ladder),
+        )
+    )
+    check(
+        "each model starts on global and walks eu only after its own 429",
+        review_outcome.conclusion == "failure"
+        and review_outcome.models == (MODEL_HYDROGEN, MODEL_ARGON)
+        and len(review_calls) == 3
+        and MODEL_HYDROGEN in review_calls[0]
+        and "/locations/global/" in review_calls[0]
+        and MODEL_HYDROGEN in review_calls[1]
+        and VERTEX_EU_HOST in review_calls[1]
+        and MODEL_ARGON in review_calls[2]
+        and "/locations/global/" in review_calls[2]
+        and VERTEX_EU_HOST not in review_calls[2]
+        and all("fyp-a05-jiance-standby" not in url for url in review_calls),
+    )
+
+    blocked_us = False
+    try:
+        _vertex_transport(
+            "https://aiplatform.us.rep.googleapis.com/v1/projects/fyp-a05-jiance-review/locations/us/publishers/google/models/"
+            + MODEL_HYDROGEN
+            + ":generateContent",
+            {},
+            "test-token-value-not-logged",
+            1,
+        )
+    except FailClosed as exc:
+        blocked_us = exc.message == REVIEW_UNAVAILABLE
+    blocked_legacy = not _endpoint_allowed(
+        "https://eu-aiplatform.googleapis.com/v1/projects/fyp-a05-jiance-review/locations/eu/publishers/google/models/"
+        + MODEL_HYDROGEN
+        + ":generateContent"
+    )
+    check(
+        "us and the legacy eu host are not accepted",
+        blocked_us and blocked_legacy and _endpoint_allowed(vertex_eu_url("fyp-a05-jiance-review", MODEL_HYDROGEN)),
+    )
 
     called["n"] = 0
 
@@ -2934,6 +3281,7 @@ def _self_test() -> int:
         hidden_public: list[str],
         hidden_log: list[str],
         usage: bool = False,
+        reason_count: int = 2,
     ) -> None:
         result = exercise(transport)
         secrets = [
@@ -2995,7 +3343,7 @@ def _self_test() -> int:
         )
         reason_lines = [line for line in log_lines if not line.startswith("ai-explain: 模型呼叫 usageMetadata")]
         usage_lines = [line for line in log_lines if line.startswith("ai-explain: 模型呼叫 usageMetadata")]
-        ok = ok and len(reason_lines) == 2 and len(usage_lines) == (2 if usage else 0)
+        ok = ok and len(reason_lines) == reason_count and len(usage_lines) == (2 if usage else 0)
         if not ok:
             print("debug", name)
             print("gen_err", result["gen_err"])
@@ -3085,37 +3433,40 @@ def _self_test() -> int:
     expect_failure(
         "judge log shows HTTP 429 and the vertex status, public text does not",
         status_reply(429, vertex_error(429, "RESOURCE_EXHAUSTED", "Quota exceeded")),
-        ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded"],
+        ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "Quota"],
-        [],
+        ["fyp-a05-jiance-standby", "aiplatform.us.rep", "locations/us"],
+        reason_count=4,
     )
     expect_failure(
         "judge log reports whatever HTTP status came back",
         status_reply(403, vertex_error(403, "PERMISSION_DENIED", "Permission denied")),
         ["HTTP 403", "PERMISSION_DENIED"],
         ["403", "PERMISSION_DENIED", "Permission"],
-        [],
+        ["位置=eu"],
     )
     expect_failure(
         "non-json HTTP error logs the status only",
         status_reply(503, b"unavailable RAW503BODY " + (b"z" * 3000)),
         ["HTTP 503"],
         ["503", "unavailable", "RAW503"],
-        ["unavailable", "RAW503", "zzzz"],
+        ["unavailable", "RAW503", "zzzz", "位置=eu"],
     )
     expect_failure(
         "a token inside the vertex message is not logged",
         status_reply(429, vertex_error(429, "RESOURCE_EXHAUSTED", "echo Bearer " + token)),
-        ["HTTP 429", "RESOURCE_EXHAUSTED"],
+        ["HTTP 429", "RESOURCE_EXHAUSTED", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "echo"],
-        ["echo"],
+        ["echo", "fyp-a05-jiance-standby"],
+        reason_count=4,
     )
     expect_failure(
         "a long vertex message is truncated in the log",
         status_reply(429, vertex_error(429, "RESOURCE_EXHAUSTED", "Quota " + ("q" * 120) + "TAILMARKER")),
-        ["Quota"],
+        ["Quota", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "Quota", "TAILMARKER"],
         ["TAILMARKER"],
+        reason_count=4,
     )
     expect_failure(
         "list-wrapped vertex error still logs the short status",
@@ -3133,9 +3484,10 @@ def _self_test() -> int:
                 ]
             ).encode("utf-8"),
         ),
-        ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded"],
+        ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "Quota"],
-        [],
+        ["fyp-a05-jiance-standby"],
+        reason_count=4,
     )
     expect_failure(
         "safety finishReason is logged and stays out of the public text",
@@ -3375,9 +3727,10 @@ def _self_test() -> int:
         expect_failure(
             "urllib HTTPError is logged from the judge step and kept out of the comment",
             via_real,
-            ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded"],
+            ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded", "位置=global", "位置=eu"],
             ["429", "RESOURCE_EXHAUSTED", "Quota", "short_comment"],
-            ["short_comment"],
+            ["short_comment", "fyp-a05-jiance-standby", "aiplatform.us.rep"],
+            reason_count=4,
         )
         urllib.request.urlopen = open_net  # type: ignore[assignment]
         expect_failure(
@@ -3757,6 +4110,10 @@ def _self_test() -> int:
         and "Vertex 身份驗證失敗。檢查失敗關閉。" in production
         and "攞唔到 head SHA 或 base SHA。檢查失敗關閉。" in production
         and "global-aiplatform" not in production
+        and "aiplatform.us.rep" not in production
+        and "locations/us" not in production
+        and "eu-aiplatform" not in production
+        and VERTEX_EU_HOST in production
         and "secretmanager" not in production.lower()
         and "parking-review-sa" not in production
         and "ACMRTUXB" not in production
