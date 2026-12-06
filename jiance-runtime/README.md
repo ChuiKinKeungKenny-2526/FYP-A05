@@ -51,7 +51,7 @@ python3 -m parking_review smoke
 狀態欄就係現況板已有標題「## 代碼已入、記憶未確認」。程式見到產品 pull request 合併入 `main`，而且嗰張唔係只改 `jiance檢測倉/` 嘅官方記憶 PR、官方記憶仍然未對齊，就可以用同一支 `GITHUB_STATUS_TOKEN` 只改呢一節，項目只可以係 `ALIGN-###`。
 
 - v1 嘅 `what` 固定為「只入咗 main、未上雲」。機械人唔會寫成已正式上雲。
-- 只記寫入器第一次出現喺產品 `main` 之後先合併嘅產品 pull request。登陸時間係 `jiance-runtime/src/parking_review/status_align.py` 喺 `main` 最早一次合併。`merged_at` 早於或等於呢個時間嘅，包括寫入器自己，都略過。14 日回望只補登陸之後嘅空窗，唔回望登陸之前嘅歷史。
+- 只記寫入器第一次出現喺產品 `main` 之後先合併嘅產品 pull request。登陸以 `jiance-runtime/src/parking_review/status_align.py` 喺 `main` 最早一次合併入 main 嘅 pull request 為準：用佢嘅 `merged_at` 做截止，並按編號略過呢張登陸 PR。`merged_at` 早於或等於截止時間嘅都略過。查唔到所屬 pull request 就當未見登陸，嗰個週期完全唔寫。14 日回望只補登陸之後嘅空窗，唔回望登陸之前嘅歷史。
 - 標記係 `<!-- status-align-board -->`，同待確認嘅 `<!-- status-pending-board -->` 分開。同時只維持一張寫入器 pull request。
 - 純測試、改動清單入面有官方記憶檔、或者讀唔到官方記憶，都保守唔寫。官方記憶專用 PR 唔觸發。
 - 只改 ALIGN 一節。待確認、Demo、試行中、已知差距、開放問題、理想／未做、已拍板檔、精煉包戳都唔摸。寫入前跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`。

@@ -813,7 +813,10 @@ class AlignSyncTests(unittest.TestCase):
             raise AssertionError(url)
 
         found = sa.resolve_writer_landing(DEFAULT_JIANCE_REPO, fetch)
-        self.assertEqual(found, landing)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.merged_at, landing)
+        self.assertEqual(found.number, 50)
         self.assertTrue(any(url.endswith(f"/commits/{oldest}/pulls") for url in asked))
 
         fake = FakeGitHub(FIXTURE)
@@ -863,10 +866,111 @@ class AlignSyncTests(unittest.TestCase):
                 raise RuntimeError("pulls unavailable")
             raise AssertionError(url)
 
-        self.assertEqual(
-            sa.resolve_writer_landing(DEFAULT_JIANCE_REPO, commit_time_only),
-            landing,
+        self.assertIsNone(sa.resolve_writer_landing(DEFAULT_JIANCE_REPO, commit_time_only))
+        failed_cycle = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=commit_time_only,
+            memory_text=MEMORY,
+            transport=FakeGitHub(FIXTURE),
+            schema_check=_ok_schema,
+            now=now,
         )
+        self.assertEqual(len(failed_cycle), 1)
+        self.assertFalse(failed_cycle[0].wrote)
+        self.assertIn("未見寫入器登陸", failed_cycle[0].reason)
+        self.assertFalse(failed_cycle[0].confirmed)
+
+        def empty_pulls(url: str):
+            if "/commits?" in url:
+                return [
+                    {
+                        "sha": oldest,
+                        "commit": {"committer": {"date": "2026-12-10T12:00:00Z"}},
+                    }
+                ]
+            if url.endswith("/pulls"):
+                return []
+            raise AssertionError(url)
+
+        self.assertIsNone(sa.resolve_writer_landing(DEFAULT_JIANCE_REPO, empty_pulls))
+        empty_cycle = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=empty_pulls,
+            memory_text=MEMORY,
+            transport=FakeGitHub(FIXTURE),
+            schema_check=_ok_schema,
+            now=now,
+        )
+        self.assertEqual(len(empty_cycle), 1)
+        self.assertFalse(empty_cycle[0].wrote)
+        self.assertIn("未見寫入器登陸", empty_cycle[0].reason)
+
+        def not_a_list(url: str):
+            if "/commits?" in url:
+                return [{"sha": oldest, "commit": {"committer": {"date": "2026-12-10T12:00:00Z"}}}]
+            if url.endswith("/pulls"):
+                return {"message": "not a list"}
+            raise AssertionError(url)
+
+        self.assertIsNone(sa.resolve_writer_landing(DEFAULT_JIANCE_REPO, not_a_list))
+        not_list_cycle = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=not_a_list,
+            memory_text=MEMORY,
+            transport=FakeGitHub(FIXTURE),
+            schema_check=_ok_schema,
+            now=now,
+        )
+        self.assertEqual(len(not_list_cycle), 1)
+        self.assertFalse(not_list_cycle[0].wrote)
+        self.assertIn("未見寫入器登陸", not_list_cycle[0].reason)
+
+    def test_skips_landing_pr_by_number_when_merge_is_one_second_later(self) -> None:
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        landing = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+        writer_at = landing + timedelta(seconds=1)
+        catalog = {
+            50: (sa.ALIGN_SOURCE_PATH, writer_at.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            60: ("lib/app.dart", "2026-12-11T00:00:00Z"),
+        }
+        fake = FakeGitHub(FIXTURE)
+
+        def fetch(url: str):
+            if "/files?" in url:
+                number = int(url.split("/pulls/", 1)[1].split("/", 1)[0])
+                return [{"filename": catalog[number][0]}]
+            if "state=closed" in url:
+                return [
+                    {
+                        "number": number,
+                        "title": f"PR {number}",
+                        "html_url": f"https://github.com/{DEFAULT_JIANCE_REPO}/pull/{number}",
+                        "merged": True,
+                        "merged_at": when,
+                        "base": {"ref": "main"},
+                    }
+                    for number, (_path, when) in catalog.items()
+                ]
+            raise AssertionError(url)
+
+        outcomes = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=fetch,
+            memory_text=MEMORY,
+            transport=fake,
+            schema_check=_ok_schema,
+            now=now,
+            landing_at=landing,
+            landing_pr=50,
+        )
+        wrote = [item for item in outcomes if item.wrote]
+        self.assertEqual(len(wrote), 1)
+        branch = next(pr["head"]["ref"] for pr in fake.prs if sa.MARKER in pr["body"])
+        board = fake.files[branch]
+        self.assertIn("align-pr:60", board)
+        self.assertNotIn("align-pr:50", board)
+        self.assertEqual(_align_whats(board), [sa.ALIGN_WHAT])
+        self.assertNotIn("已正式上雲", "\n".join(_align_fences(board)))
 
 
 class OfficialSchemaTests(unittest.TestCase):
