@@ -65,6 +65,10 @@ HEAD_SUPPLEMENT_CAP = 160_000
 # GitHub rejects an issue comment longer than 65536 characters. Stay at
 # 65000 so the visibility line is not sliced off and the post is not rejected.
 GITHUB_COMMENT_BUDGET = 65000
+# One Unicode scalar is at most 4 UTF-8 bytes. The head-file budget is a
+# character count. This factor only skips reading a blob that cannot fit
+# that count. Whether the text is kept is decided after decoding.
+UTF8_MAX_BYTES_PER_CHAR = 4
 VISIBILITY_MARK = "[審查可見性] "
 _LINE_RESERVE = 1800
 _PATH_LIST_LIMIT = 1200
@@ -1553,14 +1557,20 @@ class LiveGit:
             raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
         return norm_sha(merge_base), name.stdout, unified.stdout.decode("utf-8", "replace")
 
-    def show_head_text(self, sha: str, path: str, *, max_bytes: int) -> HeadFile:
-        """Read one complete blob at sha. Oversized blobs are not loaded."""
+    def show_head_text(self, sha: str, path: str, *, max_chars: int) -> HeadFile:
+        """Read one complete text blob if it fits max_chars characters.
+
+        max_chars is the same character budget the prompt uses. The size
+        probe only skips a blob larger than max_chars * 4 bytes. After
+        decoding, the character length decides. A blob that does not fit
+        is not returned in part.
+        """
         if (
             not valid_sha(sha)
             or not _safe_blob_path(path)
-            or not isinstance(max_bytes, int)
-            or isinstance(max_bytes, bool)
-            or max_bytes < 0
+            or not isinstance(max_chars, int)
+            or isinstance(max_chars, bool)
+            or max_chars < 0
         ):
             return HeadFile("missing", "")
         spec = norm_sha(sha) + ":" + path
@@ -1570,14 +1580,17 @@ class LiveGit:
         raw_size = sized.stdout.strip()
         if not raw_size.isdigit():
             return HeadFile("missing", "")
-        if int(raw_size) > max_bytes:
+        if int(raw_size) > max_chars * UTF8_MAX_BYTES_PER_CHAR:
             return HeadFile("too_big", "")
         blob = self._run(["cat-file", "blob", spec])
         if blob.returncode != 0:
             return HeadFile("missing", "")
         if b"\x00" in blob.stdout:
             return HeadFile("binary", "")
-        return HeadFile("text", blob.stdout.decode("utf-8", "replace"))
+        text = blob.stdout.decode("utf-8", "replace")
+        if len(text) > max_chars:
+            return HeadFile("too_big", "")
+        return HeadFile("text", text)
 
 
 def _safe_blob_path(path: str) -> bool:
@@ -1739,11 +1752,11 @@ def run_gate(event: dict[str, Any], api: Any, git: Any, *, details_url: str = ""
         if isinstance(diff, str) and len(diff) > DIFF_CAP:
             head_sha = resolved.head_sha
 
-            def head_text(path: str, max_bytes: int, _sha: str = head_sha, _git: Any = git) -> HeadFile:
+            def head_text(path: str, max_chars: int, _sha: str = head_sha, _git: Any = git) -> HeadFile:
                 show = getattr(_git, "show_head_text", None)
                 if show is None:
                     return HeadFile("missing", "")
-                found = show(_sha, path, max_bytes=max_bytes)
+                found = show(_sha, path, max_chars=max_chars)
                 if not isinstance(found, HeadFile):
                     return HeadFile("missing", "")
                 return found
@@ -2127,11 +2140,17 @@ def _self_test() -> int:
                 raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
             return self.diffs[key]
 
-        def show_head_text(self, sha: str, path: str, *, max_bytes: int) -> HeadFile:
+        def show_head_text(self, sha: str, path: str, *, max_chars: int) -> HeadFile:
             blob = self.head_files.get((sha, path))
             if blob is None:
                 return HeadFile("missing", "")
-            if blob.status == "text" and len(blob.text.encode("utf-8")) > max_bytes:
+            if blob.status != "text":
+                return blob
+            if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 0:
+                return HeadFile("missing", "")
+            if len(blob.text.encode("utf-8")) > max_chars * UTF8_MAX_BYTES_PER_CHAR:
+                return HeadFile("too_big", "")
+            if len(blob.text) > max_chars:
                 return HeadFile("too_big", "")
             return blob
 
@@ -2409,7 +2428,7 @@ def _self_test() -> int:
     short_hunk = review_hunk("a.txt", "hello")
     short_calls: list[str] = []
 
-    def short_reader(path: str, max_bytes: int) -> HeadFile:
+    def short_reader(path: str, max_chars: int) -> HeadFile:
         short_calls.append(path)
         return HeadFile("text", "SHOULD-NOT-APPEAR")
 
@@ -2475,7 +2494,7 @@ def _self_test() -> int:
     wide_diff = keep_hunk + cut_hunk + later_hunk
     asked: list[str] = []
 
-    def wide_reader(path: str, max_bytes: int) -> HeadFile:
+    def wide_reader(path: str, max_chars: int) -> HeadFile:
         asked.append(path)
         bodies = {"cut.txt": "CUT-HEAD-COMPLETE", "later.txt": "LATER-HEAD-COMPLETE", "keep.txt": "KEEP-SHOULD-NOT-APPEAR"}
         return HeadFile("text", bodies[path])
@@ -2512,9 +2531,35 @@ def _self_test() -> int:
         and len(wide_outcome.comment) <= GITHUB_COMMENT_BUDGET,
     )
 
+    zh_body = "測" * 60000
+    zh_keep = review_hunk("keep.txt", "k")
+    zh_cut = review_hunk("zh.txt", "b" * (DIFF_CAP - len(zh_keep) + 20))
+    zh_diff = zh_keep + zh_cut
+    zh_git = FakeGit()
+    zh_git.head_files[(head, "zh.txt")] = HeadFile("text", zh_body)
+    zh_git.head_files[(head, "keep.txt")] = HeadFile("text", "KEEP-ZH")
+    zh_budgets: list[int] = []
+
+    def zh_reader(path: str, max_chars: int) -> HeadFile:
+        zh_budgets.append(max_chars)
+        return zh_git.show_head_text(head, path, max_chars=max_chars)
+
+    zh_text, zh_note = assemble_review_diff(zh_diff, zh_reader)
+    check(
+        "chinese head text within the character budget is kept when its bytes exceed that budget",
+        len(zh_diff) > DIFF_CAP
+        and zh_budgets
+        and len(zh_body) <= zh_budgets[0]
+        and len(zh_body.encode("utf-8")) > zh_budgets[0]
+        and zh_body in zh_text
+        and "KEEP-ZH" not in zh_text
+        and "已補上" in zh_note
+        and "仍然看不全" not in zh_note,
+    )
+
     sentinel = "BEGIN" + ("Q" * (HEAD_SUPPLEMENT_CAP + 50)) + "END"
 
-    def oversized_reader(path: str, max_bytes: int) -> HeadFile:
+    def oversized_reader(path: str, max_chars: int) -> HeadFile:
         if path == "cut.txt":
             return HeadFile("text", sentinel)
         if path == "later.txt":
@@ -2541,7 +2586,7 @@ def _self_test() -> int:
         and len(over_outcome.comment) < 65536,
     )
 
-    def missing_reader(path: str, max_bytes: int) -> HeadFile:
+    def missing_reader(path: str, max_chars: int) -> HeadFile:
         return HeadFile("missing", "")
 
     missing_text, missing_note = assemble_review_diff(wide_diff, missing_reader)
@@ -2552,7 +2597,7 @@ def _self_test() -> int:
         and "已補上被裁斬檔案喺 head 嘅完整內容。" not in missing_note,
     )
 
-    def binary_reader(path: str, max_bytes: int) -> HeadFile:
+    def binary_reader(path: str, max_chars: int) -> HeadFile:
         return HeadFile("binary", "SHOULD-NOT-PASTE")
 
     binary_text, binary_note = assemble_review_diff(wide_diff, binary_reader)
@@ -3772,16 +3817,25 @@ def _self_test() -> int:
         and live_changes[0].old_path == "ingestion.tf"
         and live_changes[0].path == "docs/moved.md",
     )
-    moved_blob = live.show_head_text(second, "docs/moved.md", max_bytes=100)
-    missing_blob = live.show_head_text(second, "missing.txt", max_bytes=100)
-    oversized_blob = live.show_head_text(second, "docs/moved.md", max_bytes=0)
+    moved_blob = live.show_head_text(second, "docs/moved.md", max_chars=100)
+    missing_blob = live.show_head_text(second, "missing.txt", max_chars=100)
+    oversized_blob = live.show_head_text(second, "docs/moved.md", max_chars=0)
     (Path(git_dir) / "bin.dat").write_bytes(b"a\0b")
     git_cmd("add", "bin.dat")
     git_cmd("commit", "-m", "bin")
     binary_sha = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=git_dir, check=True, capture_output=True, text=True
     ).stdout.strip()
-    binary_blob = live.show_head_text(binary_sha, "bin.dat", max_bytes=100)
+    binary_blob = live.show_head_text(binary_sha, "bin.dat", max_chars=100)
+    zh_live = "測" * 40
+    (Path(git_dir) / "zh.txt").write_text(zh_live, encoding="utf-8")
+    git_cmd("add", "zh.txt")
+    git_cmd("commit", "-m", "zh")
+    zh_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=git_dir, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    zh_fitted = live.show_head_text(zh_sha, "zh.txt", max_chars=len(zh_live))
+    zh_over = live.show_head_text(zh_sha, "zh.txt", max_chars=len(zh_live) - 1)
     check(
         "live git reads a complete head blob and does not return a partial or binary body",
         moved_blob.status == "text"
@@ -3792,6 +3846,14 @@ def _self_test() -> int:
         and oversized_blob.text == ""
         and binary_blob.status == "binary"
         and binary_blob.text == "",
+    )
+    check(
+        "live git keeps chinese text that fits in characters but not if that count were bytes",
+        len(zh_live.encode("utf-8")) > len(zh_live)
+        and zh_fitted.status == "text"
+        and zh_fitted.text == zh_live
+        and zh_over.status == "too_big"
+        and zh_over.text == "",
     )
     missing_sha = False
     try:
