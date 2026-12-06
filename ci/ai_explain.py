@@ -50,6 +50,7 @@ HEADINGS = {
 }
 NOT_REVIEWED = "未審查，因為 high-risk 未通過"
 MAXIMUM_RISK_LINE = "呢張原 pull request 唔可以合併。確認人會合併一個新版本。"
+REVIEW_UNAVAILABLE = "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
 BOT_LOGINS = frozenset({"github-actions[bot]", "github-actions"})
 STATE_VERSION = 1
 SHORT_LIMIT = 40
@@ -63,7 +64,10 @@ ARGON_TIMEOUT_S = 900
 _SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+_STATUS_TOKEN = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _KIND = frozenset({"added", "modified", "deleted", "typechange", "renamed", "copied"})
+_ERROR_BODY_CAP = 8192
+_ERROR_MESSAGE_CAP = 80
 
 Transport = Callable[[str, dict[str, Any], str, int], tuple[int, bytes]]
 
@@ -144,7 +148,7 @@ def vertex_url(project: str, location: str, model: str) -> str:
     if location != "global":
         raise FailClosed("只可以用 Project B Vertex global。檢查失敗關閉。")
     if model not in ALLOWED_MODELS:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     if _PROJECT.fullmatch(project) is None:
         raise FailClosed("Vertex 設定唔齊。檢查失敗關閉。")
     return (
@@ -156,28 +160,167 @@ def vertex_url(project: str, location: str, model: str) -> str:
     )
 
 
+def _log_model_failure(detail: str) -> None:
+    """Write one short diagnostic line to stderr.
+
+    Pull request comments, check titles, and FailClosed text stay on
+    REVIEW_UNAVAILABLE. This line is for the Actions log only.
+    """
+    cleaned = " ".join(detail.split())
+    lowered = cleaned.lower()
+    if (
+        not cleaned
+        or "bearer " in lowered
+        or "authorization" in lowered
+        or "ya29." in lowered
+        or "access_token" in lowered
+        or "token=" in lowered
+    ):
+        cleaned = "詳細內容已略去"
+    if len(cleaned) > 180:
+        cleaned = cleaned[:180]
+    sys.stderr.write("ai-explain: 模型呼叫 " + cleaned + "\n")
+    sys.stderr.flush()
+
+
+def _leaks_secret(text: str, secret: str) -> bool:
+    lowered = text.lower()
+    if (
+        "bearer " in lowered
+        or "authorization" in lowered
+        or "ya29." in lowered
+        or "access_token" in lowered
+        or "token=" in lowered
+    ):
+        return True
+    return bool(secret) and len(secret) >= 8 and secret in text
+
+
+def _safe_token(value: object) -> str:
+    if isinstance(value, str) and _STATUS_TOKEN.fullmatch(value) is not None:
+        return value
+    return ""
+
+
+def _http_status_label(status: object) -> str:
+    if isinstance(status, bool) or not isinstance(status, int):
+        return ""
+    if status < 100 or status > 599:
+        return ""
+    return "HTTP " + str(status)
+
+
+def _short_error_message(value: object, secret: str) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = " ".join(value.split())
+    if not cleaned or _leaks_secret(cleaned, secret):
+        return ""
+    if len(cleaned) > _ERROR_MESSAGE_CAP:
+        cleaned = cleaned[:_ERROR_MESSAGE_CAP]
+    if _leaks_secret(cleaned, secret):
+        return ""
+    return cleaned
+
+
+def _error_object(payload: object) -> dict[str, Any] | None:
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            return error
+        return None
+    if isinstance(payload, list) and len(payload) == 1 and isinstance(payload[0], dict):
+        error = payload[0].get("error")
+        if isinstance(error, dict):
+            return error
+    return None
+
+
+def _vertex_error_hint(raw: object, secret: str) -> str:
+    if not isinstance(raw, bytes) or not raw:
+        return ""
+    sample = raw[:_ERROR_BODY_CAP]
+    try:
+        payload = json.loads(sample.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return ""
+    error = _error_object(payload)
+    if error is None:
+        return ""
+    parts: list[str] = []
+    status = _safe_token(error.get("status"))
+    if status:
+        parts.append(status)
+    message = _short_error_message(error.get("message"), secret)
+    if message:
+        parts.append(message)
+    return " ".join(parts)
+
+
+def _log_http_failure(status: object, raw: object, secret: str) -> None:
+    label = _http_status_label(status)
+    if not label:
+        _log_model_failure("網路/URL 錯誤")
+        return
+    hint = _vertex_error_hint(raw, secret)
+    if hint:
+        _log_model_failure(label + " " + hint)
+        return
+    _log_model_failure(label)
+
+
+def _read_error_body(exc: urllib.error.HTTPError) -> bytes:
+    try:
+        raw = exc.read(_ERROR_BODY_CAP)
+    except Exception:
+        raw = b""
+    try:
+        exc.close()
+    except Exception:
+        pass
+    if not isinstance(raw, bytes):
+        return b""
+    return raw[:_ERROR_BODY_CAP]
+
+
+def _fail_model_call(detail: str) -> None:
+    _log_model_failure(detail)
+    raise FailClosed(REVIEW_UNAVAILABLE)
+
+
 def vertex_text(payload: object) -> str:
     if not isinstance(payload, dict):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        _fail_model_call("HTTP 200 回覆格式唔啱")
     candidates = payload.get("candidates") or []
     if not isinstance(candidates, list) or not candidates:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        feedback = payload.get("promptFeedback") if isinstance(payload, dict) else None
+        block = _safe_token(feedback.get("blockReason")) if isinstance(feedback, dict) else ""
+        if block:
+            _fail_model_call("HTTP 200 blockReason=" + block)
+        _fail_model_call("HTTP 200 空回覆")
     first = candidates[0]
     if not isinstance(first, dict):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
-    reason = first.get("finishReason") or ""
-    if reason in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        _fail_model_call("HTTP 200 回覆格式唔啱")
+    raw_reason = first.get("finishReason") or ""
+    reason = _safe_token(raw_reason)
+    if raw_reason in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"):
+        if reason:
+            _fail_model_call("HTTP 200 finishReason=" + reason)
+        _fail_model_call("HTTP 200 回覆格式唔啱")
     parts = ((first.get("content") or {}).get("parts")) or []
     if not isinstance(parts, list):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        if reason:
+            _fail_model_call("HTTP 200 finishReason=" + reason)
+        _fail_model_call("HTTP 200 回覆格式唔啱")
     texts: list[str] = []
     for part in parts:
         if isinstance(part, dict) and isinstance(part.get("text"), str):
             texts.append(part["text"])
     text = "".join(texts).strip()
     if not text:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        if reason:
+            _fail_model_call("HTTP 200 finishReason=" + reason + " 空回覆")
+        _fail_model_call("HTTP 200 空回覆")
     return text
 
 
@@ -210,21 +353,35 @@ class VertexClient:
             status, raw = self.transport(url, body, self.token, timeout)
         except FailClosed:
             raise
+        except urllib.error.HTTPError as exc:
+            code = exc.code if isinstance(exc.code, int) and not isinstance(exc.code, bool) else 0
+            _log_http_failure(code, _read_error_body(exc), self.token)
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
+        except urllib.error.URLError:
+            _log_model_failure("網路/URL 錯誤")
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
+        except OSError:
+            _log_model_failure("網路/URL 錯誤")
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
         except Exception:
-            raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
+            _log_model_failure("呼叫中斷")
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
         if status != 200:
-            raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+            observed = raw if isinstance(raw, bytes) else b""
+            _log_http_failure(status, observed, self.token)
+            raise FailClosed(REVIEW_UNAVAILABLE)
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
+            _log_model_failure("HTTP 200 解不到 JSON")
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
         return vertex_text(payload)
 
 
 def _vertex_transport(url: str, body: dict[str, Any], token: str, timeout: int) -> tuple[int, bytes]:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or parsed.hostname != VERTEX_HOST:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -240,10 +397,9 @@ def _vertex_transport(url: str, body: dict[str, Any], token: str, timeout: int) 
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read(2_000_000)
             return int(response.status), raw
-    except urllib.error.HTTPError:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
-    except urllib.error.URLError:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。") from None
+    except urllib.error.HTTPError as exc:
+        code = exc.code if isinstance(exc.code, int) and not isinstance(exc.code, bool) else 0
+        return code, _read_error_body(exc)
 
 
 def parse_hydrogen(raw: str) -> dict[str, str]:
@@ -256,28 +412,28 @@ def parse_hydrogen(raw: str) -> dict[str, str]:
             lines = lines[:-1]
         text = "\n".join(lines).strip()
     if text.count('"decision"') != 1:
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     try:
         value = json.loads(text)
     except json.JSONDecodeError:
         start = text.find("{")
         end = text.rfind("}")
         if start < 0 or end <= start:
-            raise FailClosed("模型輸出唔可以用。檢查失敗關閉。") from None
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
         try:
             value = json.loads(text[start : end + 1])
         except json.JSONDecodeError:
-            raise FailClosed("模型輸出唔可以用。檢查失敗關閉。") from None
+            raise FailClosed(REVIEW_UNAVAILABLE) from None
     if not isinstance(value, dict):
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     decision = value.get("decision")
     if decision not in DECISIONS:
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     short = value.get("short_comment", "")
     if short is None:
         short = ""
     if not isinstance(short, str):
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     return {"decision": decision, "short_comment": short}
 
 
@@ -300,7 +456,7 @@ def normalize_short(text: str) -> str | None:
 def finalize_decision(parsed: dict[str, str], hits: list[str]) -> tuple[str, str]:
     decision = parsed["decision"]
     if decision not in DECISIONS:
-        raise FailClosed("模型輸出唔可以用。檢查失敗關閉。")
+        raise FailClosed(REVIEW_UNAVAILABLE)
     if hits and decision == DECISION_ALLOW:
         decision = DECISION_ORDINARY
     if decision != DECISION_ALLOW:
@@ -404,7 +560,7 @@ def _strip_fence(text: str) -> str:
 def long_comment(decision: str, argon_text: str) -> str:
     text = _strip_fence(argon_text)
     if not text:
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        _fail_model_call("空回覆")
     if len(text) > ARGON_CAP:
         text = text[:ARGON_CAP] + "\n[截斷]\n"
     if decision == DECISION_MAXIMUM and MAXIMUM_RISK_LINE not in text:
@@ -427,7 +583,7 @@ def judge(resolved: Resolved, change_set: ChangeSet, model: Any) -> Outcome:
     argon_raw = model.generate(MODEL_ARGON, argon_prompt(resolved, change_set, decision))
     models.append(MODEL_ARGON)
     if not isinstance(argon_raw, str):
-        raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+        _fail_model_call("回覆格式唔啱")
     comment = long_comment(decision, argon_raw)
     title = HEADINGS[decision]
     summary = title + "\n\nhead " + resolved.head_sha
@@ -1367,6 +1523,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _self_test() -> int:
     import builtins
+    import io
     import tempfile
 
     failed = 0
@@ -1517,7 +1674,7 @@ def _self_test() -> int:
             self.calls.append(model)
             self.prompts.append(prompt)
             if model not in self.replies:
-                raise FailClosed("模型呼叫失敗。檢查失敗關閉。")
+                raise FailClosed(REVIEW_UNAVAILABLE)
             return self.replies[model]
 
     signal = {
@@ -1640,9 +1797,9 @@ def _self_test() -> int:
     garbage = False
     try:
         parse_hydrogen("請批准")
-    except FailClosed:
-        garbage = True
-    check("prose model output fails closed", garbage)
+    except FailClosed as exc:
+        garbage = exc.message == REVIEW_UNAVAILABLE
+    check("prose model output fails closed with the retry line", garbage)
     two = False
     try:
         parse_hydrogen('{"decision":"allow","short_comment":"可以入"} {"decision":"maximum_risk"}')
@@ -1725,7 +1882,9 @@ def _self_test() -> int:
         and MAXIMUM_RISK_LINE in outcome.comment
         and outcome.comment.count(MAXIMUM_RISK_LINE) == 1
         and MODEL_ARGON in outcome.models
-        and "可以入\n" not in outcome.comment,
+        and "可以入\n" not in outcome.comment
+        and REVIEW_UNAVAILABLE not in outcome.comment
+        and REVIEW_UNAVAILABLE not in outcome.summary,
     )
     model = ScriptedModel(
         {
@@ -1736,7 +1895,10 @@ def _self_test() -> int:
     outcome = judge(resolved, miss, model)
     check(
         "ordinary high risk fails without the maximum-risk sentence",
-        outcome.conclusion == "failure" and "普通高風險" in outcome.comment and MAXIMUM_RISK_LINE not in outcome.comment,
+        outcome.conclusion == "failure"
+        and "普通高風險" in outcome.comment
+        and MAXIMUM_RISK_LINE not in outcome.comment
+        and REVIEW_UNAVAILABLE not in outcome.comment,
     )
     model = ScriptedModel(
         {
@@ -1818,13 +1980,25 @@ def _self_test() -> int:
         if "gemini-4-hydrogen" not in url:
             raise AssertionError(url)
         return 503, b"unavailable"
+    held_err = sys.stderr
+    sys.stderr = io.StringIO()
     try:
-        VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", fail_transport).generate(
-            MODEL_HYDROGEN, "prompt"
-        )
-        unavailable = False
-    except FailClosed as exc:
-        unavailable = "失敗關閉" in exc.message and "test-token" not in exc.message
+        try:
+            VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", fail_transport).generate(
+                MODEL_HYDROGEN, "prompt"
+            )
+            unavailable = False
+        except FailClosed as exc:
+            unavailable = (
+                exc.message == REVIEW_UNAVAILABLE
+                and "\u6435" in exc.message
+                and "\u6436" not in exc.message
+                and "\u63c4" not in exc.message
+                and "test-token" not in exc.message
+                and "503" not in exc.message
+            )
+    finally:
+        sys.stderr = held_err
     check("vertex failure does not fall back to another model", unavailable and called["n"] == 1)
 
     called["n"] = 0
@@ -1838,28 +2012,431 @@ def _self_test() -> int:
         VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", unused_transport).generate(
             "not-a-model", "prompt"
         )
-    except FailClosed:
-        rejected = True
+    except FailClosed as exc:
+        rejected = exc.message == REVIEW_UNAVAILABLE
     regional = False
     try:
         VertexClient("fyp-a05-jiance-review", "us-central1", "test-token-value-not-logged", unused_transport).generate(
             MODEL_HYDROGEN, "prompt"
         )
     except FailClosed as exc:
-        regional = "global" in exc.message
+        regional = exc.message == "只可以用 Project B Vertex global。檢查失敗關閉。"
     check("unnamed model and non-global location make no request", rejected and regional and called["n"] == 0)
 
     def leaking_transport(*_args: object) -> tuple[int, bytes]:
         raise urllib.error.URLError("timed out token=test-token-value-not-logged")
 
     hidden = False
+    held_err = sys.stderr
+    sys.stderr = io.StringIO()
     try:
-        VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", leaking_transport).generate(
-            MODEL_HYDROGEN, "prompt"
-        )
-    except FailClosed as exc:
-        hidden = "test-token" not in exc.message
+        try:
+            VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", leaking_transport).generate(
+                MODEL_HYDROGEN, "prompt"
+            )
+        except FailClosed as exc:
+            hidden = (
+                exc.message == REVIEW_UNAVAILABLE
+                and "test-token" not in exc.message
+                and "URLError" not in exc.message
+                and "網路" not in exc.message
+            )
+    finally:
+        sys.stderr = held_err
     check("transport errors do not echo the token", hidden)
+
+    token = "test-token-value-not-logged"
+    prompt = "PROMPT_NOT_FOR_LOGS"
+    public_sentence = REVIEW_UNAVAILABLE
+
+    def capture_stdio(fn):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        old_out, old_err = sys.stdout, sys.stderr
+        sys.stdout = stdout
+        sys.stderr = stderr
+        caught = None
+        value = None
+        try:
+            value = fn()
+        except Exception as exc:
+            caught = exc
+        finally:
+            sys.stdout = old_out
+            sys.stderr = old_err
+        return value, stdout.getvalue(), stderr.getvalue(), caught
+
+    def review_state() -> dict[str, Any]:
+        return {
+            "version": 1,
+            "number": 7,
+            "head_sha": head,
+            "base_sha": base,
+            "title": "t",
+            "body": "",
+            "merge_base": merge,
+            "changes": [{"kind": "modified", "path": "lib/a.dart", "old_path": None}],
+            "diff": "diff",
+            "check_run_id": None,
+        }
+
+    def vertex_error(code: int, status: str, message: str) -> bytes:
+        return json.dumps(
+            {
+                "error": {
+                    "code": code,
+                    "status": status,
+                    "message": message,
+                    "details": [
+                        {
+                            "dump": "RAW_BODY_MARKER",
+                            "prompt": prompt,
+                            "authorization": "Bearer " + token,
+                        }
+                    ],
+                }
+            }
+        ).encode("utf-8")
+
+    def exercise(transport: Transport) -> dict[str, Any]:
+        client = VertexClient("fyp-a05-jiance-review", "global", token, transport)
+        _value, gen_out, gen_err, caught = capture_stdio(lambda: client.generate(MODEL_HYDROGEN, prompt))
+        api = FakeApi()
+        fresh = VertexClient("fyp-a05-jiance-review", "global", token, transport)
+        code, review_out, review_err, review_exc = capture_stdio(
+            lambda: run_review(review_state(), api, fresh, details_url="https://example.test/run")
+        )
+        output = (api.checks[-1].get("output") or {}) if api.checks else {}
+        return {
+            "caught": caught,
+            "gen_out": gen_out,
+            "gen_err": gen_err,
+            "code": code,
+            "review_out": review_out,
+            "review_err": review_err,
+            "review_exc": review_exc,
+            "comment": api.comments[-1]["body"] if api.comments else "",
+            "summary": output.get("summary") or "",
+            "title": output.get("title") or "",
+            "conclusion": api.checks[-1].get("conclusion") if api.checks else "",
+        }
+
+    def expect_failure(name: str, transport: Transport, needs: list[str], hidden_public: list[str], hidden_log: list[str]) -> None:
+        result = exercise(transport)
+        secrets = [
+            token,
+            prompt,
+            "Bearer",
+            "Authorization",
+            "HTTPError",
+            "URLError",
+            "generateContent",
+            "RAW_BODY_MARKER",
+        ]
+        log = result["gen_err"] + result["review_err"]
+        public = "\n".join(
+            [
+                result["caught"].message if isinstance(result["caught"], FailClosed) else "",
+                result["gen_out"],
+                result["review_out"],
+                result["comment"],
+                result["summary"],
+                result["title"],
+            ]
+        )
+        log_lines = [line for line in log.splitlines() if line]
+        ok = (
+            isinstance(result["caught"], FailClosed)
+            and result["caught"].message == public_sentence
+            and result["caught"].message == REVIEW_UNAVAILABLE
+            and "\u6435" in result["caught"].message
+            and "\u6436" not in result["caught"].message
+            and "\u63c4" not in result["caught"].message
+            and "模型呼叫失敗。檢查失敗關閉。" not in public
+            and "模型輸出唔可以用。檢查失敗關閉。" not in public
+            and result["review_exc"] is None
+            and result["code"] == 1
+            and result["conclusion"] == "failure"
+            and result["title"] == "失敗關閉"
+            and result["comment"] == MARKER + "\n" + public_sentence + "\n"
+            and result["summary"] == public_sentence + "\n\nhead " + head
+            and result["review_out"] == public_sentence + "\n"
+            and result["gen_out"] == ""
+            and len(log_lines) == 2
+            and all(line.startswith("ai-explain: 模型呼叫 ") for line in log_lines)
+            and all(len(line) <= 200 for line in log_lines)
+            and all(item in result["gen_err"] and item in result["review_err"] for item in needs)
+            and all(item not in log for item in hidden_log + secrets)
+            and all(item not in public for item in hidden_public + secrets + ["ai-explain: 模型呼叫"])
+        )
+        if not ok:
+            print("debug", name)
+            print("gen_err", result["gen_err"])
+            print("review_err", result["review_err"])
+            print("review_out", repr(result["review_out"]))
+            print("comment", repr(result["comment"]))
+            print("summary", repr(result["summary"]))
+            print("title", result["title"], "conclusion", result["conclusion"], "code", result["code"])
+            print("caught", getattr(result["caught"], "message", result["caught"]))
+            print("review_exc", result["review_exc"])
+        check(name, ok)
+
+    def reply(payload: dict[str, Any]) -> Transport:
+        raw = json.dumps(payload).encode("utf-8")
+
+        def transport(_url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+            return 200, raw
+
+        return transport
+
+    def status_reply(code: int, raw: bytes) -> Transport:
+        def transport(_url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+            return code, raw
+
+        return transport
+
+    check(
+        "public model-call failure sentence is the retry line",
+        public_sentence
+        == "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
+        and public_sentence == REVIEW_UNAVAILABLE
+        and "\u6435" in public_sentence
+        and "\u6436" not in public_sentence
+        and "\u63c4" not in public_sentence
+        and ord("搵") == 0x6435,
+    )
+
+    blank_log = ""
+    blank = False
+    held_err = sys.stderr
+    sys.stderr = io.StringIO()
+    try:
+        try:
+            vertex_text({"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "   "}]}}]})
+        except FailClosed as exc:
+            blank = exc.message == REVIEW_UNAVAILABLE and "STOP" not in exc.message and "空回覆" not in exc.message
+            blank_log = sys.stderr.getvalue()
+    finally:
+        sys.stderr = held_err
+    blocked_log = ""
+    blocked = False
+    held_err = sys.stderr
+    sys.stderr = io.StringIO()
+    try:
+        try:
+            vertex_text({"candidates": [{"finishReason": "SAFETY", "content": {"parts": [{"text": "有字"}]}}]})
+        except FailClosed as exc:
+            blocked = exc.message == REVIEW_UNAVAILABLE and "SAFETY" not in exc.message
+            blocked_log = sys.stderr.getvalue()
+    finally:
+        sys.stderr = held_err
+    empty_log = ""
+    empty_long = False
+    held_err = sys.stderr
+    sys.stderr = io.StringIO()
+    try:
+        try:
+            long_comment(DECISION_ORDINARY, "   ")
+        except FailClosed as exc:
+            empty_long = exc.message == REVIEW_UNAVAILABLE and "空回覆" not in exc.message
+            empty_log = sys.stderr.getvalue()
+    finally:
+        sys.stderr = held_err
+    check(
+        "unusable model output fails closed with the retry line and logs the reason",
+        blank
+        and blocked
+        and empty_long
+        and "HTTP 200 finishReason=STOP" in blank_log
+        and "空回覆" in blank_log
+        and "finishReason=SAFETY" in blocked_log
+        and "空回覆" in empty_log
+        and REVIEW_UNAVAILABLE not in blank_log
+        and REVIEW_UNAVAILABLE not in blocked_log
+        and REVIEW_UNAVAILABLE not in empty_log,
+    )
+    expect_failure(
+        "judge log shows HTTP 429 and the vertex status, public text does not",
+        status_reply(429, vertex_error(429, "RESOURCE_EXHAUSTED", "Quota exceeded")),
+        ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded"],
+        ["429", "RESOURCE_EXHAUSTED", "Quota"],
+        [],
+    )
+    expect_failure(
+        "judge log reports whatever HTTP status came back",
+        status_reply(403, vertex_error(403, "PERMISSION_DENIED", "Permission denied")),
+        ["HTTP 403", "PERMISSION_DENIED"],
+        ["403", "PERMISSION_DENIED", "Permission"],
+        [],
+    )
+    expect_failure(
+        "non-json HTTP error logs the status only",
+        status_reply(503, b"unavailable RAW503BODY " + (b"z" * 3000)),
+        ["HTTP 503"],
+        ["503", "unavailable", "RAW503"],
+        ["unavailable", "RAW503", "zzzz"],
+    )
+    expect_failure(
+        "a token inside the vertex message is not logged",
+        status_reply(429, vertex_error(429, "RESOURCE_EXHAUSTED", "echo Bearer " + token)),
+        ["HTTP 429", "RESOURCE_EXHAUSTED"],
+        ["429", "RESOURCE_EXHAUSTED", "echo"],
+        ["echo"],
+    )
+    expect_failure(
+        "a long vertex message is truncated in the log",
+        status_reply(429, vertex_error(429, "RESOURCE_EXHAUSTED", "Quota " + ("q" * 120) + "TAILMARKER")),
+        ["Quota"],
+        ["429", "RESOURCE_EXHAUSTED", "Quota", "TAILMARKER"],
+        ["TAILMARKER"],
+    )
+    expect_failure(
+        "list-wrapped vertex error still logs the short status",
+        status_reply(
+            429,
+            json.dumps(
+                [
+                    {
+                        "error": {
+                            "status": "RESOURCE_EXHAUSTED",
+                            "message": "Quota exceeded",
+                            "details": [{"dump": "RAW_BODY_MARKER"}],
+                        }
+                    }
+                ]
+            ).encode("utf-8"),
+        ),
+        ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded"],
+        ["429", "RESOURCE_EXHAUSTED", "Quota"],
+        [],
+    )
+    expect_failure(
+        "safety finishReason is logged and stays out of the public text",
+        reply(
+            {
+                "candidates": [
+                    {"finishReason": "SAFETY", "content": {"parts": [{"text": "CANDIDATE_TEXT_NOT_FOR_LOG"}]}}
+                ]
+            }
+        ),
+        ["HTTP 200", "finishReason=SAFETY"],
+        ["SAFETY", "finishReason", "CANDIDATE_TEXT_NOT_FOR_LOG", "HTTP 200"],
+        ["CANDIDATE_TEXT_NOT_FOR_LOG"],
+    )
+    expect_failure(
+        "empty max-tokens reply logs the finishReason",
+        reply({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "   "}]}}]}),
+        ["finishReason=MAX_TOKENS", "空回覆"],
+        ["MAX_TOKENS", "空回覆", "finishReason"],
+        [],
+    )
+    expect_failure(
+        "empty candidates log an empty reply and no invented status",
+        reply({"candidates": []}),
+        ["HTTP 200", "空回覆"],
+        ["空回覆", "HTTP 200"],
+        ["finishReason", "HTTP 4", "HTTP 5"],
+    )
+    expect_failure(
+        "blocked prompt logs blockReason without the ratings",
+        reply(
+            {
+                "promptFeedback": {"blockReason": "SAFETY", "safetyRatings": [{"note": "RATING_NOTE"}]},
+                "candidates": [],
+            }
+        ),
+        ["blockReason=SAFETY"],
+        ["SAFETY", "blockReason", "RATING_NOTE"],
+        ["RATING_NOTE"],
+    )
+    expect_failure(
+        "unreadable HTTP 200 logs that JSON could not be read",
+        status_reply(200, b"<html>RAW_PAGE_NOT_FOR_LOG token=" + token.encode("utf-8") + b"</html>"),
+        ["解不到 JSON"],
+        ["解不到", "RAW_PAGE", "html"],
+        ["RAW_PAGE", "html"],
+    )
+
+    def net_transport(_url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        raise urllib.error.URLError("timed out token=%s NET_DETAIL" % token)
+
+    expect_failure(
+        "network errors log a URL error and do not invent an HTTP status",
+        net_transport,
+        ["網路/URL 錯誤"],
+        ["網路", "URL", "NET_DETAIL", "HTTP"],
+        ["HTTP", "NET_DETAIL"],
+    )
+
+    def crash_transport(_url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        raise RuntimeError("token=%s RUNTIME_DETAIL" % token)
+
+    expect_failure(
+        "unexpected transport errors do not echo the exception",
+        crash_transport,
+        ["呼叫中斷"],
+        ["呼叫中斷", "RUNTIME_DETAIL", "RuntimeError"],
+        ["RUNTIME_DETAIL", "RuntimeError"],
+    )
+
+    def partial_transport(_url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        payload = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "partial ok"}]}}]}
+        return 200, json.dumps(payload).encode("utf-8")
+
+    partial_value, partial_out, partial_err, partial_caught = capture_stdio(
+        lambda: VertexClient("fyp-a05-jiance-review", "global", token, partial_transport).generate(
+            MODEL_HYDROGEN, prompt
+        )
+    )
+    check(
+        "max tokens with text is still returned",
+        partial_caught is None and partial_value == "partial ok" and partial_err == "" and partial_out == "",
+    )
+
+    saw = {"auth": "", "data": b""}
+
+    def open_429(request: urllib.request.Request, timeout: int = 60) -> tuple[int, bytes]:
+        saw["auth"] = request.get_header("Authorization") or ""
+        data = request.data or b""
+        saw["data"] = data if isinstance(data, bytes) else b""
+        raise urllib.error.HTTPError(
+            request.full_url,
+            429,
+            "Too Many Requests",
+            None,
+            io.BytesIO(vertex_error(429, "RESOURCE_EXHAUSTED", "Quota exceeded")),
+        )
+
+    def open_net(request: urllib.request.Request, timeout: int = 60) -> tuple[int, bytes]:
+        raise urllib.error.URLError("timed out token=%s NET_DETAIL" % token)
+
+    def via_real(url: str, body: dict[str, Any], tok: str, timeout: int) -> tuple[int, bytes]:
+        return _vertex_transport(url, body, tok, timeout)
+
+    previous_open = urllib.request.urlopen
+    try:
+        urllib.request.urlopen = open_429  # type: ignore[assignment]
+        expect_failure(
+            "urllib HTTPError is logged from the judge step and kept out of the comment",
+            via_real,
+            ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded"],
+            ["429", "RESOURCE_EXHAUSTED", "Quota", "short_comment"],
+            ["short_comment"],
+        )
+        urllib.request.urlopen = open_net  # type: ignore[assignment]
+        expect_failure(
+            "urllib URLError stays a network error in the judge log",
+            via_real,
+            ["網路/URL 錯誤"],
+            ["網路", "URL", "NET_DETAIL", "HTTP"],
+            ["HTTP", "NET_DETAIL"],
+        )
+    finally:
+        urllib.request.urlopen = previous_open  # type: ignore[assignment]
+    check(
+        "the access token was on the request and not required in the log",
+        saw["auth"] == "Bearer " + token and b"short_comment" in saw["data"] and token.encode("utf-8") not in saw["data"],
+    )
 
     saved_env = {
         key: os.environ.get(key)
@@ -1883,14 +2460,14 @@ def _self_test() -> int:
         try:
             VertexClient.from_env()
         except FailClosed as exc:
-            missing_token = "Vertex" in exc.message and "steal" not in exc.message
+            missing_token = exc.message == "Vertex 設定唔齊。檢查失敗關閉。" and "steal" not in exc.message
         os.environ["VERTEX_ACCESS_TOKEN"] = "test-token-value-not-logged"
         os.environ["PROJECT_B_VERTEX_LOCATION"] = "asia-east2"
         bad_location = False
         try:
             VertexClient.from_env()
         except FailClosed as exc:
-            bad_location = "global" in exc.message
+            bad_location = exc.message == "只可以用 Project B Vertex global。檢查失敗關閉。"
     finally:
         for key, value in saved_env.items():
             if value is None:
@@ -2046,7 +2623,9 @@ def _self_test() -> int:
         "auth failure fails the check and does not call a model",
         code == 1
         and auth_api.checks[-1]["conclusion"] == "failure"
-        and "Vertex" in auth_api.checks[-1]["output"]["summary"]
+        and auth_api.checks[-1]["output"]["summary"].startswith("Vertex 身份驗證失敗。檢查失敗關閉。")
+        and REVIEW_UNAVAILABLE not in auth_api.checks[-1]["output"]["summary"]
+        and REVIEW_UNAVAILABLE not in auth_api.comments[-1]["body"]
         and auth_api.checks[-1]["head_sha"] == head
         and auth_api.comments[-1]["body"].count("\n") <= 2,
     )
@@ -2055,7 +2634,14 @@ def _self_test() -> int:
     code = run_review(state, auth_api, bad_model, details_url="https://example.test/run")
     check(
         "unparsed review fails closed",
-        code == 1 and bad_model.calls == [MODEL_HYDROGEN] and auth_api.checks[-1]["conclusion"] == "failure",
+        code == 1
+        and bad_model.calls == [MODEL_HYDROGEN]
+        and auth_api.checks[-1]["conclusion"] == "failure"
+        and auth_api.checks[-1]["status"] == "completed"
+        and auth_api.checks[-1]["output"]["summary"].startswith(REVIEW_UNAVAILABLE)
+        and auth_api.comments[-1]["body"] == MARKER + "\n" + REVIEW_UNAVAILABLE + "\n"
+        and "\u6435" in auth_api.comments[-1]["body"]
+        and "\u6436" not in auth_api.comments[-1]["body"],
     )
 
     allow_model = ScriptedModel({MODEL_HYDROGEN: '{"decision":"allow","short_comment":"可以入"}'})
@@ -2169,6 +2755,13 @@ def _self_test() -> int:
         "source uses the two model ids and traditional wording",
         model_ids == {MODEL_HYDROGEN, MODEL_ARGON}
         and "aiplatform.googleapis.com" in production
+        and REVIEW_UNAVAILABLE in production
+        and "模型呼叫失敗。檢查失敗關閉。" not in production
+        and "模型輸出唔可以用。檢查失敗關閉。" not in production
+        and "只可以用 Project B Vertex global。檢查失敗關閉。" in production
+        and "Vertex 設定唔齊。檢查失敗關閉。" in production
+        and "Vertex 身份驗證失敗。檢查失敗關閉。" in production
+        and "攞唔到 head SHA 或 base SHA。檢查失敗關閉。" in production
         and "global-aiplatform" not in production
         and "secretmanager" not in production.lower()
         and "parking-review-sa" not in production
