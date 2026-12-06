@@ -30,7 +30,7 @@
 | 短通知 | #檢查通知放短通知，包括討論串已經寫低模型補充，唔自動貼 CI 結果。#待確認通知係真風險等官方確認時通知指定確認人。唔喺通知頻道開長討論 |
 | 路徑高風險篩查 | 改到 Terraform、密鑰、攝取、正式 Cloud Run、API 相關路徑，強制標高風險 |
 
-機械人 Git 權限必須好窄（**窄路；現況板「待確認」寫入已上線；狀態欄及精煉包版本戳寫入尚未上線，唔好寫成而家已經會自動合併改板**）：監測／第一線機械人可以喺符合條件時，開或更新一張只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改 `MASTER_DESIGN.md`、`EDGE_CASES.md`、`DECISIONS.md` 已拍板正文，亦唔可以改現況板其他節或其他已拍板設計。狀態欄寫入尚未上線。精煉包硬規則同版本戳而家仍然唔可以由機械人寫入。觸發只限第一線回覆同時有 `enter_pending`、`pending_draft`、同非空嘅待確認通知（`pending_notice`）；queued、確認人討論、模型補充唔會寫板。修補後要過 `python3 scripts/check_memory_schema.py`。權杖缺失就安全略過：唔開 PR、唔寫入、唔算確認。唔改 ALIGN 或其他節。同學同同學編程 AI 唔可以改現況板。呢啲由第一線開出嚟嘅待確認 PR，仍然要由指定確認人合併；第一線唔可以自行合併或確認。「合 PR #N」仍然只可以由指定確認人使用。確認人之後會睇情況，把需要入已拍板嘅內容寫入官方記憶，並剷除板上重複或已經過時嘅項目。現況板本身已經係官方記憶入面嘅現況紀錄，只係唔等於已拍板設計正文。
+機械人 Git 權限必須好窄（**窄路；現況板「待確認」寫入已上線；狀態欄及精煉包版本戳寫入仍然尚未上線**）。「狀態欄」定名為現況板「代碼已入、記憶未確認」，只限 `ALIGN-###`。監測／第一線機械人可以喺符合條件時，開或更新一張只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改 `MASTER_DESIGN.md`、`EDGE_CASES.md`、`DECISIONS.md` 已拍板正文。精煉包硬規則同版本戳而家仍然唔可以由機械人寫入。觸發只限第一線回覆同時有 `enter_pending`、`pending_draft`、同非空嘅待確認通知（`pending_notice`）；queued、確認人討論、模型補充唔會寫板。修補後要過 `python3 scripts/check_memory_schema.py`。權杖缺失就安全略過：唔開 PR、唔寫入、唔算確認。狀態欄未上線前，機械人仍然唔寫 ALIGN。上線之後，只可以經一張只改 `jiance檢測倉/CURRENT_STATUS.md` 嘅產品倉 pull request，改「代碼已入、記憶未確認」；由指定確認人合併。唔可以自行推上或合併 `main`，亦唔可以改已拍板正文或其他現況板節（Demo 暫用、試行中、已知差距、開放問題、理想／未做）。見 DEC-022。同學同同學編程 AI 唔可以改現況板。呢啲由第一線開出嚟嘅待確認 PR，仍然要由指定確認人合併；第一線唔可以自行合併或確認。「合 PR #N」仍然只可以由指定確認人使用。確認人之後會睇情況，把需要入已拍板嘅內容寫入官方記憶，並剷除板上重複或已經過時嘅項目。現況板本身已經係官方記憶入面嘅現況紀錄，只係唔等於已拍板設計正文。
 
 格式檢查通過 **唔等於** 已經確認。確認後若格式唔合法，就唔寫入已拍板。
 
@@ -76,7 +76,7 @@
 
 ### 4A. 官方記憶邊個改、點合併
 
-1. **官方記憶檔只可以由指定確認人編輯。** 同學同同學編程 AI 想改官方記憶，只可以通知指定確認人；**唔可以**自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request。他人開咗亦唔應合併。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。
+1. **官方記憶檔只可以由指定確認人編輯。** 同學同同學編程 AI 想改官方記憶，只可以通知指定確認人；**唔可以**自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request。他人開咗亦唔應合併。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。「狀態欄」定名為現況板「代碼已入、記憶未確認」（只限 `ALIGN-###`），寫入仍然尚未上線。見 DEC-022。
 2. 指定確認人**自己改檔**，開一張只改 `jiance檢測倉/` 嘅產品倉 PR，跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉` 並必須通過，自己睇過之後先合併。位置見 DEC-001。
 3. 「**合 PR #N**」仍然只可以由指定確認人使用，包括第一線開出嚟、只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 PR；唔等於講完就當已經審查完。確認人亦可以自己喺 GitHub 合併嗰張 PR。**產品 PR 永唔用「合」。**
 4. 喺 Discord 或討論打「確認」、「合 PR #N」、貼反應、或一句「OK」，永遠唔算官方記憶確認，亦唔算產品合併。
@@ -140,7 +140,7 @@
 
 [`CODEOWNERS`](CODEOWNERS) 係官方記憶檔，列出已拍板正文的指定確認人。GitHub 只認倉庫根、`.github/CODEOWNERS` 或 `docs/CODEOWNERS`。真正生效嘅係產品倉 [`.github/CODEOWNERS`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/.github/CODEOWNERS)，路徑全部帶 `/jiance檢測倉/` 前綴。`CURRENT_STATUS.md` 有意唔列入名單。
 
-官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 pull request，由指定確認人合併。待確認窄路係只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文。產品功能 PR 唔好隨便改 `jiance檢測倉/`。產品 `main`、官方記憶、同 official apply 仍然分三道閘。
+官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 pull request，由指定確認人合併。待確認窄路係只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文。「狀態欄」定名為現況板「代碼已入、記憶未確認」（只限 `ALIGN-###`），寫入仍然尚未上線。見 DEC-022。產品功能 PR 唔好隨便改 `jiance檢測倉/`。產品 `main`、官方記憶、同 official apply 仍然分三道閘。
 
 `require_code_owner_reviews` 保持 false：而家只有一位指定確認人，官方記憶 PR 由確認人自己開出；GitHub 唔准作者批准自己嘅 PR。「合 PR #N」仍然只可以由指定確認人使用。
 
