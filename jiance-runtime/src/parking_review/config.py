@@ -10,6 +10,8 @@ from pathlib import Path
 PRODUCT_CLOUD_PROJECT = "total-velocity-507606-q2"
 
 # Vertex capacity only. Not billing accounts. Never include the product cloud.
+# Names only. generate() does not call them unless they are also shown callable.
+# That shown set is empty: this checkout cannot show parking-review-sa can call them.
 DEFAULT_VERTEX_FAILOVER_PROJECTS = (
     "fyp-a05-jiance-standby",
     "fyp-a05-jiance-standby-3",
