@@ -624,6 +624,7 @@ class AlignSyncTests(unittest.TestCase):
             transport=fake,
             schema_check=_ok_schema,
             now=now,
+            landing_at=now - timedelta(hours=1),
         )
         wrote = [item for item in outcomes if item.wrote]
         self.assertEqual(len(wrote), 2)
@@ -645,6 +646,227 @@ class AlignSyncTests(unittest.TestCase):
         self.assertEqual(fake.files["main"], FIXTURE)
         posts = [call for call in fake.calls if call[0] == "POST" and call[1].endswith("/pulls")]
         self.assertEqual(len(posts), 1)
+
+    def test_skips_merges_at_or_before_landing_and_keeps_lookback(self) -> None:
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        landing = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+
+        def stamp(moment: datetime) -> str:
+            return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        catalog = {
+            42: ("lib/screen.dart", stamp(datetime(2026, 12, 8, tzinfo=timezone.utc))),
+            45: ("android/app/src/main/kotlin/Main.kt", stamp(datetime(2026, 12, 9, tzinfo=timezone.utc))),
+            47: (
+                "jiance-runtime/src/parking_review/status_pending.py",
+                stamp(datetime(2026, 12, 10, tzinfo=timezone.utc)),
+            ),
+            50: (sa.ALIGN_SOURCE_PATH, stamp(landing)),
+            60: ("lib/app.dart", stamp(datetime(2026, 12, 11, tzinfo=timezone.utc))),
+        }
+        fake = FakeGitHub(FIXTURE)
+        file_numbers: list[int] = []
+
+        def fetch(url: str):
+            if "/files?" in url:
+                number = int(url.split("/pulls/", 1)[1].split("/", 1)[0])
+                file_numbers.append(number)
+                return [{"filename": catalog[number][0]}]
+            if "state=closed" in url:
+                return [
+                    {
+                        "number": number,
+                        "title": f"PR {number}",
+                        "html_url": f"https://github.com/{DEFAULT_JIANCE_REPO}/pull/{number}",
+                        "merged": True,
+                        "merged_at": when,
+                        "base": {"ref": "main"},
+                    }
+                    for number, (_path, when) in catalog.items()
+                ]
+            raise AssertionError(url)
+
+        outcomes = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=fetch,
+            memory_text=MEMORY,
+            transport=fake,
+            schema_check=_ok_schema,
+            now=now,
+            landing_at=landing,
+        )
+        wrote = [item for item in outcomes if item.wrote]
+        self.assertEqual(len(wrote), 1)
+        self.assertEqual(file_numbers, [60])
+        branch = next(pr["head"]["ref"] for pr in fake.prs if sa.MARKER in pr["body"])
+        board = fake.files[branch]
+        self.assertIn("align-pr:60", board)
+        self.assertEqual(_align_whats(board), [sa.ALIGN_WHAT])
+        self.assertNotIn("已正式上雲", "\n".join(_align_fences(board)))
+        for number in (42, 45, 47, 50):
+            self.assertNotIn(f"align-pr:{number}", board)
+
+        later_now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+        early_landing = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        stale = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        fresh = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        window_catalog = {
+            70: ("lib/stale.dart", stamp(stale)),
+            71: ("lib/fresh.dart", stamp(fresh)),
+        }
+        window_fake = FakeGitHub(FIXTURE)
+
+        def window_fetch(url: str):
+            if "/files?" in url:
+                number = int(url.split("/pulls/", 1)[1].split("/", 1)[0])
+                return [{"filename": window_catalog[number][0]}]
+            if "state=closed" in url:
+                return [
+                    {
+                        "number": number,
+                        "title": f"PR {number}",
+                        "html_url": f"https://github.com/{DEFAULT_JIANCE_REPO}/pull/{number}",
+                        "merged": True,
+                        "merged_at": when,
+                        "base": {"ref": "main"},
+                    }
+                    for number, (_path, when) in window_catalog.items()
+                ]
+            raise AssertionError(url)
+
+        window = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=window_fetch,
+            memory_text=MEMORY,
+            transport=window_fake,
+            schema_check=_ok_schema,
+            now=later_now,
+            landing_at=early_landing,
+        )
+        window_wrote = [item for item in window if item.wrote]
+        self.assertEqual(len(window_wrote), 1)
+        window_branch = next(pr["head"]["ref"] for pr in window_fake.prs if sa.MARKER in pr["body"])
+        window_board = window_fake.files[window_branch]
+        self.assertIn("align-pr:71", window_board)
+        self.assertNotIn("align-pr:70", window_board)
+        self.assertEqual(_align_whats(window_board), [sa.ALIGN_WHAT])
+
+    def test_landing_lookup_is_injectable_and_ignores_history(self) -> None:
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        landing = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+        oldest = "a" * 40
+        newest = "b" * 40
+        asked: list[str] = []
+
+        def fetch(url: str):
+            asked.append(url)
+            if "/commits?" in url and url.endswith("&page=1"):
+                self.assertIn(sa.ALIGN_SOURCE_PATH, url)
+                self.assertIn("sha=main", url)
+                return [{"sha": newest}] * 100
+            if "/commits?" in url and url.endswith("&page=2"):
+                return [
+                    {
+                        "sha": oldest,
+                        "commit": {"committer": {"date": "2026-12-01T00:00:00Z"}},
+                    }
+                ]
+            if url.endswith(f"/commits/{oldest}/pulls"):
+                return [
+                    {
+                        "number": 50,
+                        "merged_at": landing.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "base": {"ref": "main"},
+                    }
+                ]
+            if url.endswith("/pulls"):
+                raise AssertionError("唔好用最新 commit 查合併：" + url)
+            if "/files?" in url:
+                number = int(url.split("/pulls/", 1)[1].split("/", 1)[0])
+                names = {
+                    42: "lib/screen.dart",
+                    45: "android/app/src/main/kotlin/Main.kt",
+                    47: "jiance-runtime/src/parking_review/status_pending.py",
+                    50: sa.ALIGN_SOURCE_PATH,
+                    60: "lib/app.dart",
+                }
+                return [{"filename": names[number]}]
+            if "state=closed" in url:
+                moments = {
+                    42: "2026-12-08T00:00:00Z",
+                    45: "2026-12-09T00:00:00Z",
+                    47: "2026-12-10T00:00:00Z",
+                    50: "2026-12-10T12:00:00Z",
+                    60: "2026-12-11T00:00:00Z",
+                }
+                return [
+                    {
+                        "number": number,
+                        "title": f"PR {number}",
+                        "html_url": f"https://github.com/{DEFAULT_JIANCE_REPO}/pull/{number}",
+                        "merged": True,
+                        "merged_at": when,
+                        "base": {"ref": "main"},
+                    }
+                    for number, when in moments.items()
+                ]
+            raise AssertionError(url)
+
+        found = sa.resolve_writer_landing(DEFAULT_JIANCE_REPO, fetch)
+        self.assertEqual(found, landing)
+        self.assertTrue(any(url.endswith(f"/commits/{oldest}/pulls") for url in asked))
+
+        fake = FakeGitHub(FIXTURE)
+        outcomes = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=fetch,
+            memory_text=MEMORY,
+            transport=fake,
+            schema_check=_ok_schema,
+            now=now,
+        )
+        wrote = [item for item in outcomes if item.wrote]
+        self.assertEqual(len(wrote), 1)
+        branch = next(pr["head"]["ref"] for pr in fake.prs if sa.MARKER in pr["body"])
+        board = fake.files[branch]
+        self.assertIn("align-pr:60", board)
+        for number in (42, 45, 47, 50):
+            self.assertNotIn(f"align-pr:{number}", board)
+        self.assertTrue(all("https://api.github.com/" in url for url in asked))
+
+        def missing(url: str):
+            if "/commits?" in url:
+                return []
+            raise AssertionError(url)
+
+        quiet = sa.run_status_align_cycle(
+            token=TOKEN,
+            fetch=missing,
+            memory_text=MEMORY,
+            transport=FakeGitHub(FIXTURE),
+            schema_check=_ok_schema,
+            now=now,
+        )
+        self.assertEqual(len(quiet), 1)
+        self.assertFalse(quiet[0].wrote)
+        self.assertIn("未見寫入器登陸", quiet[0].reason)
+
+        def commit_time_only(url: str):
+            if "/commits?" in url:
+                return [
+                    {
+                        "sha": oldest,
+                        "commit": {"committer": {"date": "2026-12-10T12:00:00Z"}},
+                    }
+                ]
+            if url.endswith("/pulls"):
+                raise RuntimeError("pulls unavailable")
+            raise AssertionError(url)
+
+        self.assertEqual(
+            sa.resolve_writer_landing(DEFAULT_JIANCE_REPO, commit_time_only),
+            landing,
+        )
 
 
 class OfficialSchemaTests(unittest.TestCase):

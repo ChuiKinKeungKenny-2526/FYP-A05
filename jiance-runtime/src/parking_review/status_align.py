@@ -5,7 +5,12 @@
 唔會寫成已正式上雲。
 
 觸發要同時滿足：產品 pull request 已合併入 `main`、唔係只改
-`jiance檢測倉/` 嘅官方記憶 PR、官方記憶仍然未對齊該改動。
+`jiance檢測倉/` 嘅官方記憶 PR、官方記憶仍然未對齊該改動，
+而且合併時間晚於寫入器第一次出現喺產品 `main`。
+登陸時間係 `jiance-runtime/src/parking_review/status_align.py`
+喺 `main` 最早一次合併。`merged_at` 早於或等於登陸時間嘅 pull request
+全部略過，包括寫入器自己。14 日回望只補登陸之後嘅空窗（例如服務暫停），
+唔回望登陸之前嘅歷史。
 純測試、改動清單入面有官方記憶檔、讀唔到官方記憶，都保守唔寫。
 官方記憶專用 PR（例如 #48、#49）唔觸發。
 
@@ -58,8 +63,10 @@ MODEL_REFUSAL = "模型唔可以呼叫呢個寫入器"
 WHO = "第一線"
 BLANK_NOTICE = "目前空白。"
 ALIGN_LOOKBACK_DAYS = 14
+ALIGN_SOURCE_PATH = "jiance-runtime/src/parking_review/status_align.py"
 _MAX_PR_PAGES = 3
 _MAX_FILE_PAGES = 10
+_MAX_COMMIT_PAGES = 5
 
 # 人改過 what 之後，機械人唔覆蓋，亦唔會改寫成已正式上雲。
 _CLOUD_CLAIM = "已正式上雲"
@@ -288,8 +295,13 @@ def run_status_align_cycle(
     transport: Transport | None = None,
     schema_check: SchemaCheck | None = None,
     now: datetime | None = None,
+    landing_at: datetime | None = None,
 ) -> list[StatusAlignOutcome]:
-    """程式一個週期。呼叫方固定係程式，唔接收模型句子。"""
+    """程式一個週期。呼叫方固定係程式，唔接收模型句子。
+
+    `landing_at` 同 `fetch` 都可以注入。未注入登陸時間時，先向 GitHub 查
+    寫入器檔案喺 main 嘅最早合併，唔會回望該時間之前。
+    """
     secret = status_token() if token is None else (token or "")
     secret = secret.strip()
     if not secret:
@@ -301,16 +313,28 @@ def run_status_align_cycle(
             )
         ]
     cfg = config or Config()
+    getter = fetch or _default_fetch
     try:
         blob = memory_text if memory_text is not None else _load_memory_blob(cfg)
         if not (blob or "").strip():
             return [StatusAlignOutcome(skipped=True, wrote=False, reason="未讀到官方記憶，保守唔寫")]
+        repo = cfg.jiance_repo or DEFAULT_JIANCE_REPO
+        resolved = _as_utc(landing_at) if landing_at is not None else resolve_writer_landing(repo, getter)
+        if resolved is None:
+            return [
+                StatusAlignOutcome(
+                    skipped=True,
+                    wrote=False,
+                    reason="未見寫入器登陸 main，保守唔寫",
+                )
+            ]
         changes = list_merged_product_changes(
-            cfg.jiance_repo or DEFAULT_JIANCE_REPO,
-            fetch=fetch or _default_fetch,
+            repo,
+            fetch=getter,
             memory_text=blob,
             now=now,
             base=cfg.jiance_ref or "main",
+            landing_at=resolved,
         )
     except (StatusAlignError, StatusAlignRefused, sp.StatusPendingError, sp.StatusPendingRefused) as exc:
         return [StatusAlignOutcome(skipped=True, wrote=False, reason=scrub_secret(str(exc), secret))]
@@ -474,6 +498,33 @@ def _pull_files(repo: str, number: int, fetch: Fetch) -> list[str]:
     return paths
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _earliest_main_merge(pulls: Any) -> datetime | None:
+    if not isinstance(pulls, list):
+        return None
+    found: list[datetime] = []
+    for item in pulls:
+        if not isinstance(item, dict):
+            continue
+        base = item.get("base") if isinstance(item.get("base"), dict) else {}
+        base_ref = str(base.get("ref") or "").strip()
+        if base_ref and base_ref != "main":
+            continue
+        merged = _parse_merged_at(str(item.get("merged_at") or ""))
+        if merged is not None:
+            found.append(merged)
+    if not found:
+        return None
+    return min(found)
+
+
 def _parse_merged_at(value: str) -> datetime | None:
     raw = (value or "").strip()
     if not raw:
@@ -489,26 +540,79 @@ def _parse_merged_at(value: str) -> datetime | None:
     return parsed
 
 
+def resolve_writer_landing(repo: str, fetch: Fetch, *, ref: str = "main") -> datetime | None:
+    """寫入器檔案第一次出現喺 main 嘅合併時間。
+
+    先取該路徑喺 `ref` 上最舊嘅 commit，再取所屬、合併入 main 嘅 pull request
+    嘅 `merged_at`。查唔到所屬 pull request 就用該 commit 嘅提交時間。
+    呼叫方可以注入 `fetch`。測試注入之後就唔打真實 GitHub。
+    """
+    slug = (repo or DEFAULT_JIANCE_REPO).strip() or DEFAULT_JIANCE_REPO
+    if not _REPO_RE.match(slug):
+        raise StatusAlignRefused("倉庫名唔合法")
+    branch = (ref or "main").strip() or "main"
+    oldest: dict[str, Any] | None = None
+    for page in range(1, _MAX_COMMIT_PAGES + 1):
+        url = (
+            f"https://api.github.com/repos/{slug}/commits"
+            f"?path={quote(ALIGN_SOURCE_PATH, safe='/')}"
+            f"&sha={quote(branch, safe='')}"
+            f"&per_page=100&page={page}"
+        )
+        batch = fetch(url)
+        if not batch:
+            break
+        if not isinstance(batch, list):
+            raise StatusAlignError("GitHub commit 清單唔係清單")
+        tail = batch[-1]
+        if isinstance(tail, dict):
+            oldest = tail
+        if len(batch) < 100:
+            break
+    if not oldest:
+        return None
+    sha = str(oldest.get("sha") or "").strip()
+    if not sha:
+        return None
+    pulls: Any = None
+    try:
+        pulls = fetch(f"https://api.github.com/repos/{slug}/commits/{quote(sha, safe='')}/pulls")
+    except Exception as exc:
+        log.warning("讀唔到登陸 commit 所屬 pull request，改用 commit 時間（%s）", type(exc).__name__)
+    merged = _earliest_main_merge(pulls)
+    if merged is not None:
+        return merged
+    commit = oldest.get("commit") if isinstance(oldest.get("commit"), dict) else {}
+    committer = commit.get("committer") if isinstance(commit.get("committer"), dict) else {}
+    author = commit.get("author") if isinstance(commit.get("author"), dict) else {}
+    return _parse_merged_at(str(committer.get("date") or author.get("date") or ""))
+
+
 def list_merged_product_changes(
     repo: str,
     *,
     fetch: Fetch,
     memory_text: str,
+    landing_at: datetime,
     now: datetime | None = None,
     days: int = ALIGN_LOOKBACK_DAYS,
     base: str = "main",
 ) -> list[MergedProductChange]:
-    """讀最近合併入 main 嘅產品 PR。讀取走現有只讀路徑，唔用狀態欄權杖。"""
+    """讀登陸之後、而且喺回望窗內合併入 main 嘅產品 PR。
+
+    讀取走現有只讀路徑，唔用狀態欄權杖。`merged_at` 早於或等於 `landing_at` 嘅略過。
+    """
     slug = (repo or DEFAULT_JIANCE_REPO).strip() or DEFAULT_JIANCE_REPO
     if not _REPO_RE.match(slug):
         raise StatusAlignRefused("倉庫名唔合法")
     base_ref = (base or "main").strip() or "main"
     if base_ref != "main":
         raise StatusAlignRefused("只睇合併入 main")
+    landing = _as_utc(landing_at)
+    if landing is None:
+        raise StatusAlignRefused("未見寫入器登陸時間")
     window = max(1, int(days))
-    current = now or datetime.now(timezone.utc)
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=timezone.utc)
+    current = _as_utc(now) or datetime.now(timezone.utc)
     found: list[tuple[datetime, MergedProductChange]] = []
     for page in range(1, _MAX_PR_PAGES + 1):
         url = (
@@ -530,7 +634,7 @@ def list_merged_product_changes(
             base_name = str(base.get("ref") or "").strip() or "main"
             if base_name != base_ref or not merged or merged_at is None:
                 continue
-            if merged_at < current - timedelta(days=window):
+            if merged_at <= landing or merged_at < current - timedelta(days=window):
                 continue
             number = int(item.get("number") or 0)
             if number <= 0:
