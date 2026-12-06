@@ -1,0 +1,30 @@
+# 只係示例，唔好套用到產品專案 total-velocity-507606-q2。
+# 正式服務而家喺 Project B：fyp-a05-jiance-review、地區 asia-east2。
+# 呢份檔唔會由產品 official apply 部署。
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: parking-review-bot
+  annotations:
+    run.googleapis.com/launch-stage: BETA
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "2"
+        run.googleapis.com/secrets: DISCORD_BOT_TOKEN=discord-bot-token:latest
+    spec:
+      serviceAccountName: parking-review-sa@fyp-a05-jiance-review.iam.gserviceaccount.com
+      containers:
+        - image: asia-east2-docker.pkg.dev/fyp-a05-jiance-review/review/parking-review:TAG
+          env:
+            - name: MEMORY_SOURCE
+              value: github
+            - name: JIANCE_REPO
+              value: ChuiKinKeungKenny-2526/FYP-A05-jiance
+            - name: JIANCE_REF
+              value: main
+            - name: LLM_PROVIDER
+              value: stub
+          # 喺呢度綁定 Secret Manager；永遠唔好把密鑰值寫進倉。
