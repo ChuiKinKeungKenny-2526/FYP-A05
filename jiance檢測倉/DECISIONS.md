@@ -17,10 +17,10 @@ id: DEC-001
 status: 已拍板
 title: 官方記憶以產品倉 jiance檢測倉/ 為唯一來源
 date: "2026-12-06"
-revision: v3
+revision: v4
 supersedes: []
 superseded_by: null
-summary: "官方記憶唯一 Git 來源係產品倉資料夾 jiance檢測倉/：https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉。已拍板設計、已知案例、現況板、決策紀錄同精煉包以呢個資料夾嘅 Git 為準。Firestore 只可放待確認建議、決策歷史摘要同 Demo 捷徑。官方記憶 PR 係只改 jiance檢測倉/ 嘅產品倉 PR，由指定確認人合併。待確認窄路係只開或更新只改 jiance檢測倉/CURRENT_STATUS.md「待確認」節（PEND-###）嘅產品倉 PR。第一線仍然唔可以合併、確認、或改已拍板正文。狀態欄寫入尚未上線。產品 main、官方記憶、同 official apply 仍然分三道閘。產品功能 PR 唔好隨便改 jiance檢測倉/。格式檢查喺資料夾根跑 python3 scripts/check_memory_schema.py。產品倉 main 必需要求狀態檢查係 ci、high-risk、ai-explain，enforce_admins 係 true；require_code_owner_reviews 仍然係 false。現況見 CURRENT_STATUS.md。"
+summary: "官方記憶唯一 Git 來源係產品倉資料夾 jiance檢測倉/：https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉。已拍板設計、已知案例、現況板、決策紀錄同精煉包以呢個資料夾嘅 Git 為準。Firestore 只可放待確認建議、決策歷史摘要同 Demo 捷徑。官方記憶 PR 係只改 jiance檢測倉/ 嘅產品倉 PR，由指定確認人合併。待確認窄路係只開或更新只改 jiance檢測倉/CURRENT_STATUS.md「待確認」節（PEND-###）嘅產品倉 PR。第一線仍然唔可以合併、確認、或改已拍板正文。「狀態欄」定名為現況板「代碼已入、記憶未確認」，只限 ALIGN-###，寫入仍然尚未上線。見 DEC-022。產品 main、官方記憶、同 official apply 仍然分三道閘。產品功能 PR 唔好隨便改 jiance檢測倉/。格式檢查喺資料夾根跑 python3 scripts/check_memory_schema.py。產品倉 main 必需要求狀態檢查係 ci、high-risk、ai-explain，enforce_admins 係 true；require_code_owner_reviews 仍然係 false。現況見 CURRENT_STATUS.md。"
 links:
   - MASTER_DESIGN.md
   - PACK.md
@@ -68,10 +68,10 @@ id: DEC-004
 status: 已拍板
 title: 雲端第一線 AI 每次必讀當下 Git；不可確認或寫入已拍板
 date: "2026-12-06"
-revision: v8
+revision: v9
 supersedes: []
 superseded_by: null
-summary: "Project B 嘅雲端 AI 係同學第一線：答現況、解釋檢查失敗、審查對住產品 main 嘅 PR、整理建議紀錄、篩選全局影響。佢必須每次讀當下 Git 官方文件同現況板，並註明版本。Discord 舊傾偈唔可以蓋過 Git。佢唔可以確認，唔可以寫已拍板正文，亦唔可以把對話自動學進官方記憶；建議紀錄只係紀錄，唔等於改咗官方記憶。第一線服務 parking-review-bot 已經喺 fyp-a05-jiance-review（asia-east2）運行。第一線已經唔會再自動開 Discord「請審查、準備入 main」（產品 PR #44，已合併並部署到 Project B）。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。五個用法標籤仍然在，包括人手用「請審查、準備入 main」開討論帖。產品倉 .github/workflows/ci-failure-note.yml（工作流程名「檢查失敗留言」；產品 PR #46）會喺名為 CI 的工作流程完結之後，由 main 跑。只會喺對住產品 main、而且必需要求檢查名剛好係 ci 失敗時，喺嗰張產品 pull request 留一則去重留言。high-risk 同 ai-explain（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 ci 失敗。呢條路徑冇用 Vertex／模型。Discord 人手用法「解釋檢查失敗」仍然保留，亦唔會自動開解釋帖。#檢查通知仍然唔會自動貼 CI 結果。自動 @、夜間品質審查、第一線重調、同自動開 Discord「解釋檢查失敗」帖都未上線，唔好寫成已經運行。機械人寫現況板「待確認」（PEND-###）嘅窄路已經上線：只開或更新只改 jiance檢測倉/CURRENT_STATUS.md「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文；狀態欄寫入尚未上線。位置見 DEC-001。"
+summary: "Project B 嘅雲端 AI 係同學第一線：答現況、解釋檢查失敗、審查對住產品 main 嘅 PR、整理建議紀錄、篩選全局影響。佢必須每次讀當下 Git 官方文件同現況板，並註明版本。Discord 舊傾偈唔可以蓋過 Git。佢唔可以確認，唔可以寫已拍板正文，亦唔可以把對話自動學進官方記憶；建議紀錄只係紀錄，唔等於改咗官方記憶。第一線服務 parking-review-bot 已經喺 fyp-a05-jiance-review（asia-east2）運行。第一線已經唔會再自動開 Discord「請審查、準備入 main」（產品 PR #44，已合併並部署到 Project B）。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。五個用法標籤仍然在，包括人手用「請審查、準備入 main」開討論帖。產品倉 .github/workflows/ci-failure-note.yml（工作流程名「檢查失敗留言」；產品 PR #46）會喺名為 CI 的工作流程完結之後，由 main 跑。只會喺對住產品 main、而且必需要求檢查名剛好係 ci 失敗時，喺嗰張產品 pull request 留一則去重留言。high-risk 同 ai-explain（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 ci 失敗。呢條路徑冇用 Vertex／模型。Discord 人手用法「解釋檢查失敗」仍然保留，亦唔會自動開解釋帖。#檢查通知仍然唔會自動貼 CI 結果。自動 @、夜間品質審查、第一線重調、同自動開 Discord「解釋檢查失敗」帖都未上線，唔好寫成已經運行。機械人寫現況板「待確認」（PEND-###）嘅窄路已經上線：只開或更新只改 jiance檢測倉/CURRENT_STATUS.md「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文。「狀態欄」定名為現況板「代碼已入、記憶未確認」，只限 ALIGN-###，寫入仍然尚未上線。見 DEC-022。位置見 DEC-001。"
 links:
   - MASTER_DESIGN.md
   - HARNESS.md
@@ -192,17 +192,17 @@ links:
   - MASTER_DESIGN.md
 ```
 
-### DEC-020 官方記憶只由指定確認人自己改同開 PR；第一線只可開待確認窄路 PR
+### DEC-020 官方記憶只由指定確認人自己改同開 PR；第一線而家只可開待確認窄路 PR
 
 ```decision-item
 id: DEC-020
 status: 已拍板
-title: 官方記憶檔只由指定確認人編輯；第一線只可開或更新現況板待確認 PR；合 PR 仍只由指定確認人使用
+title: 官方記憶檔只由指定確認人編輯；第一線而家只可開或更新現況板待確認 PR；合 PR 仍只由指定確認人使用
 date: "2026-12-06"
-revision: v4
+revision: v5
 supersedes: []
 superseded_by: null
-summary: "官方記憶檔只可以由指定確認人編輯。同學同同學編程 AI 想改，只可以通知確認人，唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request；他人開咗亦唔應合併。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。「合 PR #N」仍然只可以由指定確認人使用，包括呢啲由第一線開出嚟嘅待確認 PR。確認人自己改檔、開自己嘅 PR，格式檢查通過並睇過之後先合併。產品 PR 永唔用「合」。Discord 或討論入面嘅確認、合 PR、反應或 OK，唔算官方記憶確認。位置見 DEC-001。"
+summary: "官方記憶檔只可以由指定確認人編輯。同學同同學編程 AI 想改，只可以通知確認人，唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request；他人開咗亦唔應合併。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。「狀態欄」定名為現況板「代碼已入、記憶未確認」，只限 ALIGN-###，寫入仍然尚未上線。見 DEC-022。「合 PR #N」仍然只可以由指定確認人使用，包括呢啲由第一線開出嚟嘅待確認 PR。確認人自己改檔、開自己嘅 PR，格式檢查通過並睇過之後先合併。產品 PR 永唔用「合」。Discord 或討論入面嘅確認、合 PR、反應或 OK，唔算官方記憶確認。位置見 DEC-001。"
 links:
   - HARNESS.md
   - MASTER_DESIGN.md
@@ -228,17 +228,17 @@ links:
   - PACK.md
 ```
 
-### DEC-022 現況板記錄最新未對齊狀態；待確認窄路已上線；狀態欄尚未上線
+### DEC-022 現況板記錄最新未對齊狀態；待確認窄路已上線；狀態欄定名為代碼已入、記憶未確認，寫入尚未上線
 
 ```decision-item
 id: DEC-022
 status: 已拍板
-title: 現況板記錄已入 main 或已上雲但記憶未對齊；待確認窄路已上線；狀態欄尚未上線
+title: 現況板記錄已入 main 或已上雲但記憶未對齊；待確認窄路已上線；狀態欄定名為代碼已入、記憶未確認，寫入尚未上線
 date: "2026-12-06"
-revision: v5
+revision: v7
 supersedes: []
 superseded_by: null
-summary: "要理解最新狀態就去現況板。ALIGN-### 必須留下「代碼已入、記憶未確認」，並分清只入咗 main 未上雲、同已正式上雲但仍未對齊；唔可以無聲消失，亦唔另開第三個地方。同學同同學編程 AI 唔可以改現況板或官方記憶。窄路：現況板「待確認」寫入已上線。監測／第一線機械人可以喺符合條件時，開或更新一張只改 `jiance檢測倉/` 嘅產品倉 pull request，只改現況板「待確認」節（PEND-###）；第一線仍然唔可以合併，唔可以改已拍板正文，亦唔可以改現況板其他節。狀態欄寫入尚未上線。觸發只限第一線回覆同時有 enter_pending、pending_draft、同非空嘅待確認通知（pending_notice）；queued、確認人討論、模型補充唔會寫板。權杖缺失就安全略過：唔開 PR、唔寫入、唔算確認。第一線可以開或更新呢張只改待確認嘅 PR，但唔可以自行合併或確認；「合 PR #N」仍然只可以由指定確認人使用，包括呢啲 PR。同學同同學編程 AI 仍然唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request；他人開咗亦唔應合併。確認人之後會睇情況寫入已拍板並剷除重複或過時項。官方 apply 只喺會改雲端嘅合併之後；IDE 用 dispatch-official-apply.sh 並喺 Confirmation 打準 APPLY，未打準就唔會 dispatch；GUI 仍然要喺 confirm 欄打準 APPLY。打準 APPLY 之後，若已登入嘅 gh 帳號係已列名嘅 gcp-apply User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 gcp-apply。合併產品 main 仍然唔會自動 apply。Dispatch 本身唔係 terraform apply。本地 terraform apply 唔係官方。位置見 DEC-001。"
+summary: "要理解最新狀態就去現況板。ALIGN-### 必須留下「代碼已入、記憶未確認」，並分清只入咗 main 未上雲、同已正式上雲但仍未對齊；唔可以無聲消失，亦唔另開第三個地方。同學同同學編程 AI 唔可以改現況板或官方記憶。窄路：現況板「待確認」寫入已上線。監測／第一線機械人可以喺符合條件時，開或更新一張只改 `jiance檢測倉/` 嘅產品倉 pull request，只改現況板「待確認」節（PEND-###）；第一線仍然唔可以合併，唔可以改已拍板正文。「狀態欄」已定名為現況板「代碼已入、記憶未確認」，只限 ALIGN-###，寫入仍然尚未上線。上線之後，只可以經一張只改 `jiance檢測倉/CURRENT_STATUS.md` 該節嘅產品倉 pull request，由指定確認人合併。待確認窄路嘅觸發只限第一線回覆同時有 enter_pending、pending_draft、同非空嘅待確認通知（pending_notice）；queued、確認人討論、模型補充唔會寫板。權杖缺失就安全略過：唔開 PR、唔寫入、唔算確認。第一線可以開或更新呢張只改待確認嘅 PR，但唔可以自行合併或確認；「合 PR #N」仍然只可以由指定確認人使用，包括呢啲 PR。同學同同學編程 AI 仍然唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request；他人開咗亦唔應合併。確認人之後會睇情況寫入已拍板並剷除重複或過時項。官方 apply 只喺會改雲端嘅合併之後；IDE 用 dispatch-official-apply.sh 並喺 Confirmation 打準 APPLY，未打準就唔會 dispatch；GUI 仍然要喺 confirm 欄打準 APPLY。打準 APPLY 之後，若已登入嘅 gh 帳號係已列名嘅 gcp-apply User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 gcp-apply。合併產品 main 仍然唔會自動 apply。Dispatch 本身唔係 terraform apply。本地 terraform apply 唔係官方。位置見 DEC-001。"
 links:
   - CURRENT_STATUS.md
   - PACK.md
