@@ -1,6 +1,8 @@
-"""Notify the classmate after official confirmation of a 檢測倉 PR.
+"""Notify the classmate after official confirmation of an official-memory PR.
 
-Official confirmation is 檢測倉 PR merge after check_memory_schema.py
+Official memory PRs are product-repo pull requests that only change files
+under `jiance檢測倉/` and are merged into main. A product feature PR is not
+official-memory confirmation. Confirmation still requires check_memory_schema.py
 and the designated confirmer saying「合 PR #N」to the evaluation assistant.
 Discord「確認」or classmate「是」is not official confirmation.
 
@@ -17,7 +19,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 from urllib.parse import quote
 
-from parking_review.config import DEFAULT_JIANCE_REPO, DEFAULT_PRODUCT_REPO
+from parking_review.config import (
+    DEFAULT_JIANCE_MEMORY_PREFIX,
+    DEFAULT_JIANCE_REPO,
+    DEFAULT_PRODUCT_REPO,
+    memory_prefix,
+)
 from parking_review.github_events import (
     GitHubPollError,
     JsonFetch,
@@ -53,7 +60,7 @@ class JianceMergedPullRequest:
 
     @property
     def short_index(self) -> str:
-        return short_github_index(self.html_url) or f"檢測倉 PR #{self.number}"
+        return short_github_index(self.html_url) or f"產品 PR #{self.number}"
 
 
 @dataclass(frozen=True)
@@ -133,6 +140,41 @@ def is_recent_merge(pr: JianceMergedPullRequest, *, now: datetime | None = None,
     return merged >= current - timedelta(days=max(1, int(days)))
 
 
+def _memory_paths_only(paths: list[str], prefix: str) -> bool:
+    """True only when every changed file lives under the official-memory folder."""
+    folder = memory_prefix(prefix)
+    if not paths:
+        return False
+    if not folder:
+        return True
+    root = folder + "/"
+    return all(path == folder or path.startswith(root) for path in paths)
+
+
+def _pull_request_files(slug: str, number: int, fetch: JsonFetch) -> list[str]:
+    encoded = quote(slug, safe="/")
+    paths: list[str] = []
+    for page in range(1, 11):
+        url = (
+            f"https://api.github.com/repos/{encoded}/pulls/{number}/files"
+            f"?per_page=100&page={page}"
+        )
+        data = fetch(url)
+        if not data:
+            break
+        if not isinstance(data, list):
+            raise GitHubPollError("unexpected GitHub pull files payload")
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("filename") or "").strip()
+            if name:
+                paths.append(name)
+        if len(data) < 100:
+            break
+    return paths
+
+
 def list_recently_merged_jiance_prs(
     repo: str = DEFAULT_JIANCE_REPO,
     *,
@@ -140,11 +182,13 @@ def list_recently_merged_jiance_prs(
     fetch: JsonFetch | None = None,
     now: datetime | None = None,
     days: int = DEFAULT_LOOKBACK_DAYS,
+    memory_prefix: str = DEFAULT_JIANCE_MEMORY_PREFIX,
 ) -> list[JianceMergedPullRequest]:
-    """Read-only list of recently merged 檢測倉 PRs targeting `base`."""
+    """Recently merged product PRs that only change the official-memory folder."""
     getter = fetch or github_api_get_json
     slug = (repo or DEFAULT_JIANCE_REPO).strip() or DEFAULT_JIANCE_REPO
     base_ref = (base or "main").strip() or "main"
+    folder = memory_prefix if memory_prefix is not None else DEFAULT_JIANCE_MEMORY_PREFIX
     encoded = quote(slug, safe="/")
     out: list[JianceMergedPullRequest] = []
     for page in range(1, _MAX_PR_PAGES + 1):
@@ -167,9 +211,21 @@ def list_recently_merged_jiance_prs(
                 continue
             if not pr.merged:
                 continue
-            if is_recent_merge(pr, now=now, days=days):
-                out.append(pr)
-                oldest_still_recent = True
+            if not is_recent_merge(pr, now=now, days=days):
+                continue
+            oldest_still_recent = True
+            try:
+                paths = _pull_request_files(slug, pr.number, getter)
+            except Exception as exc:
+                log.warning(
+                    "official memory PR file list skipped #%s (%s)",
+                    pr.number,
+                    type(exc).__name__,
+                )
+                continue
+            if not _memory_paths_only(paths, folder):
+                continue
+            out.append(pr)
         if len(data) < 100:
             break
         if not oldest_still_recent:
@@ -257,7 +313,7 @@ def already_notified_for_pr(discussion: PendingDiscussion, pr: JianceMergedPullR
     blob = _blob(discussion)
     if not blob or pr.number <= 0:
         return False
-    key = f"{POST_CONFIRM_MARKER}檢測倉 PR #{pr.number}"
+    key = f"{POST_CONFIRM_MARKER}{pr.short_index}"
     if key in blob:
         return True
     if POST_CONFIRM_MARKER in blob and (pr.html_url and pr.html_url in blob):

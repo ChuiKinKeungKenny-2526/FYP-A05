@@ -582,8 +582,8 @@ def _draft_and_notice(suggestion, event: ForumEvent, config: Config | None, risk
         fingerprint=suggestion.fingerprint,
         short_version=suggestion.short_version,
         status_board_note=(
-            "我今次只準備待確認草稿，不會自行改檢測倉 main 或已拍板正文。"
-            "要把項寫入現況板，請走檢測倉 PR 路徑。"
+            "我今次只準備待確認草稿，不會自行合併產品倉 main 或改已拍板正文。"
+            "要把項寫入現況板，請走只改 jiance檢測倉/ 嘅產品倉 PR 路徑。"
         ),
     )
     confirmer_id = (config.discord_confirmer_user_id if config else "") or ""
@@ -811,7 +811,7 @@ def _confirmer_discussion_prompt(event: ForumEvent, memory: OfficialMemory) -> s
         f"精煉包：{memory.pack_version}；檢測倉 commit：{sha}。\n"
         "你而家喺指定確認人嘅私人討論串回覆。請用自然粵語，只專注回答三件事：得唔得、點解、有咩影響。\n"
         "回覆要似傾偈，唔好寫成文件。唔好列出官方項目清單，亦唔好重複確認程序"
-        "（包括唔好叫人打「呢個就係確認版」，唔好再講檢測倉 PR、「合 PR #N」、或暫行指引開頭）。\n"
+        "（包括唔好叫人打「呢個就係確認版」，唔好再講官方記憶 PR、「合 PR #N」、或暫行指引開頭）。\n"
         "下面嘅官方記憶摘錄只供你內部判斷；只有真正用嚟支持結論時，先可以喺理由入面點名一項，否則唔好提起編號。\n"
         "你可以否決：若資料唔夠細，或會傷害已拍板架構，必須另起一節以「第一線反對：」開頭寫理由，並寫明確認暫停。\n"
         "唔可以話 Discord 已確認或已拍板，唔可以寫 GitHub，唔可以叫人當呢則對話為官方記憶，"
@@ -992,7 +992,7 @@ def _forum_enrich_user_prompt(reply: Reply, event: ForumEvent, memory: OfficialM
     cites = "、".join(reply.citation.files) if reply.citation and reply.citation.files else "（見程式已引用檔）"
     pending = bool(reply.enter_pending)
     user = (
-        f"精煉包：{memory.pack_version}；檢測倉 commit：{memory.commit_sha}；主要依據：{cites}。\n"
+        f"精煉包：{memory.pack_version}；官方記憶 commit：{memory.commit_sha}；主要依據：{cites}。\n"
         f"用法：{getattr(event.usage, 'value', event.usage) or '未標'}。\n"
         f"同學原文：\n{event.content}\n\n"
         f"程式已按官方檔組成嘅回覆（必須保留其硬規則、引用同確認閘，唔好推翻）：\n{reply.text}\n\n"
@@ -1017,7 +1017,7 @@ def _forum_enrich_user_prompt(reply: Reply, event: ForumEvent, memory: OfficialM
         )
     user += (
         "你有否決權：若認為資料唔夠細，或會傷害已拍板架構，請以「第一線反對：」開頭寫出反對，"
-        "並寫明確認暫停，直至反對有回應，或指定確認人喺檢測倉 PR 寫明「已否決呢個反對」。"
+        "並寫明確認暫停，直至反對有回應，或指定確認人喺官方記憶 PR 寫明「已否決呢個反對」。"
         "唔好把補充寫成已拍板；唔好話 Discord 已確認；唔好叫人寫入產品雲端或重建映像庫；"
         "唔好把即時雲端數值或過時結語寫成已核實官方現況；"
         "包括映像係咪喺倉庫、已經／尚未／仲未返到、修訂名、映像標籤、流量百分比。"
@@ -1265,7 +1265,7 @@ def _apply_enrich_gates(
         cite = reply.citation
     correction = (
         "補充入面若有已拍板、或話 Discord 已確認嘅說法，一律無效。"
-        "確認只可以行檢測倉 PR 路徑。"
+        "確認只可以行只改 jiance檢測倉/ 嘅產品倉 PR 路徑。"
     )
     if extra and _BAD_CONFIRM_RE.search(extra) and correction not in text:
         text = text + "\n" + correction

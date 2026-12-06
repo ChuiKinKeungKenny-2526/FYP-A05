@@ -22,7 +22,12 @@ def fixture_root() -> Path:
 
 
 def _cfg(root: Path) -> Config:
-    return Config(memory_source="local", memory_local_root=root, llm_provider="stub")
+    return Config(
+        memory_source="local",
+        memory_local_root=root,
+        llm_provider="stub",
+        jiance_memory_prefix="",
+    )
 
 
 def _has_citation(text: str, pack: str, sha_prefix: str) -> bool:
@@ -340,7 +345,7 @@ def run_smoke(fixture: Path | None = None) -> int:
             and "已通知指定確認人" in s_yes.text
             and "不是正式確認" in s_yes.text
             and s_yes.pending_notice.startswith("待確認通知")
-            and "檢測倉 PR" in s_yes.pending_notice
+            and "產品倉 PR" in s_yes.pending_notice
             and "想改乜" in s_yes.pending_notice
             and "把正式 Cloud Run 服務映像換成新 digest" in s_yes.pending_notice
             and "影響邊度" in s_yes.pending_notice

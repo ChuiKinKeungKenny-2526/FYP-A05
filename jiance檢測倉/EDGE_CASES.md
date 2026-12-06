@@ -32,9 +32,9 @@
 
 原有工作名 `parking-data-ingest` 同 `parking-data-ingest-overnight` 保留。2026-11-29 20:22（香港時間）官方 apply [46261781438](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46261781438)（產品 `main` `02ace77`）係 13 項新增、2 個排程更新、0 項銷毀。線上有 15 個 ENABLED 嘅 `parking-data-ingest*` Cloud Scheduler 工作。其後 2026-11-29 21:23:56（香港時間）官方 apply [46267081130](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46267081130) 對 13 個工作做咗原位 `retry_count=0` 更新，冇銷毀。2026-11-29 21:41:20（香港時間）`ea9a7d6ae61a7e86b09740e6e62b739f5279ba92`（文件 PR #22）只係當時嘅尖端。而家對齊係 2026-12-01 19:56（香港時間）`57bc16244555561ba8ebf19d644b3094cd05778c`（產品 PR #30）。PR #22 之後有官方 apply，唔好再寫「該次合併之後冇官方 apply」。見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)。
 
-來源：[產品倉 `docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)、[產品倉 `docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)。邊界分鐘嘅例子以呢兩份為準，本倉唔另寫第二份排程表。
+來源：[產品倉 `docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)、[產品倉 `docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)。邊界分鐘嘅例子以呢兩份為準，呢個資料夾唔另寫第二份排程表。
 
-用倉庫預設值跑 `terraform plan` 會把 `ingestion_enabled` 當成關閉，計劃可能提出拆掉而家運行緊嘅擷取工作同排程。呢類計劃必須失敗關閉，唔可以當跳過。見 [產品倉 `docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)。本檢測倉唔寫入產品雲端，亦唔自動 `terraform apply`。
+用倉庫預設值跑 `terraform plan` 會把 `ingestion_enabled` 當成關閉，計劃可能提出拆掉而家運行緊嘅擷取工作同排程。呢類計劃必須失敗關閉，唔可以當跳過。見 [產品倉 `docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)。官方記憶資料夾唔寫入產品雲端，亦唔自動 `terraform apply`。
 
 審查攝取改動時要問：係想改而家已經生效嘅講定窗口、係想改返舊嘅 6:00–23:59／0:00–5:59 cron、定係無意間用錯變數令計劃拆掉擷取？三者唔係同一單。
 
@@ -44,13 +44,13 @@
 
 來源：[產品倉 `docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)、[產品倉 `docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)、[產品倉 README](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/README.md)。
 
-再改保留日數，或把刪除規則伸去即時快照、`regions/`、`static/`、`manifest.json`，仍然要走待確認，並評估刪除影響。本倉唔寫入產品雲端，亦唔自動 apply。
+再改保留日數，或把刪除規則伸去即時快照、`regions/`、`static/`、`manifest.json`，仍然要走待確認，並評估刪除影響。呢個資料夾唔寫入產品雲端，亦唔自動 apply。
 
 ## Artifact Registry 同正式映像
 
 **唔好叫人重建 `hkparking`。** 計劃若要銷毀或重建映像庫，產品 CI 應直接失敗。呢類改動屬高風險，要確認後先入產品 `main`，更唔可以未確認就 apply。
 
-映像係咪已經喺庫入面、而家跑緊邊個修訂、流量百分比，本倉唔複製，亦唔寫成已核實嘅當下事實。去產品倉 [`docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md) 同本倉現況板。唔好把 2026-11-29「映像尚未回到庫、文件 PR #22 之後冇官方 apply」當成而家嘅事實。公開 Actions 其後有成功官方 apply；2026-11-30 嗰兩次係歷史滾動，見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)。
+映像係咪已經喺庫入面、而家跑緊邊個修訂、流量百分比，呢個資料夾唔複製，亦唔寫成已核實嘅當下事實。去產品倉 [`docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md) 同呢個資料夾現況板。唔好把 2026-11-29「映像尚未回到庫、文件 PR #22 之後冇官方 apply」當成而家嘅事實。公開 Actions 其後有成功官方 apply；2026-11-30 嗰兩次係歷史滾動，見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)。
 
 而家換官方 server 映像嘅快樂路徑係：人手 build 並 push 入已經存在嘅庫，然後一張 pin-only pull request，再一次官方 apply。夾雜 traffic、旋鈕或 `LATEST` 仍然失敗關閉。細節見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md) 第 9 節同產品倉 [`docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)。
 
@@ -58,7 +58,7 @@
 
 已知有正式 Cloud Run 修訂曾經處於 `Ready=False`。呢項係已知事件類型，用來提醒：唔好把「服務而家似行緊」等同「所有修訂都健康」，亦唔好用更新正式服務嘅即時指令去當修復建議。
 
-本倉**唔寫死**修訂名稱、時間或而家係唔係仍然非 Ready；呢啲即時值未喺本倉核實。要處理或宣布已修復，必須有可核對證據，並走待確認，而**唔係**叫人重試 `gcloud run services update`。
+呢個資料夾**唔寫死**修訂名稱、時間或而家係唔係仍然非 Ready；呢啲即時值未喺呢個資料夾核實。要處理或宣布已修復，必須有可核對證據，並走待確認，而**唔係**叫人重試 `gcloud run services update`。
 
 ## API 同已拍板架構
 
@@ -68,7 +68,7 @@
 - 令 API 喺缺少 snapshot／manifest 時改為編造資料（產品現況係缺失時回 `503`，唔編造）
 - 改鎖位、commit、回滾或反饋契約，而呢啲契約已喺產品官方文件說明
 
-產品 API 同攝取行為以產品倉 README 同相關文件為準。本倉只要求：破壞契約就要升級，唔好當純重整程式碼。
+產品 API 同攝取行為以產品倉 README 同相關文件為準。呢個資料夾只要求：破壞契約就要升級，唔好當純重整程式碼。
 
 ## 審查時要問嘅對照
 

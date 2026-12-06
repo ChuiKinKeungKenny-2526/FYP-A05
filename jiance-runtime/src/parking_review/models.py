@@ -5,12 +5,12 @@ from typing import Any
 
 from parking_review.usages import Usage
 
-# Agreed repo-root pointer in every slim Discord footer. Not a blob/tree URL.
-# Official memory remains 檢測倉 main; this is only a first-look path to the index.
-# Do not wrap the URL in parentheses: Discord autolink swallows a following
-# fullwidth "）" into the href (ending in %EF%BC%89).
+# Folder pointer in every slim Discord footer. Not a blob URL.
+# Official memory is the product repo folder. Do not wrap the URL in
+# parentheses: Discord autolink swallows a following fullwidth "）".
 FOOTER_INDEX_POINTER = (
-    "索引：檢測倉 REPLY_REFS.md https://github.com/ChuiKinKeungKenny-2526/FYP-A05-jiance"
+    "索引：jiance檢測倉/REPLY_REFS.md "
+    "https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉"
 )
 
 
@@ -63,7 +63,7 @@ class Citation:
         if indexes:
             lines.append("、".join(indexes))
         lines.append(FOOTER_INDEX_POINTER)
-        lines.append(f"依據：{self.pack_version}；檢測倉 `{sha}`。")
+        lines.append(f"依據：{self.pack_version}；jiance檢測倉 `{sha}`。")
         return "\n".join(lines)
 
 

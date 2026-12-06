@@ -59,8 +59,8 @@ OFFICIAL_MEMORY_FILES = (
 HK = ZoneInfo("Asia/Hong_Kong")
 
 _PRODUCT_REPO = "ChuiKinKeungKenny-2526/FYP-A05"
-# Complete https URLs only. FYP-A05-jiance is excluded by the trailing slash
-# path that follows FYP-A05.
+# Complete https URLs only. A historical issues-repository URL is not a
+# product pull request, because the path after FYP-A05 is not /pull.
 _PR_URL = re.compile(
     r"https://(?:www\.)?github\.com/ChuiKinKeungKenny-2526/FYP-A05/pull/(\d+)",
     re.IGNORECASE,

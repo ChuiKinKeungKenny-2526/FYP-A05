@@ -26,6 +26,7 @@ def build_local_config(fixture: Path | None = None) -> Config:
         memory_source="local",
         memory_local_root=root,
         llm_provider="stub",
+        jiance_memory_prefix="",
     )
 
 

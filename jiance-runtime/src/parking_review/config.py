@@ -38,8 +38,51 @@ def parse_vertex_failover_projects(
     return tuple(out)
 
 
-DEFAULT_JIANCE_REPO = "ChuiKinKeungKenny-2526/FYP-A05-jiance"
+# Official memory lives in the product repo, under this folder.
+DEFAULT_JIANCE_REPO = "ChuiKinKeungKenny-2526/FYP-A05"
 DEFAULT_PRODUCT_REPO = "ChuiKinKeungKenny-2526/FYP-A05"
+DEFAULT_JIANCE_MEMORY_PREFIX = "jiance檢測倉"
+
+# Unofficial Q&A issues stay on the existing issues list.
+# This repository is not the official memory source.
+ISSUES_ARCHIVE_REPO = "ChuiKinKeungKenny-2526/FYP-A05-jiance"
+
+
+def memory_prefix(value: str | None) -> str:
+    return (value or "").strip().strip("/")
+
+
+def join_memory_path(prefix: str | None, path: str) -> str:
+    """Prefix an official-memory path. A path that already has the prefix stays."""
+    folder = memory_prefix(prefix)
+    clean = (path or "").lstrip("/")
+    if not clean:
+        return folder
+    if not folder or clean == folder or clean.startswith(folder + "/"):
+        return clean
+    return f"{folder}/{clean}"
+
+
+def github_memory_source(repo: str, prefix: str | None) -> str:
+    slug = (repo or "").strip().strip("/")
+    folder = memory_prefix(prefix)
+    if folder:
+        return f"github:{slug}/{folder}"
+    return f"github:{slug}"
+
+
+def split_github_memory_source(source: str) -> tuple[str, str]:
+    """Return (owner/repo, prefix) from a github source or repo string."""
+    raw = (source or "").strip()
+    if raw.startswith("github:"):
+        raw = raw.split(":", 1)[1]
+    raw = raw.strip().strip("/")
+    parts = [part for part in raw.split("/") if part]
+    if len(parts) >= 3:
+        return f"{parts[0]}/{parts[1]}", "/".join(parts[2:])
+    if len(parts) == 2:
+        return f"{parts[0]}/{parts[1]}", ""
+    return raw, ""
 
 REQUIRED_MEMORY_FILES = (
     "README.md",
@@ -78,6 +121,7 @@ class Config:
     memory_source: str = "github"  # github | local
     jiance_repo: str = DEFAULT_JIANCE_REPO
     jiance_ref: str = "main"
+    jiance_memory_prefix: str = DEFAULT_JIANCE_MEMORY_PREFIX
     product_repo: str = DEFAULT_PRODUCT_REPO
     product_ref: str = "main"
     memory_local_root: Path | None = None
@@ -103,10 +147,15 @@ class Config:
     @staticmethod
     def from_env() -> "Config":
         root = _env("MEMORY_LOCAL_ROOT")
+        if "JIANCE_MEMORY_PREFIX" in os.environ:
+            prefix = memory_prefix(os.environ.get("JIANCE_MEMORY_PREFIX"))
+        else:
+            prefix = DEFAULT_JIANCE_MEMORY_PREFIX
         return Config(
             memory_source=_env("MEMORY_SOURCE", "github") or "github",
             jiance_repo=_env("JIANCE_REPO", DEFAULT_JIANCE_REPO) or DEFAULT_JIANCE_REPO,
             jiance_ref=_env("JIANCE_REF", "main") or "main",
+            jiance_memory_prefix=prefix,
             product_repo=_env("PRODUCT_REPO", DEFAULT_PRODUCT_REPO) or DEFAULT_PRODUCT_REPO,
             product_ref=_env("PRODUCT_REF", "main") or "main",
             memory_local_root=Path(root) if root else None,

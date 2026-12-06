@@ -2,7 +2,7 @@
 
 Classmate「是」only escalates a complete risk suggestion into 待確認.
 It is never official confirmation. Official confirmation remains
-檢測倉 PR + check_memory_schema.py + the designated confirmer saying
+a product PR that only changes jiance檢測倉/ + check_memory_schema.py + the designated confirmer saying
 「合 PR #N」to the evaluation assistant. This module never writes
 GitHub, never merges product main, and never applies to official cloud.
 """

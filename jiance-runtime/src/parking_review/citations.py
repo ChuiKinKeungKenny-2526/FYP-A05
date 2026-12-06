@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from parking_review.classmate_ux import supplement_block_index
-from parking_review.config import DEFAULT_JIANCE_REPO
+from parking_review.config import DEFAULT_JIANCE_REPO, split_github_memory_source
 from parking_review.models import Citation, FOOTER_INDEX_POINTER, ForumEvent, OfficialMemory, Reply
 from parking_review.notifications import plan_index_gap_notice
 from parking_review.reply_refs import (
@@ -36,10 +36,7 @@ def make_citation(
             ordered.append(path)
     # Footers no longer dump every grounding file. Keep PACK.md only when it
     # should appear as a short index (`PACK.md @ sha`), not as a raw URL.
-    repo = DEFAULT_JIANCE_REPO
-    source = memory.source or ""
-    if source.startswith("github:"):
-        repo = source.split(":", 1)[1] or repo
+    repo, _prefix = _memory_location(memory)
     return Citation(
         pack_version=memory.pack_version,
         commit_sha=memory.commit_sha,
@@ -80,11 +77,16 @@ def insert_before_footer(text: str, block: str) -> str:
     return blob + "\n" + repair + "\n"
 
 
-def _memory_repo(memory: OfficialMemory) -> str:
+def _memory_location(memory: OfficialMemory) -> tuple[str, str]:
     source = memory.source or ""
     if source.startswith("github:"):
-        return source.split(":", 1)[1] or DEFAULT_JIANCE_REPO
-    return DEFAULT_JIANCE_REPO
+        repo, prefix = split_github_memory_source(source)
+        return repo or DEFAULT_JIANCE_REPO, prefix
+    return DEFAULT_JIANCE_REPO, ""
+
+
+def _memory_repo(memory: OfficialMemory) -> str:
+    return _memory_location(memory)[0]
 
 
 def _is_footer_index_line(line: str) -> bool:
@@ -129,7 +131,7 @@ def _reattach_footer(text: str, citation: Citation) -> str:
 def apply_index_policy(reply: Reply, event: ForumEvent, memory: OfficialMemory) -> Reply:
     """Keep known short ids short; fall back once, and plan a #檢查通知.
 
-    Does not write GitHub, open a 檢測倉 PR, or edit REPLY_REFS.md.
+    Does not write GitHub, open an official-memory PR, or edit REPLY_REFS.md.
     """
     if reply.ignored and not (reply.text or "").strip():
         return reply
@@ -163,7 +165,8 @@ def apply_index_policy(reply: Reply, event: ForumEvent, memory: OfficialMemory) 
                 files = [path for path in files if path not in {"CURRENT_STATUS.md", "現況板"}]
                 dropped_board = True
                 sha = (memory.commit_sha or "main").strip() or "main"
-                url = official_blob_url(_memory_repo(memory), sha, "CURRENT_STATUS.md")
+                repo, prefix = _memory_location(memory)
+                url = official_blob_url(repo, sha, "CURRENT_STATUS.md", prefix=prefix)
                 resolved = resolve_cite("現況板", url=url, reply_refs_md=index_md)
                 if resolved.gap:
                     gaps.append(resolved.gap)

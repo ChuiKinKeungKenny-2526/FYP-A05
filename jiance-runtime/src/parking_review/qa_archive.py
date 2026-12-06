@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 from urllib.parse import quote
 
-from parking_review.config import DEFAULT_JIANCE_REPO, Config, secret_from_env
+from parking_review.config import ISSUES_ARCHIVE_REPO, Config, secret_from_env
 from parking_review.models import ForumEvent
 from parking_review.notifications import safe_notice_text
 
@@ -143,7 +143,7 @@ def format_archive_body(event: ForumEvent, reply_text: str) -> str:
 def build_archive_payload(event: ForumEvent, reply_text: str, *, repo: str = "") -> ArchivePayload | None:
     if not should_archive(event, reply_text):
         return None
-    slug = (repo or DEFAULT_JIANCE_REPO).strip() or DEFAULT_JIANCE_REPO
+    slug = (repo or ISSUES_ARCHIVE_REPO).strip() or ISSUES_ARCHIVE_REPO
     return ArchivePayload(
         title=format_archive_title(event),
         body=format_archive_body(event, reply_text),
@@ -183,7 +183,7 @@ def github_create_issue(repo: str, payload: dict[str, Any], *, token: str = "") 
     auth = (token or _archive_token()).strip()
     if not auth:
         raise ArchiveError("GITHUB_ISSUES_TOKEN is missing")
-    slug = (repo or DEFAULT_JIANCE_REPO).strip() or DEFAULT_JIANCE_REPO
+    slug = (repo or ISSUES_ARCHIVE_REPO).strip() or ISSUES_ARCHIVE_REPO
     url = f"https://api.github.com/repos/{quote(slug, safe='/')}/issues"
     body = dict(payload or {})
     # Hard stop: this function only creates issues, it cannot address #10.
