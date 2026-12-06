@@ -109,6 +109,38 @@ links:
 revision: v1
 ```
 
+### ALIGN-005 產品 PR #59
+
+<!-- align-pr:59 -->
+```memory-item
+id: ALIGN-005
+category: 代碼已入、記憶未確認
+who: 第一線
+what: 只入咗 main、未上雲
+area: 審查流程
+until_when: null
+links:
+  - HARNESS.md
+  - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/59
+revision: v1
+```
+
+### ALIGN-006 產品 PR #61
+
+<!-- align-pr:61 -->
+```memory-item
+id: ALIGN-006
+category: 代碼已入、記憶未確認
+who: 第一線
+what: 只入咗 main、未上雲
+area: 審查流程
+until_when: null
+links:
+  - HARNESS.md
+  - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/61
+revision: v1
+```
+
 ## Demo 暫用
 
 目前空白。新增項目時必須寫 `until_when`（用到幾時），並說明唔觸及正式雲端。若該 Demo 已入產品 `main`，仍然只記喺呢一節，唔改用 ALIGN。
