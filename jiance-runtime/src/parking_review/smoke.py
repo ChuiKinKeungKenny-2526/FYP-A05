@@ -43,7 +43,138 @@ def _has_citation(text: str, pack: str, sha_prefix: str) -> bool:
     return pack in foot and sha_prefix in foot
 
 
+def run_auto_open_stopped_checks() -> list[str]:
+    """The bot must not auto-open 「請審查、準備入 main」 posts.
+
+    Discussion tags stay. A person can still apply the review tag by hand.
+    """
+    import asyncio
+    import inspect
+    from types import SimpleNamespace
+
+    from parking_review.config import Config
+    from parking_review.discord_adapter import (
+        create_forum_review_post,
+        poll_and_open_review_threads,
+        start_product_pr_poller,
+    )
+    from parking_review.github_events import (
+        ProductPullRequest,
+        github_api_get_json,
+        plan_auto_open,
+        should_auto_open_pr,
+    )
+    from parking_review.usages import ALL_USAGES, Usage, parse_usage
+
+    failures: list[str] = []
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        status = "PASS" if ok else "FAIL"
+        print(f"{status}  {name}" + (f"  ({detail})" if detail and not ok else ""))
+        if not ok:
+            failures.append(name)
+
+    pr = ProductPullRequest(
+        number=41,
+        title="文件小修正",
+        html_url="https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/41",
+        draft=False,
+        base_ref="main",
+        state="open",
+        user_login="classmate",
+        user_type="User",
+        head_repo="ChuiKinKeungKenny-2526/FYP-A05",
+        base_repo="ChuiKinKeungKenny-2526/FYP-A05",
+    )
+    check(
+        "自動開審查帖：已開、非草稿、人類作者、對住產品 main 都唔再入選",
+        should_auto_open_pr(pr) is False and plan_auto_open([pr], []) == [],
+    )
+    check(
+        "請審查標籤仍然在，討論用法同人手標籤可以解析",
+        (
+            Usage.REVIEW_PR.value == "請審查、準備入 main"
+            and parse_usage("請審查、準備入 main") is Usage.REVIEW_PR
+            and parse_usage("請審查") is Usage.REVIEW_PR
+            and Usage.QUERY in ALL_USAGES
+            and Usage.FEASIBILITY in ALL_USAGES
+            and Usage.SUGGESTION in ALL_USAGES
+            and Usage.EXPLAIN_CI in ALL_USAGES
+            and Usage.REVIEW_PR in ALL_USAGES
+        ),
+    )
+    github_read = inspect.getsource(github_api_get_json)
+    check(
+        "GitHub 助手仍然只係 GET，冇 pull request 評論寫入",
+        'method="GET"' in github_read and "POST" not in github_read and "/comments" not in github_read,
+    )
+
+    class _Tag:
+        name = "請審查、準備入 main"
+
+    class _Forum:
+        def __init__(self) -> None:
+            self.available_tags = [_Tag()]
+            self.created = 0
+            self.threads: list[object] = []
+
+        async def create_thread(self, **kwargs: object) -> object:
+            self.created += 1
+            return SimpleNamespace(id="9", name=kwargs.get("name"), jump_url="https://discord.test/9")
+
+    forum = _Forum()
+
+    async def _exercise() -> tuple[list[str], int, int, object, list[str]]:
+        listed = {"n": 0}
+
+        def list_prs() -> list[ProductPullRequest]:
+            listed["n"] += 1
+            return [pr]
+
+        def fetch_files(_pull: ProductPullRequest) -> tuple[list[str], str]:
+            raise AssertionError("auto-open must not fetch PR files")
+
+        bot = SimpleNamespace(is_closed=lambda: False)
+        opened = await poll_and_open_review_threads(
+            bot,
+            Config(),
+            list_prs=list_prs,
+            fetch_files=fetch_files,
+        )
+        post = await create_forum_review_post(
+            forum,
+            {
+                "tag": "請審查、準備入 main",
+                "title": "請審查、準備入 main：文件小修正",
+                "body": "PR：https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/41\n",
+            },
+        )
+        start_product_pr_poller(bot, Config())
+        await asyncio.sleep(0)
+        task_names = [
+            task.get_name()
+            for task in asyncio.all_tasks()
+            if task is not asyncio.current_task()
+        ]
+        return opened, forum.created, listed["n"], post, task_names
+
+    opened, created, listed, post, task_names = asyncio.run(_exercise())
+    check(
+        "自動開審查帖：輪詢唔開帖、唔讀產品 PR 清單、唔啟動輪詢",
+        (
+            opened == []
+            and created == 0
+            and listed == 0
+            and post is None
+            and "product-pr-poller" not in task_names
+        ),
+        f"opened={opened} created={created} listed={listed} post={post} tasks={task_names}",
+    )
+    return failures
+
+
 def run_smoke(fixture: Path | None = None) -> int:
+    auto_failures = run_auto_open_stopped_checks()
     root = fixture or fixture_root()
     if not (root / "PACK.md").is_file():
         print(f"FAIL: fixture missing at {root}")
@@ -56,7 +187,7 @@ def run_smoke(fixture: Path | None = None) -> int:
         print(f"FAIL: unexpected fixture sha {memory.commit_sha}")
         return 1
 
-    failures: list[str] = []
+    failures: list[str] = list(auto_failures)
 
     def check(name: str, ok: bool, detail: str = "") -> None:
         status = "PASS" if ok else "FAIL"

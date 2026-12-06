@@ -12,18 +12,13 @@ import os
 from typing import Any
 
 from parking_review.classmate_ux import supplement_block_index
-from parking_review.config import DEFAULT_PRODUCT_REPO, Config, secret_from_env
+from parking_review.config import Config, secret_from_env
 from parking_review.confirmer_thread import CONFIRMER_STARTER, confirmer_thread_name
 from parking_review.git_memory import load_official_memory
 from parking_review.github_events import (
     ForumPostSnapshot,
     POLL_INTERVAL_SECONDS,
-    auto_open_review_thread_payload,
-    fetch_pr_file_changes_safe,
     is_review_usage_tag,
-    list_open_product_prs,
-    plan_auto_open,
-    review_event_for_pr,
 )
 from parking_review.official_confirm import (
     PendingDiscussion,
@@ -624,7 +619,7 @@ async def collect_forum_post_snapshots(
     *,
     archived_limit: int = 100,
 ) -> list[ForumPostSnapshot]:
-    """Read 官方討論 threads for auto-open dedup. Failures yield a partial list."""
+    """Read 官方討論 threads. This does not create posts."""
     out: list[ForumPostSnapshot] = []
     seen: set[str] = set()
 
@@ -693,60 +688,14 @@ async def collect_forum_post_snapshots(
     return out
 
 
-def _forum_review_tag(forum: Any, tag_name: str) -> Any | None:
-    wanted = (tag_name or "").strip()
-    for tag in list(getattr(forum, "available_tags", None) or []):
-        if str(getattr(tag, "name", "") or "").strip() == wanted:
-            return tag
-    return None
-
-
 async def create_forum_review_post(forum: Any, payload: dict[str, str]) -> Any | None:
-    """Open a tagged 官方討論 post. Returns the thread, or None on failure."""
-    creator = getattr(forum, "create_thread", None)
-    if not callable(creator):
-        log.warning("product PR poll: forum create_thread is unavailable")
-        return None
-    tag = _forum_review_tag(forum, payload.get("tag") or "")
-    if tag is None:
-        log.warning(
-            "product PR poll: official tag %s is missing; not opening a post",
-            payload.get("tag") or "",
-        )
-        return None
-    kwargs: dict[str, Any] = {
-        "name": payload.get("title") or "請審查、準備入 main",
-        "content": payload.get("body") or "",
-        "applied_tags": [tag],
-    }
-    try:
-        result = await creator(**kwargs)
-    except TypeError:
-        try:
-            result = await creator(
-                name=kwargs["name"],
-                content=kwargs["content"],
-                applied_tags=[tag],
-            )
-        except Exception as exc:
-            log.warning(
-                "product PR poll: create_thread failed (%s: %s)",
-                type(exc).__name__,
-                _exc_brief(exc),
-            )
-            return None
-    except Exception as exc:
-        log.warning(
-            "product PR poll: create_thread failed (%s: %s)",
-            type(exc).__name__,
-            _exc_brief(exc),
-        )
-        return None
-    thread = getattr(result, "thread", None) or result
-    if thread is None:
-        log.warning("product PR poll: create_thread returned no thread")
-        return None
-    return thread
+    """Do not open a 「請審查、準備入 main」 post.
+
+    A person may still apply that tag in Discord. This bot does not create it.
+    """
+    _ = (forum, payload)
+    log.info("product PR auto-open is off; not creating a 請審查、準備入 main post")
+    return None
 
 
 def _bot_is_closed(bot: Any) -> bool:
@@ -763,8 +712,7 @@ async def resolve_forum_channel(bot: Any, config: Config) -> Any | None:
     """Resolve 官方討論 by configured ID, or by the official channel name.
 
     Live 00019 has no DISCORD_FORUM_CHANNEL_ID; incoming messages already
-    fall back to the name 「官方討論」。Auto-open uses the same fallback
-    instead of requiring a new Cloud Run env var.
+    fall back to the name 「官方討論」。Forum readers use the same fallback.
     """
     forum_id = (config.discord_forum_channel_id or "").strip()
     if forum_id:
@@ -834,151 +782,27 @@ async def poll_and_open_review_threads(
     fetch_files: Any = None,
     memory: Any = None,
 ) -> list[str]:
-    """One poll cycle: open missing review posts and reuse the first-review notice.
+    """Do not open 「請審查、準備入 main」 posts.
 
-    Returns the PR URLs that got a new forum post. Never raises to the caller
-    for a single PR failure. Does not change Cloud Run ingress.
+    Returns no URLs. Posts a person already opened, including that tag, are
+    still handled on message. This cycle does not read the product PR list
+    and does not write GitHub.
     """
-    opened: list[str] = []
-    forum = await resolve_forum_channel(bot, config)
-    if forum is None:
-        return opened
-    repo = config.product_repo or DEFAULT_PRODUCT_REPO
-    base = config.product_ref or "main"
-    try:
-        if list_prs is not None:
-            loaded = list_prs() if callable(list_prs) else list_prs
-            if asyncio.iscoroutine(loaded):
-                loaded = await loaded
-            elif callable(getattr(loaded, "__await__", None)):
-                loaded = await loaded
-            prs = list(loaded)
-        else:
-            prs = await asyncio.to_thread(list_open_product_prs, repo, base=base)
-    except Exception as exc:
-        log.warning(
-            "product PR poll: list failed (%s: %s)",
-            type(exc).__name__,
-            _exc_brief(exc),
-        )
-        return opened
-    try:
-        posts = await collect_forum_post_snapshots(forum)
-    except Exception as exc:
-        log.warning(
-            "product PR poll: cannot read forum posts (%s: %s)",
-            type(exc).__name__,
-            _exc_brief(exc),
-        )
-        return opened
-    planned = plan_auto_open(prs, posts, product_repo=repo, product_base=base)
-    if not planned:
-        return opened
-    loaded_memory = memory
-    for pr in planned:
-        try:
-            payload = auto_open_review_thread_payload(pr.html_url, pr.title)
-            thread = await create_forum_review_post(forum, payload)
-            if thread is None:
-                continue
-            opened.append(pr.html_url)
-            if fetch_files is not None:
-                fetched = fetch_files(pr)
-                if asyncio.iscoroutine(fetched):
-                    fetched = await fetched
-                paths, diff = fetched
-            else:
-                paths, diff = await asyncio.to_thread(fetch_pr_file_changes_safe, repo, pr.number)
-            event = review_event_for_pr(
-                pr_url=pr.html_url,
-                changed_paths=list(paths or []),
-                diff_text=diff or "",
-                author=pr.user_login or "github",
-                against_main=True,
-            )
-            if event is None:
-                continue
-            event.thread_id = str(getattr(thread, "id", "") or "")
-            event.thread_name = str(getattr(thread, "name", "") or payload["title"])
-            event.thread_url = str(getattr(thread, "jump_url", "") or "")
-            if loaded_memory is None:
-                loaded_memory = await asyncio.to_thread(load_official_memory, config)
-            reply = await process_review_event(
-                bot,
-                config,
-                event,
-                thread,
-                memory=loaded_memory,
-            )
-            if not (reply.inspect_notice or "").strip():
-                from parking_review.notifications import format_inspect_notice
-                from parking_review.reply_refs import short_github_index
-
-                notice = format_inspect_notice(
-                    title=f"產品 PR 審查：{short_github_index(pr.html_url) or pr.html_url}",
-                    link=pr.html_url,
-                    conclusion="待影響面掃描（程式未強制標高風險）",
-                )
-                if config.discord_inspect_notify_channel_id:
-                    await send_notice(
-                        bot,
-                        config.discord_inspect_notify_channel_id,
-                        notice,
-                        "inspect",
-                    )
-        except Exception as exc:
-            log.warning(
-                "product PR poll: failed on #%s (%s: %s)",
-                getattr(pr, "number", "?"),
-                type(exc).__name__,
-                _exc_brief(exc),
-            )
-    return opened
-
-
-async def _product_pr_poll_loop(bot: Any, config: Config) -> None:
-    waiter = getattr(bot, "wait_until_ready", None)
-    if callable(waiter):
-        try:
-            await waiter()
-        except Exception as exc:
-            log.warning(
-                "product PR poller: wait_until_ready failed (%s: %s)",
-                type(exc).__name__,
-                _exc_brief(exc),
-            )
-    interval = POLL_INTERVAL_SECONDS
-    while not _bot_is_closed(bot):
-        try:
-            await poll_and_open_review_threads(bot, config)
-        except Exception as exc:
-            log.warning(
-                "product PR poll: cycle failed (%s: %s)",
-                type(exc).__name__,
-                _exc_brief(exc),
-            )
-        try:
-            await asyncio.sleep(interval)
-        except asyncio.CancelledError:
-            raise
+    _ = (bot, config, list_prs, fetch_files, memory)
+    return []
 
 
 def start_product_pr_poller(bot: Any, config: Config) -> None:
-    """Start the in-process poller once. Safe to call again on Discord reconnect."""
+    """Do not start a poller that would open 「請審查、準備入 main」 posts.
+
+    on_ready still calls this on connect and reconnect. Discussion handling
+    stays on the message path.
+    """
+    _ = config
     if getattr(bot, "_product_pr_poller_started", False):
         return
     bot._product_pr_poller_started = True
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        log.warning("product PR poller: no running event loop")
-        bot._product_pr_poller_started = False
-        return
-    loop.create_task(_product_pr_poll_loop(bot, config), name="product-pr-poller")
-    log.info(
-        "product PR poller started (every %s seconds, ingress unchanged)",
-        POLL_INTERVAL_SECONDS,
-    )
+    log.info("product PR auto-open is off; not creating 請審查、準備入 main posts")
 
 
 

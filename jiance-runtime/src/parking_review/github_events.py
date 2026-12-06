@@ -1,8 +1,9 @@
 """GitHub PR helpers for first-line review. No workflow is added to 檢測倉.
 
-The Discord Gateway process may poll the public product-repo API and open a
-「請審查、準備入 main」 forum post when none already exists. Optional
-GITHUB_TOKEN is read-only, and only used to raise GitHub rate limits.
+The Discord Gateway does not auto-open a 「請審查、準備入 main」 forum post.
+A person may still apply that tag by hand. Optional GITHUB_TOKEN is read-only,
+and only used to raise GitHub rate limits. This module does not post GitHub
+pull-request comments.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from parking_review.usages import Usage, parse_usage
 
 log = logging.getLogger(__name__)
 
-# In-process Gateway poll interval. Approved window is every 1–2 minutes.
+# In-process Gateway poll interval for readers that are still on.
+# The product-PR auto-open poller does not start.
 POLL_INTERVAL_SECONDS = 90
 
 _GITHUB_ACCEPT = "application/vnd.github+json"
@@ -82,7 +84,7 @@ class ProductPullRequest:
 
 @dataclass(frozen=True)
 class ForumPostSnapshot:
-    """One forum thread as seen for auto-open dedup. Not official memory."""
+    """One forum thread as read from Discord. Not official memory, and not a post to create."""
 
     title: str
     body: str
@@ -150,23 +152,14 @@ def should_auto_open_pr(
     product_repo: str = DEFAULT_PRODUCT_REPO,
     product_base: str = "main",
 ) -> bool:
-    """True if this open product PR should get a review post (ignoring dedup)."""
-    if pr is None or pr.number <= 0:
-        return False
-    if (pr.state or "open").lower() != "open":
-        return False
-    if pr.draft:
-        return False
-    if (pr.base_ref or "") != (product_base or "main"):
-        return False
-    if pr.author_is_bot:
-        return False
-    repo = _norm_repo(pr.base_repo or product_repo)
-    if repo != _norm_repo(product_repo):
-        return False
-    if not (pr.html_url or "").strip():
-        return False
-    return True
+    """False. This source does not auto-open a 「請審查、準備入 main」 post.
+
+    Callers may still pass an open, non-draft, human-authored product PR that
+    targets main. None of those facts select a post. The tag remains for a
+    person who applies it by hand.
+    """
+    _ = (pr, product_repo, product_base)
+    return False
 
 
 def is_review_usage_tag(tag: str) -> bool:
@@ -240,25 +233,9 @@ def plan_auto_open(
     product_repo: str = DEFAULT_PRODUCT_REPO,
     product_base: str = "main",
 ) -> list[ProductPullRequest]:
-    """PRs that should get a new review post, oldest number first."""
-    posts = list(existing_posts or [])
-    planned: list[ProductPullRequest] = []
-    for pr in sorted((prs or []), key=lambda item: item.number):
-        if not should_auto_open_pr(pr, product_repo=product_repo, product_base=product_base):
-            continue
-        if review_thread_already_exists(pr, posts, product_repo=product_repo):
-            continue
-        planned.append(pr)
-        # Same cycle: treat the planned post as already reserved.
-        payload = auto_open_review_thread_payload(pr.html_url, pr.title)
-        posts.append(
-            ForumPostSnapshot(
-                title=payload["title"],
-                body=payload["body"],
-                tags=(payload["tag"],),
-            )
-        )
-    return planned
+    """No product PR is selected for an automatic review post."""
+    _ = (prs, existing_posts, product_repo, product_base)
+    return []
 
 
 def inspect_notice_for_ci(
@@ -313,7 +290,7 @@ def _review_thread_title(pr_title: str) -> str:
 
 
 def auto_open_review_thread_payload(pr_url: str, title: str) -> dict[str, str]:
-    """Describe the forum post the bot should create for a product PR targeting main."""
+    """Text shape kept for callers. The running bot does not post it."""
     return {
         "tag": Usage.REVIEW_PR.value,
         "title": _review_thread_title(title),
