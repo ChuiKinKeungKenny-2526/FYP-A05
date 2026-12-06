@@ -52,13 +52,13 @@ Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，�
 id: ALIGN-001
 category: 代碼已入、記憶未確認
 who: 第一線
-what: 只入咗 main、未上雲
+what: 已正式上雲
 area: 審查流程
 until_when: null
 links:
   - HARNESS.md
   - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/51
-revision: v1
+revision: v2
 ```
 
 ### ALIGN-002 產品 PR #52
@@ -68,13 +68,13 @@ revision: v1
 id: ALIGN-002
 category: 代碼已入、記憶未確認
 who: 第一線
-what: 只入咗 main、未上雲
+what: 已正式上雲
 area: 審查流程
 until_when: null
 links:
   - HARNESS.md
   - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/52
-revision: v1
+revision: v2
 ```
 
 ### ALIGN-003 產品 PR #55
@@ -84,13 +84,13 @@ revision: v1
 id: ALIGN-003
 category: 代碼已入、記憶未確認
 who: 第一線
-what: 只入咗 main、未上雲
+what: 已正式上雲
 area: 其他
 until_when: null
 links:
   - HARNESS.md
   - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/55
-revision: v1
+revision: v2
 ```
 
 ### ALIGN-004 產品 PR #57
@@ -100,13 +100,13 @@ revision: v1
 id: ALIGN-004
 category: 代碼已入、記憶未確認
 who: 第一線
-what: 只入咗 main、未上雲
+what: 已正式上雲
 area: 其他
 until_when: null
 links:
   - HARNESS.md
   - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/57
-revision: v1
+revision: v2
 ```
 
 ### ALIGN-005 產品 PR #59
@@ -116,13 +116,13 @@ revision: v1
 id: ALIGN-005
 category: 代碼已入、記憶未確認
 who: 第一線
-what: 只入咗 main、未上雲
+what: 已正式上雲
 area: 審查流程
 until_when: null
 links:
   - HARNESS.md
   - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/59
-revision: v1
+revision: v2
 ```
 
 ### ALIGN-006 產品 PR #61
@@ -132,13 +132,13 @@ revision: v1
 id: ALIGN-006
 category: 代碼已入、記憶未確認
 who: 第一線
-what: 只入咗 main、未上雲
+what: 已正式上雲
 area: 審查流程
 until_when: null
 links:
   - HARNESS.md
   - https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/61
-revision: v1
+revision: v2
 ```
 
 ## Demo 暫用

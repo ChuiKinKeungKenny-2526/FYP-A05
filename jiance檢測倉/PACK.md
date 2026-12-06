@@ -2,7 +2,7 @@
 
 ```pack-meta
 pack_version: PACK-v1.5
-issued_on: "2026-11-30"
+issued_on: "2026-12-07"
 required_files:
   - README.md
   - PACK.md
@@ -19,7 +19,7 @@ required_files:
 
 呢份係**短地圖加硬規則**，唔係官方設計全文。做嘢前先讀完，再按需要打開下面嘅正文。
 
-**現行版本：PACK-v1.5**（2026-11-30）  
+**現行版本：PACK-v1.5**（2026-12-07）  
 若你手上嘅精煉包唔係呢個版本，**先更新再繼續**。
 
 - 而家官方記憶：https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉
