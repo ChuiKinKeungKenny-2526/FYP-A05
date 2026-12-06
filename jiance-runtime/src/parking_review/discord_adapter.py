@@ -32,6 +32,7 @@ from parking_review.account_map import (
     sighting_from_message,
 )
 from parking_review.qa_archive import archive_qa, should_archive
+from parking_review.status_align import run_status_align_cycle
 from parking_review.status_pending import schedule_status_pending
 from parking_review.notifications import (
     attach_confirmer_thread_info,
@@ -1594,6 +1595,59 @@ def start_official_confirm_poller(bot: Any, config: Config) -> None:
     )
 
 
+def start_status_align_poller(bot: Any, config: Config) -> None:
+    """程式定時睇已合併產品 PR。模型唔可以呼叫呢條路。"""
+    if getattr(bot, "_status_align_poller_started", False):
+        return
+    bot._status_align_poller_started = True
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        log.warning("代碼已入寫入：沒有事件迴圈，略過（唔係確認）")
+        bot._status_align_poller_started = False
+        return
+    loop.create_task(_status_align_poll_loop(bot, config), name="status-align-board")
+    log.info("代碼已入寫入排程已開始（未合併，唔係確認）")
+
+
+async def _status_align_poll_loop(bot: Any, config: Config) -> None:
+    waiter = getattr(bot, "wait_until_ready", None)
+    if callable(waiter):
+        try:
+            await waiter()
+        except Exception as exc:
+            log.warning("代碼已入寫入：等待就緒失敗（%s）", type(exc).__name__)
+    announced = False
+    while not _bot_is_closed(bot):
+        try:
+            outcomes = await asyncio.to_thread(run_status_align_cycle, config)
+        except Exception as exc:
+            log.warning("代碼已入寫入週期失敗（唔係確認）(%s)", type(exc).__name__)
+            outcomes = []
+        else:
+            missing = [
+                item
+                for item in outcomes
+                if (not item.wrote) and "GITHUB_STATUS_TOKEN" in (item.reason or "")
+            ]
+            if missing and not announced:
+                log.info(
+                    "代碼已入、記憶未確認略過：GITHUB_STATUS_TOKEN 未設定。"
+                    "呢個略過唔係確認，亦唔會推送 main。"
+                )
+                announced = True
+            for outcome in outcomes:
+                if outcome.wrote:
+                    log.info(
+                        "代碼已入、記憶未確認已寫入產品倉 pull request #%s（未合併，唔係確認）",
+                        outcome.pr_number,
+                    )
+        try:
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+        except asyncio.CancelledError:
+            raise
+
+
 def run_bot() -> None:
     """Start a gateway client if discord.py and a token are both present."""
     token = require_bot_token()
@@ -1620,6 +1674,7 @@ def run_bot() -> None:
         log.info("Discord bot signed in as %s", bot.user)
         start_product_pr_poller(bot, config)
         start_official_confirm_poller(bot, config)
+        start_status_align_poller(bot, config)
         start_supplement_retry_poller(bot, config)
 
     @bot.event

@@ -45,3 +45,14 @@ python3 -m parking_review smoke
 - 呢條路只寫待確認。唔改 ALIGN、DEMO、IDEA、GAP 或其他節，唔改已拍板檔，唔改精煉包戳。
 - 預設 `JIANCE_REPO` 係產品倉，`JIANCE_MEMORY_PREFIX` 係 `jiance檢測倉`。本地 `MEMORY_LOCAL_ROOT` 可以指向官方記憶資料夾（前綴留空），或者指向產品倉根（用前綴）。
 - 呢份改動本身唔建立密鑰、唔部署 Project B、唔寫線上服務。真寫入要等之後部署，而且要有真正嘅待確認項目。
+
+## 現況板代碼已入窄路（狀態欄 v1）
+
+狀態欄就係現況板已有標題「## 代碼已入、記憶未確認」。程式見到產品 pull request 合併入 `main`，而且嗰張唔係只改 `jiance檢測倉/` 嘅官方記憶 PR、官方記憶仍然未對齊，就可以用同一支 `GITHUB_STATUS_TOKEN` 只改呢一節，項目只可以係 `ALIGN-###`。
+
+- v1 嘅 `what` 固定為「只入咗 main、未上雲」。機械人唔會寫成已正式上雲。
+- 標記係 `<!-- status-align-board -->`，同待確認嘅 `<!-- status-pending-board -->` 分開。同時只維持一張寫入器 pull request。
+- 純測試、改動清單入面有官方記憶檔、或者讀唔到官方記憶，都保守唔寫。官方記憶專用 PR 唔觸發。
+- 只改 ALIGN 一節。待確認、Demo、試行中、已知差距、開放問題、理想／未做、已拍板檔、精煉包戳都唔摸。寫入前跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`。
+- 模型唔可以呼叫呢條路。未設定權杖就略過。機械人拒絕推送 `main`，亦拒絕合併。
+- 呢份改動唔建立新 secret、唔部署 Cloud Run、唔改官方記憶。官方記憶仍然寫「寫入尚未上線」，要等指定確認人另合併先至可以改呢句。
