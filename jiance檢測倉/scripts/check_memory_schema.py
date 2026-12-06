@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""檢查本倉官方記憶檔嘅編號、分類、必填欄同連結，以及回覆引用索引係咪齊。唔經語言模型。"""
+"""檢查官方記憶資料夾嘅編號、分類、必填欄同連結，以及回覆引用索引係咪齊。唔經語言模型。"""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ ALIAS_PAIR_RE = re.compile(r"`([^`]+)`\s*→\s*`([^`]+)`")
 DECL_ALIAS_RE = re.compile(r"^特別短名\s*[:：]\s*(.*)$")
 DECL_SKIP_RE = re.compile(r"^唔使入索引\s*[:：]\s*(.*)$")
 SKIP_EMPTY_TOKENS = {"", "無", "冇", "無。", "冇。", "（無）", "（冇）", "(無)", "(冇)"}
-GENERIC_PR_RE = re.compile(r"^(?:產品|檢測倉) PR #(?:\d+|N)$")
+GENERIC_PR_RE = re.compile(r"^產品 PR #(?:\d+|N)$")
 GENERIC_CI_RE = re.compile(r"^產品 CI (?:\d+|<run id>|<run_id>)$")
 GENERIC_FILE_AT_COMMIT_RE = re.compile(r"^.+\s@\s\S+$")
 ORDINARY_SOURCE_RE = re.compile(
@@ -221,7 +221,7 @@ def version_number(version: str) -> int | None:
 
 
 def is_generic_short_form(token: str) -> bool:
-    """產品 PR、產品 CI、檢測倉 PR、檔名 @ commit。呢啲唔使逐個開新編號。"""
+    """產品 PR、產品 CI、檔名 @ commit。呢啲唔使逐個開新編號。官方記憶 PR 用產品 PR。"""
     text = token.strip().strip("`").strip()
     if text == "檔名 @ commit":
         return True
@@ -614,8 +614,7 @@ def self_check() -> list[str]:
         "產品 PR #N",
         "產品 CI 123456789",
         "產品 CI <run id>",
-        "檢測倉 PR #5",
-        "檢測倉 PR #N",
+        "產品 PR #5",
         "PACK.md @ c17abb36",
         "檔名 @ commit",
         "src/app.py",
@@ -647,8 +646,8 @@ def self_check() -> list[str]:
             "",
             "- `產品 PR #12` → 產品倉 `/pull/12`",
             "- `產品 CI 123456789` → 產品倉 `/actions/runs/123456789`",
-            "- `檢測倉 PR #5` → 檢測倉 `/pull/5`",
-            "- `PACK.md @ c17abb36` → 檢測倉 `/blob/c17abb36/PACK.md`",
+            "- `產品 PR #5` → 產品倉 `/pull/5`",
+            "- `jiance檢測倉/PACK.md @ c17abb36` → 產品倉 `/blob/c17abb36/jiance檢測倉/PACK.md`",
             "- `現況板` → `CURRENT_STATUS.md`",
             "- 檔案用「檔名 @ commit」",
             "- 同學上載 `src/app.py` 唔使新編號",
@@ -668,7 +667,7 @@ def self_check() -> list[str]:
             "self-check: 齊全嘅回覆引用索引應通過，實際係 "
             + "; ".join(valid_errors)
         )
-    for token in ("產品 PR #12", "產品 CI 123456789", "檢測倉 PR #5", "src/app.py"):
+    for token in ("產品 PR #12", "產品 CI 123456789", "產品 PR #5", "src/app.py"):
         if any(token in item and "編號" in item for item in valid_errors):
             failures.append(f"self-check: 不應要求為「{token}」開新編號")
 
@@ -840,7 +839,7 @@ def check_links(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="檢查 FYP-A05 檢測倉官方記憶檔格式同回覆引用索引（唔經模型）。"
+        description="檢查產品倉 jiance檢測倉 官方記憶檔格式同回覆引用索引（唔經模型）。"
     )
     parser.add_argument(
         "--root",

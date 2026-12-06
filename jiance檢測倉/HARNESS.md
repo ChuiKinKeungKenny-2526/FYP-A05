@@ -8,11 +8,11 @@
 
 1. 讀現行精煉包，核對版本係咪 [`PACK.md`](PACK.md) 寫明嗰個。過期就先更新。
 2. 讀當下 [`CURRENT_STATUS.md`](CURRENT_STATUS.md)、同今次有關嘅 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)、[`EDGE_CASES.md`](EDGE_CASES.md)、[`DECISIONS.md`](DECISIONS.md)。
-3. 產品細節打開產品倉官方文件，而唔係憑舊對話或本倉摘要改寫產品基線。
+3. 產品細節打開產品倉官方文件，而唔係憑舊對話或呢個資料夾摘要改寫產品基線。
 4. 回覆註明所用精煉包版本，同主要依據邊幾份檔。Discord 或舊傾偈同 Git 衝突時，以 Git 為準。
-5. 讀現況板係要對住官方原文，唔係把板上關於即時雲端現況嘅句子重寫成已核實嘅當下事實。呢個係一類硬規則，唔只係某一句禁詞：包括映像係咪喺倉庫、係咪已經／尚未／仲未返到、邊個修訂、邊個映像標籤、流量百分比。呢啲即時雲端數值或過時結語一律唔當已核實；遇到呢類問題，只可以叫人睇現況板原文，唔好自行斷言「已經回到」或「尚未回到／仲未返到」。現況板其他已列明嘅差距、待確認項同手續，仍然以板上原文為準。呢條唔等於改現況板正文。板上過時結語如需更正，只可以由指定確認人自己改官方記憶（自己改檔、開自己嘅檢測倉 PR）；同學同同學編程 AI 只可以通知確認人，唔可以自己開檢測倉官方記憶 PR。位置見 DEC-001。
+5. 讀現況板係要對住官方原文，唔係把板上關於即時雲端現況嘅句子重寫成已核實嘅當下事實。呢個係一類硬規則，唔只係某一句禁詞：包括映像係咪喺倉庫、係咪已經／尚未／仲未返到、邊個修訂、邊個映像標籤、流量百分比。呢啲即時雲端數值或過時結語一律唔當已核實；遇到呢類問題，只可以叫人睇現況板原文，唔好自行斷言「已經回到」或「尚未回到／仲未返到」。現況板其他已列明嘅差距、待確認項同手續，仍然以板上原文為準。呢條唔等於改現況板正文。板上過時結語如需更正，只可以由指定確認人自己改官方記憶（自己改檔，開一張只改 `jiance檢測倉/` 嘅產品倉 PR）；同學同同學編程 AI 只可以通知確認人，唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 PR。位置見 DEC-001。
 
-空位資料路徑：官方係由排程工作下載運輸署開放數據，先寫入 `raw/`，再做成地區 snapshot；`manifest.json` 指向而家已發布嘅物件。App 只問官方產品 API，唔直接連政府資料源。若 manifest 或其所指嘅 snapshot 缺失，產品 API 必須回 HTTP `503`，唔可以編造資料。呢個同個別車場回 UNKNOWN，同鎖位／commit 因競爭而回 `503 CONTENTION`，唔係同一件事。見產品倉 README「Snapshot and POI data required」，同本倉 `EDGE_CASES.md`「API 同已拍板架構」。
+空位資料路徑：官方係由排程工作下載運輸署開放數據，先寫入 `raw/`，再做成地區 snapshot；`manifest.json` 指向而家已發布嘅物件。App 只問官方產品 API，唔直接連政府資料源。若 manifest 或其所指嘅 snapshot 缺失，產品 API 必須回 HTTP `503`，唔可以編造資料。呢個同個別車場回 UNKNOWN，同鎖位／commit 因競爭而回 `503 CONTENTION`，唔係同一件事。見產品倉 README「Snapshot and POI data required」，同呢個資料夾 `EDGE_CASES.md`「API 同已拍板架構」。
 
 唔好把對話自動寫入官方記憶。
 
@@ -76,8 +76,8 @@
 
 ### 4A. 官方記憶邊個改、點合併
 
-1. **官方記憶檔只可以由指定確認人編輯。** 同學同同學編程 AI 想改官方記憶，只可以通知指定確認人；**唔可以**自己開檢測倉官方記憶 pull request。他人開咗亦唔應合併。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。
-2. 指定確認人**自己改檔**、開**自己嘅**檢測倉 PR，跑 `python3 scripts/check_memory_schema.py` 並必須通過，自己睇過之後先合併。位置見 DEC-001。
+1. **官方記憶檔只可以由指定確認人編輯。** 同學同同學編程 AI 想改官方記憶，只可以通知指定確認人；**唔可以**自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request。他人開咗亦唔應合併。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。
+2. 指定確認人**自己改檔**，開一張只改 `jiance檢測倉/` 嘅產品倉 PR，跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉` 並必須通過，自己睇過之後先合併。位置見 DEC-001。
 3. 「**合 PR #N**」仍然只可以由指定確認人使用，包括第一線開出嚟、只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 PR；唔等於講完就當已經審查完。確認人亦可以自己喺 GitHub 合併嗰張 PR。**產品 PR 永唔用「合」。**
 4. 喺 Discord 或討論打「確認」、「合 PR #N」、貼反應、或一句「OK」，永遠唔算官方記憶確認，亦唔算產品合併。
 5. GitHub 唔要求批准審查，亦唔要求 CODEOWNERS 審查（`require_code_owner_reviews` 仍然係 false）。助手或第一線唔可以自行確認。
@@ -164,7 +164,7 @@ python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉
 - `links` 必須係存在嘅官方記憶檔案、已出現嘅項目編號、或公開 `https://` 網址
 - 已駁回項目唔出現喺現況板，除非板上有對應、而且寫明仲有代碼要改返嘅項目
 - 已取代／取代關係要互相指得到
-- `REPLY_REFS.md` 以「最新版」表做回覆編號準則：每個編號同版本都有對應節（例如 `## 倉庫索引 v1`）；有更新版本時舊版本節仍然留低。特別短名要寫喺「倉庫索引」最新一節。通用短寫法（`產品 PR #N`、`產品 CI <run id>`、`檢測倉 PR #N`、`檔名 @ commit`）同產品倉普通源碼檔唔使逐個開新編號。唔會用短名引用嘅必填檔可以標「唔使入索引」
+- `REPLY_REFS.md` 以「最新版」表做回覆編號準則：每個編號同版本都有對應節（例如 `## 倉庫索引 v1`）；有更新版本時舊版本節仍然留低。特別短名要寫喺「倉庫索引」最新一節。通用短寫法（`產品 PR #N`、`產品 CI <run id>`、`檔名 @ commit`）同產品倉普通源碼檔唔使逐個開新編號。官方記憶 PR 用 `產品 PR #N`，而且只改 `jiance檢測倉/`。唔會用短名引用嘅必填檔可以標「唔使入索引」
 
 退出碼 0 代表通過。呢條檢查唔會讀產品雲端，亦唔會寫入任何遠端系統。
 
@@ -172,7 +172,7 @@ python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉
 
 呢節係俾審查 AI 解釋產品倉 `main` 嘅合併保護。官方 Cloud Run 快樂路徑見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md) 第 9 節，唔好同下面呢項混為一談。
 
-Settings 核取方塊「Require branches to be up to date before merging」已經開啟。指定確認人於 2026-12-01 親眼確認。本倉**冇**用 API 核對 `strict` 旗標，唔好寫成 API 已核實。產品倉 [`docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/57bc16244555561ba8ebf19d644b3094cd05778c/docs/OFFICIAL_STATUS.md) 喺尖端 `57bc16244555561ba8ebf19d644b3094cd05778c` 仍有一句 2026-11-29 紀錄寫 `strict` 係 false。審查時跟本節，唔好用嗰句話分支可以落後 `main` 仍合併。
+Settings 核取方塊「Require branches to be up to date before merging」已經開啟。指定確認人於 2026-12-01 親眼確認。呢個資料夾**冇**用 API 核對 `strict` 旗標，唔好寫成 API 已核實。產品倉 [`docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/57bc16244555561ba8ebf19d644b3094cd05778c/docs/OFFICIAL_STATUS.md) 喺尖端 `57bc16244555561ba8ebf19d644b3094cd05778c` 仍有一句 2026-11-29 紀錄寫 `strict` 係 false。審查時跟本節，唔好用嗰句話分支可以落後 `main` 仍合併。
 
 - 呢個設定唔阻止開 pull request。分支落後 `main` 時，佢阻止合併。
 - 同學做得到嘅話，開 pull request 之前應先把分支更新到最新 `main`。

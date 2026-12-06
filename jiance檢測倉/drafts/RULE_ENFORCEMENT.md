@@ -1,6 +1,6 @@
 # 規則對強制手段表
 
-討論中／暫時接受，不是官方記憶，不是要跟。AI 可以知道，唔可以執行、唔可以極高風險、唔可以放行、唔可以引用做依據。只有指定確認人合檢測倉 PR 之後先可能變成要跟。
+討論中／暫時接受，不是官方記憶，不是要跟。AI 可以知道，唔可以執行、唔可以極高風險、唔可以放行、唔可以引用做依據。只有指定確認人合只改 `jiance檢測倉/` 嘅產品倉 PR 之後先可能變成要跟。
 
 要跟嘅行，只寫 2026-12-03（香港時間）喺 GitHub 或已拍板文件核到、而家已經真係咁嘅擋住方法。暫時接受／討論中係之後打算點擋，唔好當成已經生效。
 
@@ -17,7 +17,7 @@
 | 官方 apply 要打 `APPLY`，再批准 `gcp-apply` | `apply.yml`：`confirm` 必須正好 `APPLY` 先入 apply job；Environment `gcp-apply`。打錯仍然跑只讀 plan，唔 apply | 而家維持呢套；簡化見下面暫時接受行 | 要跟 |
 | 官方記憶入產品 `main` 必須經 PR | 產品倉 `main` 必需要求狀態檢查係 `ci`、`high-risk`、`ai-explain`，`enforce_admins` 係 true。`require_code_owner_reviews` 仍然係 false | 維持必須經產品倉 PR | 要跟 |
 | 官方記憶格式檢查 | 合併前喺資料夾根跑 `python3 scripts/check_memory_schema.py` | 維持本地跑；唔把呢條加做第四個必需要求狀態檢查 | 要跟 |
-| 檢測倉得指定確認人合 | 實際靠 指定確認人 睇過並講「合 PR #N」之後先合。GitHub 唔要求批准審查，亦唔要求 CODEOWNERS 審查。倉內有 `CODEOWNERS`，但 `require_code_owner_reviews` 係 false，所以呢個檔而家擋唔到合併 | 維持人合；唔好當 CODEOWNERS 已經係硬閘 | 要跟 |
+| 官方記憶得指定確認人合 | 實際靠指定確認人睇過並講「合 PR #N」之後先合。`require_code_owner_reviews` 仍然係 false，所以 CODEOWNERS 而家擋唔到合併 | 維持人合；唔好當 CODEOWNERS 已經係硬閘 | 要跟 |
 | AI 唔可以合、確認、改官方記憶、apply、開大量 PR | 已拍板：`MASTER_DESIGN.md`、`HARNESS.md`、`DEC-004`。審查機械人權限窄。合併唔係靠 CODEOWNERS 擋住 | 維持。機械人帳號唔可以頂「一個人」席位 | 要跟 |
 | 讚好、Emoji、一句「OK」唔算確認 | 靠手續同人守；GitHub 冇呢項檢查 | 維持 | 要跟 |
 | 合產品唔等於改要跟 | 已拍板兩道閘：`DEC-002`、`MASTER_DESIGN.md` 第 1 節。記憶未對齊要用 `ALIGN-###` 公開寫明 | 維持兩道閘。另見下面「待寫入」 | 要跟 |

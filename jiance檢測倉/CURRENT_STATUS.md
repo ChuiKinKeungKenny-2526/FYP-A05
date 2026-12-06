@@ -65,12 +65,12 @@ Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，�
 id: GAP-004
 category: 已知差距
 who: 審查設計紀錄
-what: 已知有正式 Cloud Run 修訂曾經處於 Ready=False。唔好把「服務而家似行緊」等同所有修訂都健康。本板唔寫修訂名稱，亦唔宣稱而家係唔係仍然非 Ready（即時值未喺本倉核實）。處理或宣布已修復必須走待確認，而且唔好叫人重試 gcloud run services update。
+what: 已知有正式 Cloud Run 修訂曾經處於 Ready=False。唔好把「服務而家似行緊」等同所有修訂都健康。本板唔寫修訂名稱，亦唔宣稱而家係唔係仍然非 Ready（即時值未喺呢個資料夾核實）。處理或宣布已修復必須走待確認，而且唔好叫人重試 gcloud run services update。
 area: Cloud Run
 until_when: null
 links:
   - EDGE_CASES.md
-revision: v1
+revision: v2
 ```
 
 ## 開放問題
