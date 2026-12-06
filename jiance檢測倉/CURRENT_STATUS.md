@@ -4,7 +4,7 @@
 
 官方記憶唯一 Git 來源係產品倉資料夾 `jiance檢測倉/`。見 [`DECISIONS.md`](DECISIONS.md) DEC-001。
 
-每次做查詢、可行性、建議或審查之前，都要先讀呢份板。要理解最新狀態（包括已入產品 `main` 或已正式上雲、但官方記憶尚未對齊），就去呢度睇。精煉包版本見 [`PACK.md`](PACK.md)。官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 PR。待確認窄路係只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 PR。第一線仍然唔可以合併、確認、或改已拍板正文。「狀態欄」已定名為現況板「代碼已入、記憶未確認」，只限 `ALIGN-###`，寫入仍然尚未上線。產品 `main`、官方記憶、同 official apply 仍然分三道閘。產品功能 PR 唔好隨便改 `jiance檢測倉/`。
+每次做查詢、可行性、建議或審查之前，都要先讀呢份板。要理解最新狀態（包括已入產品 `main` 或已正式上雲、但官方記憶尚未對齊），就去呢度睇。精煉包版本見 [`PACK.md`](PACK.md)。官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 PR。待確認窄路係只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 PR。第一線仍然唔可以合併、確認、或改已拍板正文。「狀態欄」已定名為現況板「代碼已入、記憶未確認」，只限 `ALIGN-###`，寫入已上線。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。產品 `main`、官方記憶、同 official apply 仍然分三道閘。產品功能 PR 唔好隨便改 `jiance檢測倉/`。
 
 ## 編號同欄位
 
@@ -33,7 +33,7 @@ Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，�
 
 兩種都留喺呢份現況板同一節，用 `ALIGN-###`，唔另開第三個地方，亦唔可以無聲消失。若同一張產品 PR 同時留下 ALIGN 同 DEMO 兩類工作，要分開記成兩項，唔好用 ALIGN 代替 DEMO，亦唔好用 DEMO 代替 ALIGN。純測試，或細改動而且已經完全對齊，唔使開 `ALIGN-###`。Demo 暫用過期後，收集時必須再出現。高風險或最高風險嘅雲端改動唔走普通合併後自行 apply 嗰條路，見 [`HARNESS.md`](HARNESS.md)。
 
-機械人窄路（**待確認寫入已上線；狀態欄寫入仍然尚未上線**）：「狀態欄」已定名為下面「代碼已入、記憶未確認」，只限 `ALIGN-###`。第一線可以喺符合條件時，開或更新一張只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文。上線之後，只可以經一張只改 `jiance檢測倉/CURRENT_STATUS.md` 該節嘅產品倉 pull request，由指定確認人合併。確認人合併之後先至算寫入現況板，之後會睇情況把需要的內容寫入已拍板，並剷除重複或過時項。見 DEC-022。
+機械人窄路（**待確認寫入已上線；狀態欄寫入已上線**）：「狀態欄」已定名為下面「代碼已入、記憶未確認」，只限 `ALIGN-###`。第一線可以喺符合條件時，開或更新一張只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request；亦可以開或更新一張只改同一檔「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 pull request。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。第一線仍然唔可以合併、確認、或改已拍板正文。指定確認人合併之後先至算寫入現況板。之後會睇情況把需要的內容寫入已拍板，並剷除重複或過時項。見 DEC-022。
 
 ## 待確認
 
@@ -41,7 +41,7 @@ Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，�
 
 ## 代碼已入、記憶未確認
 
-呢一節就係「狀態欄」，只限 `ALIGN-###`。標題係「代碼已入、記憶未確認」。寫入仍然尚未上線。
+呢一節就係「狀態欄」，只限 `ALIGN-###`。標題係「代碼已入、記憶未確認」。寫入已上線。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。機械人只開或更新只改呢一節嘅產品倉 pull request；指定確認人合併之後先至算寫入現況板。
 
 若代碼已入產品 `main`，但已拍板官方記憶尚未對齊，必須喺呢度用 `ALIGN-###` 列出，唔可以無聲消失。項目 `what` 要寫明而家係「只入咗 `main`、未上雲」，定係「已正式上雲、官方記憶未對齊」。純測試，或已經完全對齊嘅細改動，唔使列。已入產品 `main` 嘅 Demo 暫用，記喺下一節，唔用 ALIGN。
 
@@ -167,7 +167,7 @@ revision: v3
 id: IDEA-004
 category: 理想／未做
 who: 設計確認
-what: "要跟嘅新標準已寫入 HARNESS／PACK／MASTER_DESIGN。現況要分清已上線同尚未上線，唔好寫成全部已經運行或全部未做：（1）產品 main 合併掣已經強制 ci、high-risk 同 ai-explain；（2）真正產品 PR 的審查主場已經係 GitHub 留言（產品 PR #44）；Discord 只用嚟討論。第一線已經唔會再自動開 Discord「請審查、準備入 main」。五個用法標籤仍然在，包括人手用「請審查、準備入 main」開討論帖；（3）監測／第一線機械人寫入現況板「待確認」（`PEND-###`）的窄路已經上線：只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文；狀態欄定名為現況板「代碼已入、記憶未確認」（只限 `ALIGN-###`），寫入仍然尚未上線；（4）bash scripts/dispatch-official-apply.sh（產品 PR #33）仍然要先打準 APPLY 先會 dispatch。之後，若已登入嘅 gh 帳號係已列名嘅 gcp-apply User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 gcp-apply。合併產品 main 仍然唔會自動 apply。本地 terraform apply 唔係官方。Dispatch 本身唔係 terraform apply。GUI Run workflow 仍然要喺 confirm 欄打準 APPLY；唔改 GUI 表單設計。封閉名單仍然空，唔好新設。"
+what: "要跟嘅新標準已寫入 HARNESS／PACK／MASTER_DESIGN。現況要分清已上線同尚未上線，唔好寫成全部已經運行或全部未做：（1）產品 main 合併掣已經強制 ci、high-risk 同 ai-explain；（2）真正產品 PR 的審查主場已經係 GitHub 留言（產品 PR #44）；Discord 只用嚟討論。第一線已經唔會再自動開 Discord「請審查、準備入 main」。五個用法標籤仍然在，包括人手用「請審查、準備入 main」開討論帖；（3）監測／第一線機械人寫入現況板「待確認」（`PEND-###`）的窄路已經上線：只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文；狀態欄定名為現況板「代碼已入、記憶未確認」（只限 `ALIGN-###`），寫入已上線。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」；（4）bash scripts/dispatch-official-apply.sh（產品 PR #33）仍然要先打準 APPLY 先會 dispatch。之後，若已登入嘅 gh 帳號係已列名嘅 gcp-apply User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 gcp-apply。合併產品 main 仍然唔會自動 apply。本地 terraform apply 唔係官方。Dispatch 本身唔係 terraform apply。GUI Run workflow 仍然要喺 confirm 欄打準 APPLY；唔改 GUI 表單設計。封閉名單仍然空，唔好新設。"
 area: 審查流程
 until_when: null
 links:
@@ -175,7 +175,7 @@ links:
   - PACK.md
   - MASTER_DESIGN.md
   - CURRENT_STATUS.md
-revision: v7
+revision: v8
 ```
 
 ### IDEA-005 官方記憶搬入產品倉 `jiance檢測倉/`
