@@ -235,10 +235,10 @@ id: DEC-022
 status: 已拍板
 title: 現況板記錄已入 main 或已上雲但記憶未對齊；待確認窄路已上線；狀態欄定名為代碼已入、記憶未確認，寫入尚未上線
 date: "2026-12-06"
-revision: v6
+revision: v7
 supersedes: []
 superseded_by: null
-summary: "要理解最新狀態就去現況板。ALIGN-### 必須留下「代碼已入、記憶未確認」，並分清只入咗 main 未上雲、同已正式上雲但仍未對齊；唔可以無聲消失，亦唔另開第三個地方。同學同同學編程 AI 唔可以改現況板或官方記憶。窄路：現況板「待確認」寫入已上線。監測／第一線機械人可以喺符合條件時，開或更新一張只改 `jiance檢測倉/` 嘅產品倉 pull request，只改現況板「待確認」節（PEND-###）；第一線仍然唔可以合併，唔可以改已拍板正文。「狀態欄」定名為現況板「代碼已入、記憶未確認」，只限 ALIGN-###。狀態欄寫入仍然尚未上線。未上線前，機械人仍然唔寫 ALIGN。上線之後，只可以經一張只改 `jiance檢測倉/CURRENT_STATUS.md` 嘅產品倉 pull request 改呢一節；由指定確認人合併。唔可以自行推上或合併 main，亦唔可以改已拍板正文或其他現況板節（Demo 暫用、試行中、已知差距、開放問題、理想／未做），亦唔可以改精煉包版本戳。待確認窄路嘅觸發只限第一線回覆同時有 enter_pending、pending_draft、同非空嘅待確認通知（pending_notice）；queued、確認人討論、模型補充唔會寫板。權杖缺失就安全略過：唔開 PR、唔寫入、唔算確認。第一線可以開或更新呢張只改待確認嘅 PR，但唔可以自行合併或確認；「合 PR #N」仍然只可以由指定確認人使用，包括呢啲 PR。同學同同學編程 AI 仍然唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request；他人開咗亦唔應合併。確認人之後會睇情況寫入已拍板並剷除重複或過時項。官方 apply 只喺會改雲端嘅合併之後；IDE 用 dispatch-official-apply.sh 並喺 Confirmation 打準 APPLY，未打準就唔會 dispatch；GUI 仍然要喺 confirm 欄打準 APPLY。打準 APPLY 之後，若已登入嘅 gh 帳號係已列名嘅 gcp-apply User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 gcp-apply。合併產品 main 仍然唔會自動 apply。Dispatch 本身唔係 terraform apply。本地 terraform apply 唔係官方。位置見 DEC-001。"
+summary: "要理解最新狀態就去現況板。ALIGN-### 必須留下「代碼已入、記憶未確認」，並分清只入咗 main 未上雲、同已正式上雲但仍未對齊；唔可以無聲消失，亦唔另開第三個地方。同學同同學編程 AI 唔可以改現況板或官方記憶。窄路：現況板「待確認」寫入已上線。監測／第一線機械人可以喺符合條件時，開或更新一張只改 `jiance檢測倉/` 嘅產品倉 pull request，只改現況板「待確認」節（PEND-###）；第一線仍然唔可以合併，唔可以改已拍板正文。「狀態欄」已定名為現況板「代碼已入、記憶未確認」，只限 ALIGN-###，寫入仍然尚未上線。上線之後，只可以經一張只改 `jiance檢測倉/CURRENT_STATUS.md` 該節嘅產品倉 pull request，由指定確認人合併。待確認窄路嘅觸發只限第一線回覆同時有 enter_pending、pending_draft、同非空嘅待確認通知（pending_notice）；queued、確認人討論、模型補充唔會寫板。權杖缺失就安全略過：唔開 PR、唔寫入、唔算確認。第一線可以開或更新呢張只改待確認嘅 PR，但唔可以自行合併或確認；「合 PR #N」仍然只可以由指定確認人使用，包括呢啲 PR。同學同同學編程 AI 仍然唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request；他人開咗亦唔應合併。確認人之後會睇情況寫入已拍板並剷除重複或過時項。官方 apply 只喺會改雲端嘅合併之後；IDE 用 dispatch-official-apply.sh 並喺 Confirmation 打準 APPLY，未打準就唔會 dispatch；GUI 仍然要喺 confirm 欄打準 APPLY。打準 APPLY 之後，若已登入嘅 gh 帳號係已列名嘅 gcp-apply User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 gcp-apply。合併產品 main 仍然唔會自動 apply。Dispatch 本身唔係 terraform apply。本地 terraform apply 唔係官方。位置見 DEC-001。"
 links:
   - CURRENT_STATUS.md
   - PACK.md
