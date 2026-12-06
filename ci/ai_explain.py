@@ -160,11 +160,11 @@ def vertex_url(project: str, location: str, model: str) -> str:
     )
 
 
-def _log_model_failure(detail: str) -> None:
+def _log_model_diagnostic(detail: str) -> None:
     """Write one short diagnostic line to stderr.
 
-    Pull request comments, check titles, and FailClosed text stay on
-    REVIEW_UNAVAILABLE. This line is for the Actions log only.
+    Pull request comments, check titles, summaries, and FailClosed text stay
+    unchanged. This line is for the Actions log only.
     """
     cleaned = " ".join(detail.split())
     lowered = cleaned.lower()
@@ -181,6 +181,82 @@ def _log_model_failure(detail: str) -> None:
         cleaned = cleaned[:180]
     sys.stderr.write("ai-explain: 模型呼叫 " + cleaned + "\n")
     sys.stderr.flush()
+
+
+def _log_model_failure(detail: str) -> None:
+    _log_model_diagnostic(detail)
+
+
+_USAGE_KEY_ORDER = (
+    "promptTokenCount",
+    "candidatesTokenCount",
+    "thoughtsTokenCount",
+    "totalTokenCount",
+    "cachedContentTokenCount",
+    "toolUsePromptTokenCount",
+)
+
+
+def _usage_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value < 0 or value > 100_000_000:
+        return None
+    return value
+
+
+def _usage_key_ok(key: object) -> bool:
+    if not isinstance(key, str) or re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,48}", key) is None:
+        return False
+    if not key.endswith("TokenCount"):
+        return False
+    lowered = key.lower()
+    if (
+        "secret" in lowered
+        or "bearer" in lowered
+        or "authorization" in lowered
+        or "password" in lowered
+        or "accesstoken" in lowered
+    ):
+        return False
+    return True
+
+
+def _usage_detail(payload: object) -> str:
+    """Safe numeric usageMetadata fields for the Actions log.
+
+    Strings, nested objects, and anything that is not a token count stay out.
+    """
+    if not isinstance(payload, dict):
+        return "usageMetadata 無"
+    usage = payload.get("usageMetadata")
+    if usage is None:
+        return "usageMetadata 無"
+    if not isinstance(usage, dict):
+        return "usageMetadata 無數字"
+    chosen: list[str] = []
+    seen: set[str] = set()
+
+    def add(key: str) -> None:
+        if key in seen or key not in usage or not _usage_key_ok(key):
+            return
+        number = _usage_int(usage.get(key))
+        if number is None:
+            return
+        seen.add(key)
+        chosen.append(key + "=" + str(number))
+
+    for key in _USAGE_KEY_ORDER:
+        add(key)
+    for key in sorted(item for item in usage if isinstance(item, str)):
+        add(key)
+    if not chosen:
+        return "usageMetadata 無數字"
+    return "usageMetadata " + " ".join(chosen)
+
+
+def _log_usage(payload: object) -> None:
+    _log_model_diagnostic(_usage_detail(payload))
 
 
 def _leaks_secret(text: str, secret: str) -> bool:
@@ -345,9 +421,11 @@ class VertexClient:
     def generate(self, model: str, prompt: str) -> str:
         url = vertex_url(self.project, self.location, model)
         timeout = ARGON_TIMEOUT_S if model == MODEL_ARGON else HYDROGEN_TIMEOUT_S
+        # 4096 is a cap for both models, not a target length. Gemini counts
+        # thinking tokens toward maxOutputTokens. There is no thinkingConfig.
         body = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0, "maxOutputTokens": 4096 if model == MODEL_ARGON else 512},
+            "generationConfig": {"temperature": 0, "maxOutputTokens": 4096},
         }
         try:
             status, raw = self.transport(url, body, self.token, timeout)
@@ -375,7 +453,10 @@ class VertexClient:
         except (UnicodeDecodeError, json.JSONDecodeError):
             _log_model_failure("HTTP 200 解不到 JSON")
             raise FailClosed(REVIEW_UNAVAILABLE) from None
-        return vertex_text(payload)
+        try:
+            return vertex_text(payload)
+        finally:
+            _log_usage(payload)
 
 
 def _vertex_transport(url: str, body: dict[str, Any], token: str, timeout: int) -> tuple[int, bytes]:
@@ -1942,9 +2023,21 @@ def _self_test() -> int:
     check("the first review comment is created", plan["action"] == "create")
 
     calls: list[str] = []
+    output_caps: list[tuple[object, object, bool, frozenset[str]]] = []
 
     def recording_transport(url: str, body: dict[str, Any], token: str, timeout: int) -> tuple[int, bytes]:
         calls.append(url + " timeout=" + str(timeout))
+        config = body.get("generationConfig")
+        if not isinstance(config, dict):
+            config = {}
+        output_caps.append(
+            (
+                config.get("temperature"),
+                config.get("maxOutputTokens"),
+                "thinkingConfig" in body or "thinkingConfig" in config,
+                frozenset(key for key in config if isinstance(key, str)),
+            )
+        )
         if token in url or token in json.dumps(body):
             raise AssertionError("token leaked into the request target")
         if "gemini-4-hydrogen" in url:
@@ -1959,7 +2052,13 @@ def _self_test() -> int:
         raise AssertionError("unexpected model url " + url)
 
     client = VertexClient("fyp-a05-jiance-review", "global", "test-token-value-not-logged", recording_transport)
-    outcome = judge(resolved, miss, client)
+    held_err = sys.stderr
+    sys.stderr = io.StringIO()
+    try:
+        outcome = judge(resolved, miss, client)
+        live_err = sys.stderr.getvalue()
+    finally:
+        sys.stderr = held_err
     check(
         "live client uses only the two named global models",
         outcome.conclusion == "failure"
@@ -1970,7 +2069,18 @@ def _self_test() -> int:
         and "gemini-4-argon" in calls[1]
         and "timeout=900" in calls[1]
         and "locations/global" in calls[0]
-        and VERTEX_HOST in calls[0],
+        and VERTEX_HOST in calls[0]
+        and live_err == "ai-explain: 模型呼叫 usageMetadata 無\nai-explain: 模型呼叫 usageMetadata 無\n"
+        and "test-token" not in live_err
+        and "長評正文" not in live_err,
+    )
+    check(
+        "hydrogen maxOutputTokens is 4096 and argon stays 4096",
+        output_caps
+        == [
+            (0, 4096, False, frozenset({"temperature", "maxOutputTokens"})),
+            (0, 4096, False, frozenset({"temperature", "maxOutputTokens"})),
+        ],
     )
 
     called = {"n": 0}
@@ -2121,7 +2231,14 @@ def _self_test() -> int:
             "conclusion": api.checks[-1].get("conclusion") if api.checks else "",
         }
 
-    def expect_failure(name: str, transport: Transport, needs: list[str], hidden_public: list[str], hidden_log: list[str]) -> None:
+    def expect_failure(
+        name: str,
+        transport: Transport,
+        needs: list[str],
+        hidden_public: list[str],
+        hidden_log: list[str],
+        usage: bool = False,
+    ) -> None:
         result = exercise(transport)
         secrets = [
             token,
@@ -2162,13 +2279,27 @@ def _self_test() -> int:
             and result["summary"] == public_sentence + "\n\nhead " + head
             and result["review_out"] == public_sentence + "\n"
             and result["gen_out"] == ""
-            and len(log_lines) == 2
             and all(line.startswith("ai-explain: 模型呼叫 ") for line in log_lines)
             and all(len(line) <= 200 for line in log_lines)
             and all(item in result["gen_err"] and item in result["review_err"] for item in needs)
             and all(item not in log for item in hidden_log + secrets)
-            and all(item not in public for item in hidden_public + secrets + ["ai-explain: 模型呼叫"])
+            and all(
+                item not in public
+                for item in hidden_public
+                + secrets
+                + [
+                    "ai-explain: 模型呼叫",
+                    "usageMetadata",
+                    "thoughtsTokenCount",
+                    "promptTokenCount",
+                    "candidatesTokenCount",
+                    "totalTokenCount",
+                ]
+            )
         )
+        reason_lines = [line for line in log_lines if not line.startswith("ai-explain: 模型呼叫 usageMetadata")]
+        usage_lines = [line for line in log_lines if line.startswith("ai-explain: 模型呼叫 usageMetadata")]
+        ok = ok and len(reason_lines) == 2 and len(usage_lines) == (2 if usage else 0)
         if not ok:
             print("debug", name)
             print("gen_err", result["gen_err"])
@@ -2319,23 +2450,55 @@ def _self_test() -> int:
                 ]
             }
         ),
-        ["HTTP 200", "finishReason=SAFETY"],
+        ["HTTP 200", "finishReason=SAFETY", "usageMetadata 無"],
         ["SAFETY", "finishReason", "CANDIDATE_TEXT_NOT_FOR_LOG", "HTTP 200"],
         ["CANDIDATE_TEXT_NOT_FOR_LOG"],
+        usage=True,
     )
     expect_failure(
         "empty max-tokens reply logs the finishReason",
         reply({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "   "}]}}]}),
-        ["finishReason=MAX_TOKENS", "空回覆"],
+        ["finishReason=MAX_TOKENS", "空回覆", "usageMetadata 無"],
         ["MAX_TOKENS", "空回覆", "finishReason"],
         [],
+        usage=True,
+    )
+    expect_failure(
+        "empty max-tokens reply logs usageMetadata and keeps it out of public text",
+        reply(
+            {
+                "candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "   "}]}}],
+                "usageMetadata": {
+                    "promptTokenCount": 20,
+                    "candidatesTokenCount": 0,
+                    "thoughtsTokenCount": 500,
+                    "totalTokenCount": 520,
+                    "trafficType": "ON_DEMAND",
+                    "note": prompt,
+                    "leak": token,
+                    "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 20}],
+                },
+            }
+        ),
+        [
+            "finishReason=MAX_TOKENS",
+            "空回覆",
+            "promptTokenCount=20",
+            "candidatesTokenCount=0",
+            "thoughtsTokenCount=500",
+            "totalTokenCount=520",
+        ],
+        ["MAX_TOKENS", "空回覆", "finishReason", "thoughtsTokenCount", "500", "ON_DEMAND"],
+        ["ON_DEMAND", "modality", "TEXT", "promptTokensDetails", "詳細內容已略去", "usageMetadata 無"],
+        usage=True,
     )
     expect_failure(
         "empty candidates log an empty reply and no invented status",
         reply({"candidates": []}),
-        ["HTTP 200", "空回覆"],
+        ["HTTP 200", "空回覆", "usageMetadata 無"],
         ["空回覆", "HTTP 200"],
         ["finishReason", "HTTP 4", "HTTP 5"],
+        usage=True,
     )
     expect_failure(
         "blocked prompt logs blockReason without the ratings",
@@ -2345,9 +2508,10 @@ def _self_test() -> int:
                 "candidates": [],
             }
         ),
-        ["blockReason=SAFETY"],
+        ["blockReason=SAFETY", "usageMetadata 無"],
         ["SAFETY", "blockReason", "RATING_NOTE"],
         ["RATING_NOTE"],
+        usage=True,
     )
     expect_failure(
         "unreadable HTTP 200 logs that JSON could not be read",
@@ -2390,7 +2554,103 @@ def _self_test() -> int:
     )
     check(
         "max tokens with text is still returned",
-        partial_caught is None and partial_value == "partial ok" and partial_err == "" and partial_out == "",
+        partial_caught is None
+        and partial_value == "partial ok"
+        and partial_out == ""
+        and partial_err == "ai-explain: 模型呼叫 usageMetadata 無\n"
+        and "partial ok" not in partial_err,
+    )
+    usage_detail = _usage_detail(
+        {
+            "usageMetadata": {
+                "promptTokenCount": 20,
+                "candidatesTokenCount": 0,
+                "thoughtsTokenCount": 500,
+                "totalTokenCount": 520,
+                "trafficType": "ON_DEMAND",
+                "note": prompt,
+                "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 20}],
+            }
+        }
+    )
+    check(
+        "usage detail keeps token counts and drops text",
+        usage_detail
+        == "usageMetadata promptTokenCount=20 candidatesTokenCount=0 thoughtsTokenCount=500 totalTokenCount=520"
+        and "token=" not in usage_detail.lower()
+        and prompt not in usage_detail
+        and _usage_detail({"candidates": []}) == "usageMetadata 無"
+        and _usage_detail({"usageMetadata": {"note": prompt, "promptTokenCount": True}}) == "usageMetadata 無數字"
+        and _usage_detail({"usageMetadata": {"thoughtsTokenCount": 0}}) == "usageMetadata thoughtsTokenCount=0"
+        and _usage_detail(
+            {
+                "usageMetadata": {
+                    "cachedContentTokenCount": 3,
+                    "toolUsePromptTokenCount": 4,
+                    "extraTokenCount": 5,
+                    "trafficType": "ON_DEMAND",
+                }
+            }
+        )
+        == "usageMetadata cachedContentTokenCount=3 toolUsePromptTokenCount=4 extraTokenCount=5",
+    )
+
+    def success_usage_transport(_url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+        text = '{"decision":"allow","short_comment":"可以入"}'
+        payload = {
+            "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}],
+            "usageMetadata": {
+                "promptTokenCount": 30,
+                "candidatesTokenCount": 12,
+                "thoughtsTokenCount": 0,
+                "totalTokenCount": 42,
+                "trafficType": "ON_DEMAND",
+                "note": prompt,
+                "leak": token,
+                "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 30}],
+            },
+        }
+        return 200, json.dumps(payload).encode("utf-8")
+
+    success_api = FakeApi()
+    success_code, success_out, success_err, success_exc = capture_stdio(
+        lambda: run_review(
+            review_state(),
+            success_api,
+            VertexClient("fyp-a05-jiance-review", "global", token, success_usage_transport),
+            details_url="https://example.test/run",
+        )
+    )
+    success_output = (success_api.checks[-1].get("output") or {}) if success_api.checks else {}
+    success_comment = success_api.comments[-1]["body"] if success_api.comments else ""
+    success_public = "\n".join(
+        [
+            success_out,
+            success_comment,
+            success_output.get("summary") or "",
+            success_output.get("title") or "",
+        ]
+    )
+    check(
+        "successful call logs usageMetadata only in the actions diagnostic",
+        success_exc is None
+        and success_code == 0
+        and success_output.get("title") == "可以入"
+        and success_output.get("summary", "").startswith("可以入\n")
+        and success_comment == MARKER + "\n可以入\n"
+        and success_out == "ai-explain decision-models=%s conclusion=success\n" % MODEL_HYDROGEN
+        and success_err
+        == "ai-explain: 模型呼叫 usageMetadata promptTokenCount=30 candidatesTokenCount=12 thoughtsTokenCount=0 totalTokenCount=42\n"
+        and "詳細內容已略去" not in success_err
+        and "ON_DEMAND" not in success_err
+        and "modality" not in success_err
+        and prompt not in success_err
+        and token not in success_err
+        and "usageMetadata" not in success_public
+        and "thoughtsTokenCount" not in success_public
+        and "promptTokenCount" not in success_public
+        and "candidatesTokenCount" not in success_public
+        and "totalTokenCount" not in success_public,
     )
 
     saw = {"auth": "", "data": b""}
