@@ -80,7 +80,8 @@ HIGH_RISK_LINE = (
 
 CONFIRM_LINE = (
     "唔算。喺 Discord 打「確認」、讚好或一句 OK，一律唔算正式確認。"
-    "要保留嘅結論，須經檢測倉 PR，本地跑 python3 scripts/check_memory_schema.py 並必須通過，"
+    "要保留嘅結論，須經只改 jiance檢測倉/ 嘅產品倉 PR，"
+    "跑 python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉 並必須通過，"
     "再由指定確認人對評估助手講「合 PR #N」。"
 )
 

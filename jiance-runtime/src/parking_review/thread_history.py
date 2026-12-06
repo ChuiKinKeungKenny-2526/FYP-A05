@@ -16,8 +16,8 @@ PENDING_MARKERS = (
 
 VETO_HEADER = "第一線反對："
 PAUSE_LINE = (
-    "確認暫停，直至呢個反對有回應，或者指定確認人喺之後嘅檢測倉 PR 寫明「已否決呢個反對」。"
-    "呢個反對不是確認，亦唔會改檢測倉 main 或官方記憶。"
+    "確認暫停，直至呢個反對有回應，或者指定確認人喺之後嘅官方記憶 PR 寫明「已否決呢個反對」。"
+    "呢個反對不是確認，亦唔會合併產品倉 main 或改官方記憶。"
 )
 
 # Continuity / discussion-mode phrases. Notify channels must not use these.

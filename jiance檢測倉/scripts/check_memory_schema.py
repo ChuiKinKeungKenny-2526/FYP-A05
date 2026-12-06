@@ -568,7 +568,7 @@ def self_check() -> list[str]:
         "https://localhost/admin",
     ]
     should_allow = [
-        "https://github.com/ChuiKinKeungKenny-2526/FYP-A05-jiance",
+        "https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉",
         "https://example.com/docs",
     ]
     for url in should_block:

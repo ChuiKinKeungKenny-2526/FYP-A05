@@ -1,0 +1,18 @@
+# 官方記憶住喺產品倉資料夾 jiance檢測倉/。
+# 必須經產品倉 pull request 先入 main。官方記憶 PR 只改 jiance檢測倉/。
+# 產品倉 main 必需要求狀態檢查係 ci、high-risk、ai-explain。
+# enforce_admins=true。
+# require_code_owner_reviews 仍然係 false，唔好寫成已經 true。
+# 呢份先至係 GitHub 會讀嘅 CODEOWNERS。資料夾內 jiance檢測倉/CODEOWNERS
+# 只係官方記憶檔，GitHub 唔會套用。
+# CURRENT_STATUS.md 有意唔列喺呢份名單。
+# 第一線仍然唔可以合併、確認、或改已拍板正文。
+
+/jiance檢測倉/MASTER_DESIGN.md @ChuiKinKeungKenny-2526
+/jiance檢測倉/EDGE_CASES.md @ChuiKinKeungKenny-2526
+/jiance檢測倉/DECISIONS.md @ChuiKinKeungKenny-2526
+/jiance檢測倉/HARNESS.md @ChuiKinKeungKenny-2526
+/jiance檢測倉/DISCORD_USAGE.md @ChuiKinKeungKenny-2526
+/jiance檢測倉/PACK.md @ChuiKinKeungKenny-2526
+/jiance檢測倉/scripts/check_memory_schema.py @ChuiKinKeungKenny-2526
+/jiance檢測倉/CODEOWNERS @ChuiKinKeungKenny-2526

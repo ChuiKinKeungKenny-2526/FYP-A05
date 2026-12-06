@@ -1478,7 +1478,7 @@ async def poll_and_notify_official_confirms(
     discussions: Any = None,
     forum: Any = None,
 ) -> list[str]:
-    """One poll cycle: notify classmates after a 檢測倉 PR is merged.
+    """One poll cycle: notify classmates after an official-memory PR is merged.
 
     Never merges product main, never applies, never writes GitHub.
     """
@@ -1499,6 +1499,7 @@ async def poll_and_notify_official_confirms(
                 list_recently_merged_jiance_prs_safe,
                 config.jiance_repo or "",
                 base=config.jiance_ref or "main",
+                memory_prefix=config.jiance_memory_prefix,
             )
     except Exception as exc:
         log.warning(
@@ -1540,7 +1541,7 @@ async def poll_and_notify_official_confirms(
             notified.append(item.jiance_pr.html_url or str(item.jiance_pr.number))
         except Exception as exc:
             log.warning(
-                "official confirm poll: failed on 檢測倉 PR #%s (%s: %s)",
+                "official confirm poll: failed on official-memory PR #%s (%s: %s)",
                 getattr(item.jiance_pr, "number", "?"),
                 type(exc).__name__,
                 _exc_brief(exc),

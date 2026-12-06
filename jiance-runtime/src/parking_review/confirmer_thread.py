@@ -1,6 +1,6 @@
 """Designated-confirmer private thread: discussion, veto/pause, confirm-ready draft.
 
-Official confirmation remains 檢測倉 PR merge after the confirmer says「合 PR #N」.
+Official confirmation remains a product-repo PR that only changes jiance檢測倉/, merged after the confirmer says「合 PR #N」.
 This module never writes GitHub or official memory.
 """
 
@@ -18,13 +18,13 @@ _OVERRULE_PHRASE = "已否決呢個反對"
 READY_MARK_TEXT = (
     "已把呢份正文標成確認稿，可以喺檢測倉開 pull request。\n"
     "呢個仍然不是確認，更加不是已拍板。機械人唔會寫 GitHub。\n"
-    "正式確認仍然要指定確認人講「合 PR #N」之後，先合併檢測倉 PR。\n"
+    "正式確認仍然要指定確認人講「合 PR #N」之後，先合併只改 jiance檢測倉/ 嘅產品倉 PR。\n"
     "引用：確認路徑 v1、確認人討論 v1"
 )
 
 READY_BLOCKED_TEXT = (
     "而家唔能夠把正文標成確認稿，因為仍然有未回應嘅「第一線反對：」。\n"
-    "請先回應呢個反對，或者之後喺檢測倉 PR 寫明「已否決呢個反對」。\n"
+    "請先回應呢個反對，或者之後喺官方記憶 PR 寫明「已否決呢個反對」。\n"
     "呢則「呢個就係確認版」唔算確認，機械人亦唔會寫 GitHub。\n"
     "引用：確認人討論 v1"
 )

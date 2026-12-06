@@ -1,15 +1,14 @@
 """Citation names for slim Discord replies.
 
-These names match REPLY_REFS.md in the draft (and, after merge, the 檢測倉
-index). This module is not a second official truth and must not be read as
-official memory. Official memory remains 檢測倉 Git.
+These names match REPLY_REFS.md loaded with official memory. This module is
+not a second official truth. Official memory is the product repo folder
+`jiance檢測倉/`.
 
 Runtime lookup uses the REPLY_REFS.md snapshot already loaded with official
-memory (GitHub 檢測倉 when MEMORY_SOURCE=github; the local fixture when
-MEMORY_SOURCE=local). The smoke fixture PACK-v1.3 @ 58b564e3 has no index
-file; that absence is not a second official truth, and built-in short ids
-stay short so local smoke keeps working. After 檢測倉 main gains or updates
-an entry, the next index read must use that snapshot.
+memory. The smoke fixture PACK-v1.3 @ 58b564e3 has no index file; that
+absence is not a second official truth, and built-in short ids stay short so
+local smoke keeps working. A historical FYP-A05-jiance URL is not the
+current official memory source.
 """
 
 from __future__ import annotations
@@ -17,7 +16,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from parking_review.config import DEFAULT_JIANCE_REPO, DEFAULT_PRODUCT_REPO
+from parking_review.config import (
+    DEFAULT_JIANCE_MEMORY_PREFIX,
+    DEFAULT_JIANCE_REPO,
+    DEFAULT_PRODUCT_REPO,
+    ISSUES_ARCHIVE_REPO,
+    join_memory_path,
+    memory_prefix,
+    split_github_memory_source,
+)
 
 REF_REPO_INDEX = "倉庫索引 v1"
 REF_CONFIRM_PATH = "確認路徑 v1"
@@ -113,18 +120,31 @@ def cite_line(refs: list[str]) -> str:
     return "引用：" + "、".join(names)
 
 
-def official_repo_slug(url: str) -> str:
-    """Return 'owner/repo' if url is a public page on an official repo, else ''."""
+def is_historical_memory_url(url: str) -> bool:
+    """True for a page on the old issues repository. Not a current official source."""
     raw = (url or "").strip()
+    return bool(
+        re.match(
+            rf"^https://github\.com/{re.escape(ISSUES_ARCHIVE_REPO)}(?:/|$|\?|#)",
+            raw,
+            re.I,
+        )
+    )
+
+
+def official_repo_slug(url: str) -> str:
+    """Return 'owner/repo' if url is a current official public page, else ''."""
+    raw = (url or "").strip()
+    if is_historical_memory_url(raw):
+        return ""
     match = re.match(
-        r"^https://github\.com/(ChuiKinKeungKenny-2526/(FYP-A05-jiance|FYP-A05))(?:/|$|\?|#)",
+        r"^https://github\.com/(ChuiKinKeungKenny-2526/FYP-A05)(?:/|$|\?|#)",
         raw,
         re.I,
     )
     if not match:
         return ""
-    # Canonical casing; group 2 is FYP-A05-jiance or FYP-A05 (longer first).
-    return "ChuiKinKeungKenny-2526/" + match.group(2)
+    return "ChuiKinKeungKenny-2526/FYP-A05"
 
 
 def is_official_public_url(url: str) -> bool:
@@ -248,13 +268,14 @@ def is_known_short_id(name: str, reply_refs_md: str) -> bool:
 
 def normalize_repo_name(repo: str) -> str:
     raw = (repo or "").strip().strip("/")
-    if "/" in raw:
-        raw = raw.split("/")[-1]
-    if "jiance" in raw.lower():
-        return "FYP-A05-jiance"
-    if raw:
-        return raw
-    return "FYP-A05-jiance"
+    if raw.startswith("github:"):
+        raw = raw.split(":", 1)[1].strip("/")
+    slug, _prefix = split_github_memory_source(raw)
+    name = slug.split("/")[-1] if slug else ""
+    if name == "FYP-A05-jiance":
+        # Historical repository name. Not the current official memory source.
+        return "FYP-A05"
+    return name or "FYP-A05"
 
 
 def gap_key(repo: str, short_name_or_path: str) -> str:
@@ -275,12 +296,23 @@ def gap_key_from_url(url: str, short_name: str) -> str:
     return gap_key(slug, token)
 
 
-def official_blob_url(repo: str, sha: str, path: str) -> str:
-    repo_slug = repo if "/" in (repo or "") else f"ChuiKinKeungKenny-2526/{normalize_repo_name(repo)}"
+def official_blob_url(repo: str, sha: str, path: str, prefix: str | None = None) -> str:
+    raw = (repo or "").strip()
+    if raw.startswith("github:"):
+        raw = raw.split(":", 1)[1]
+    repo_slug, embedded = split_github_memory_source(raw)
+    if repo_slug == ISSUES_ARCHIVE_REPO or repo_slug.endswith("/FYP-A05-jiance"):
+        repo_slug = DEFAULT_JIANCE_REPO
+        embedded = embedded or DEFAULT_JIANCE_MEMORY_PREFIX
+    if "/" not in repo_slug:
+        repo_slug = DEFAULT_JIANCE_REPO
     if repo_slug not in OFFICIAL_REPOS and not official_repo_slug(f"https://github.com/{repo_slug}"):
         repo_slug = DEFAULT_JIANCE_REPO
+    folder = DEFAULT_JIANCE_MEMORY_PREFIX if prefix is None else prefix
+    if not memory_prefix(folder) and embedded:
+        folder = embedded
     ref = (sha or "main").strip() or "main"
-    clean = (path or "").lstrip("/")
+    clean = join_memory_path(folder, path)
     if not clean or ".." in clean:
         return f"https://github.com/{repo_slug}"
     return f"https://github.com/{repo_slug}/blob/{ref}/{clean}"

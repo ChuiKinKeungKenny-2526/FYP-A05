@@ -1,8 +1,10 @@
 # 現況板
 
-呢份係可搜尋嘅現況清單，以本 Git 檔為準。Discord 只負責討論同通知，唔代替呢份板。
+呢份係可搜尋嘅現況清單。而家以本 Git 檔為準。Discord 只負責討論同通知，唔代替呢份板。
 
-每次做查詢、可行性、建議或審查之前，都要先讀呢份板。精煉包版本見 [`PACK.md`](PACK.md)。
+官方記憶唯一 Git 來源係產品倉資料夾 `jiance檢測倉/`。見 [`DECISIONS.md`](DECISIONS.md) DEC-001。
+
+每次做查詢、可行性、建議或審查之前，都要先讀呢份板。要理解最新狀態（包括已入產品 `main` 或已正式上雲、但官方記憶尚未對齊），就去呢度睇。精煉包版本見 [`PACK.md`](PACK.md)。官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 PR。待確認窄路係只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 PR。第一線仍然唔可以合併、確認、或改已拍板正文。狀態欄寫入尚未上線。產品 `main`、官方記憶、同 official apply 仍然分三道閘。產品功能 PR 唔好隨便改 `jiance檢測倉/`。
 
 ## 編號同欄位
 
@@ -11,7 +13,7 @@
 | 前綴 | 分類 |
 |---|---|
 | `PEND-###` | 待確認 |
-| `ALIGN-###` | 代碼已入、記憶未確認 |
+| `ALIGN-###` | 代碼已入、記憶未確認（含「只入咗 `main`、未上雲」同「已正式上雲、官方記憶未對齊」；同一塊板，唔另開前綴） |
 | `DEMO-###` | Demo 暫用 |
 | `TRIAL-###` | 試行中 |
 | `GAP-###` | 已知差距 |
@@ -24,9 +26,14 @@
 
 已駁回項目唔長期放喺呢份板，改入 [`DECISIONS.md`](DECISIONS.md)。若駁回後仲有代碼要改返，用 `ALIGN-###`，並設 `revert_remaining: true`（可選填 `related_decision` 指向相關決策編號）。冇「待辦」呢個分類。
 
-Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，只記作 `DEMO-###`（必須有 `until_when`）。`ALIGN-###` 只用於已經入產品 `main`、但已拍板官方記憶尚未對齊嘅代碼。若同一張產品 PR 同時留下呢兩類工作，要分開記成兩項，唔好用 ALIGN 代替 DEMO，亦唔好用 DEMO 代替 ALIGN。純測試，或細改動而且已經完全對齊，唔使開 `ALIGN-###`。Demo 暫用過期後，收集時必須再出現。
+Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，只記作 `DEMO-###`（必須有 `until_when`）。`ALIGN-###` 用於已經入產品 `main`、但已拍板官方記憶尚未對齊嘅代碼，而且要喺項目正文分清兩種狀態：
 
-機械人日後只可以更新待確認同狀態欄，唔可以改已拍板正文。
+1. **只入咗 `main`、尚未官方 apply／未上雲**
+2. **已經正式上雲（官方 apply 完成）、官方記憶仍然未對齊**
+
+兩種都留喺呢份現況板同一節，用 `ALIGN-###`，唔另開第三個地方，亦唔可以無聲消失。若同一張產品 PR 同時留下 ALIGN 同 DEMO 兩類工作，要分開記成兩項，唔好用 ALIGN 代替 DEMO，亦唔好用 DEMO 代替 ALIGN。純測試，或細改動而且已經完全對齊，唔使開 `ALIGN-###`。Demo 暫用過期後，收集時必須再出現。高風險或最高風險嘅雲端改動唔走普通合併後自行 apply 嗰條路，見 [`HARNESS.md`](HARNESS.md)。
+
+機械人窄路（**現況板「待確認」寫入已上線**）：第一線可以喺符合條件時，開或更新一張只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文。狀態欄寫入尚未上線。確認人合併之後先至算寫入現況板，之後會睇情況把需要的內容寫入已拍板，並剷除重複或過時項。
 
 ## 待確認
 
@@ -34,7 +41,7 @@ Demo 同 ALIGN 唔好混用：已入產品 `main`、而且係 Demo 暫用嘅，�
 
 ## 代碼已入、記憶未確認
 
-目前空白。若代碼已入產品 `main`，但已拍板官方記憶尚未對齊，必須喺呢度用 `ALIGN-###` 列出，唔可以無聲消失。純測試，或已經完全對齊嘅細改動，唔使列。已入產品 `main` 嘅 Demo 暫用，記喺下一節，唔用 ALIGN。
+目前空白。若代碼已入產品 `main`，但已拍板官方記憶尚未對齊，必須喺呢度用 `ALIGN-###` 列出，唔可以無聲消失。項目 `what` 要寫明而家係「只入咗 `main`、未上雲」，定係「已正式上雲、官方記憶未對齊」。純測試，或已經完全對齊嘅細改動，唔使列。已入產品 `main` 嘅 Demo 暫用，記喺下一節，唔用 ALIGN。
 
 ## Demo 暫用
 
@@ -85,7 +92,7 @@ revision: v2
 
 ## 理想／未做
 
-下列係已拍板方向、但尚未建成嘅工作。唔好當成已經上線。產品倉 CI／官方 apply 路徑，同本倉 `main` 分支保護，已經落地，唔再列喺呢度。獨立審查專案（Project B）`fyp-a05-jiance-review`（地區 `asia-east2`，帳單已連結）同第一線 Cloud Run 服務 `parking-review-bot` 已經運行，亦唔再列喺呢度。該服務讀本倉同公開產品倉嘅官方 Git；唔可以確認，唔可以寫已拍板正文，亦唔寫入產品 App 雲端 `total-velocity-507606-q2`。見 [`HARNESS.md`](HARNESS.md) 同 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)。
+下列除 IDEA-005 外，係已拍板方向、但尚未建成嘅工作。IDEA-005 搬遷已經完成。產品倉 CI／官方 apply 路徑，同產品倉 `main` 必需要求狀態檢查 `ci`、`high-risk`、`ai-explain`，已經落地。獨立審查專案（Project B）`fyp-a05-jiance-review`（地區 `asia-east2`，帳單已連結）同第一線 Cloud Run 服務 `parking-review-bot` 已經運行。該服務讀產品倉 `jiance檢測倉/` 同產品倉官方文件。第一線仍然唔可以合併、確認、或改已拍板正文，亦唔寫入產品 App 雲端 `total-velocity-507606-q2`。見 [`HARNESS.md`](HARNESS.md) 同 [`MASTER_DESIGN.md`](MASTER_DESIGN.md)。
 
 ### IDEA-001 Discord 討論入口（伺服器已有；兩個通知頻道已經在用）
 
@@ -93,14 +100,15 @@ revision: v2
 id: IDEA-001
 category: 理想／未做
 who: 設計確認
-what: Discord 伺服器「泊車副駕 官方」已經存在。論壇同五個用法標籤已經有，第一線已經接上，可以回覆呢五種用法。#檢查通知同只有確認人可睇嘅 #待確認通知已經存在並在用。#檢查通知放短通知，包括討論串已經寫低模型補充，唔會自動貼 CI 結果。#待確認通知係真風險等官方確認時通知指定確認人。官方確認仍然只係檢測倉 pull request；Emoji、「確認」或 OK 唔算確認。對住產品 main、已經可以審查嘅人類 fork 或 pull request（草稿要等；Dependabot 同其他機械人唔開），若未有論壇帖，會自動開「請審查、準備入 main」。CI 自動解釋、自動 @、自動開解釋帖、夜間品質審查、第一線重調都未上線，唔好寫成已經運行。同學尚未獲通知開始使用。詳見 DISCORD_USAGE.md。
+what: "Discord 伺服器「泊車副駕 官方」已經存在。論壇同五個用法標籤已經有，第一線已經接上，可以回覆呢五種用法，包括人手用「請審查、準備入 main」開討論帖。#檢查通知同只有確認人可睇嘅 #待確認通知已經存在並在用。#檢查通知放短通知，包括討論串已經寫低模型補充，仍然唔會自動貼 CI 結果。#待確認通知係真風險等官方確認時通知指定確認人。官方記憶確認仍然只係指定確認人自己改檔、開自己嘅、只改 `jiance檢測倉/` 嘅產品倉 pull request；Emoji、「確認」或 OK 唔算確認，亦唔算產品合併。第一線已經唔會再自動開 Discord「請審查、準備入 main」（產品 PR #44，已合併並部署到 Project B）。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。Discord 人手用法「解釋檢查失敗」仍然保留；唔會自動開呢類解釋帖。產品倉 .github/workflows/ci-failure-note.yml（工作流程名「檢查失敗留言」；產品 PR #46）會喺名為 CI 的工作流程完結之後，由 main 跑。只會喺對住產品 main、而且必需要求檢查名剛好係 ci 失敗時，喺嗰張產品 pull request 留一則去重留言。high-risk 同 ai-explain（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 ci 失敗。呢條路徑冇用 Vertex／模型。自動 @、夜間品質審查、第一線重調、同自動開 Discord「解釋檢查失敗」帖都未上線，唔好寫成已經運行。同學尚未獲通知開始使用。詳見 DISCORD_USAGE.md、HARNESS.md。"
 area: Discord
 until_when: null
 links:
   - DISCORD_USAGE.md
   - MASTER_DESIGN.md
+  - HARNESS.md
   - DEC-007
-revision: v4
+revision: v7
 ```
 
 ### IDEA-003 收集同確認動作面
@@ -109,12 +117,46 @@ revision: v4
 id: IDEA-003
 category: 理想／未做
 who: 設計確認
-what: 指定確認人用「收集」取出待確認隊列，一次只處理一項，撳確認或駁回。確認只有兩個邏輯入口，共用允許名單、審計同建議版本指紋：（甲）顧問對話入面嘅「收集」流程；（乙）只有擁有者可用嘅後備動作面（可用私人頻道掣或細確認頁來實作，兩者係同一後備入口嘅實作選擇，唔係第三個入口）。顧問唔係必要閘口。已設計，尚未建成。
+what: 指定確認人用「收集」取出待確認隊列，一次只處理一項，撳確認或駁回。確認只有兩個邏輯入口，共用允許名單、審計同建議版本指紋：（甲）顧問對話入面嘅「收集」流程；（乙）只有擁有者可用嘅後備動作面（可用私人頻道掣或細確認頁來實作，兩者係同一後備入口嘅實作選擇，唔係第三個入口）。顧問唔係必要閘口。已設計，尚未建成。建成後仍然唔取代「確認人自己改官方記憶檔、開自己嘅 PR」；指紋頁「確認」唔係建議嘅定義。
 area: 審查流程
 until_when: null
 links:
   - HARNESS.md
   - MASTER_DESIGN.md
   - DEC-005
+revision: v3
+```
+
+### IDEA-004 產品合併前門、GitHub 留言、現況板窄路同 apply 方便做法（部份已上線）
+
+```memory-item
+id: IDEA-004
+category: 理想／未做
+who: 設計確認
+what: "要跟嘅新標準已寫入 HARNESS／PACK／MASTER_DESIGN。現況要分清已上線同尚未上線，唔好寫成全部已經運行或全部未做：（1）產品 main 合併掣已經強制 ci、high-risk 同 ai-explain；（2）真正產品 PR 的審查主場已經係 GitHub 留言（產品 PR #44）；Discord 只用嚟討論。第一線已經唔會再自動開 Discord「請審查、準備入 main」。五個用法標籤仍然在，包括人手用「請審查、準備入 main」開討論帖；（3）監測／第一線機械人寫入現況板「待確認」（`PEND-###`）的窄路已經上線：只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文；狀態欄寫入尚未上線；（4）bash scripts/dispatch-official-apply.sh（產品 PR #33）仍然要先打準 APPLY 先會 dispatch。之後，若已登入嘅 gh 帳號係已列名嘅 gcp-apply User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 gcp-apply。合併產品 main 仍然唔會自動 apply。本地 terraform apply 唔係官方。Dispatch 本身唔係 terraform apply。GUI Run workflow 仍然要喺 confirm 欄打準 APPLY；唔改 GUI 表單設計。封閉名單仍然空，唔好新設。"
+area: 審查流程
+until_when: null
+links:
+  - HARNESS.md
+  - PACK.md
+  - MASTER_DESIGN.md
+  - CURRENT_STATUS.md
+revision: v6
+```
+
+### IDEA-005 官方記憶搬入產品倉 `jiance檢測倉/`
+
+```memory-item
+id: IDEA-005
+category: 理想／未做
+who: 設計確認
+what: 搬遷已經完成。官方記憶住喺產品倉 jiance檢測倉/。見 DEC-001。
+area: 官方記憶
+until_when: null
+links:
+  - DECISIONS.md
+  - MASTER_DESIGN.md
+  - README.md
+  - DEC-001
 revision: v2
 ```

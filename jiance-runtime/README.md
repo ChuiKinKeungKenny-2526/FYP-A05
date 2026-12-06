@@ -2,7 +2,7 @@
 
 呢個資料夾係泊車副駕第一線審查機械人 `parking-review-bot` 嘅運行源碼，用 prefix 放喺產品倉入面，同 `jiance檢測倉/` 並列。
 
-佢**唔係**官方記憶。官方記憶仍然只住喺檢測倉，機械人繼續只讀檢測倉。呢個資料夾亦**唔經**產品 official apply；部署只去獨立審查專案 Project B（`fyp-a05-jiance-review`，地區 `asia-east2`）嘅 Cloud Run 同 Artifact Registry。密鑰只住 Project B Secret Manager，唔入 git。
+佢**唔係**官方記憶。官方記憶唯一 Git 來源係產品倉 `jiance檢測倉/`。呢個資料夾亦**唔經**產品 official apply；部署只去獨立審查專案 Project B（`fyp-a05-jiance-review`，地區 `asia-east2`）嘅 Cloud Run 同 Artifact Registry。密鑰只住 Project B Secret Manager，唔入 git。
 
 ## 線上映像
 
@@ -36,11 +36,12 @@ python3 -m parking_review smoke
 
 ## 現況板待確認窄路
 
-第一線程式真係為指定確認人記下待確認項目之後，可以用 `GITHUB_STATUS_TOKEN` 只改檢測倉 `CURRENT_STATUS.md` 嘅「待確認」節（`PEND-###`），跑檢測倉官方 `python3 scripts/check_memory_schema.py`，再開或更新一張檢測倉 pull request。
+第一線程式真係為指定確認人記下待確認項目之後，可以用 `GITHUB_STATUS_TOKEN` 只改 `jiance檢測倉/CURRENT_STATUS.md` 嘅「待確認」節（`PEND-###`），跑官方 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`，再開或更新一張只改呢個檔嘅產品倉 pull request。
 
-- 環境變數：`GITHUB_STATUS_TOKEN`。日後 Secret Manager 名稱係 `github-status-token`。範圍只限檢測倉 `contents:write` 同 `pull_requests:write`（或同等細權限）。
-- 唔擴大只讀 `GITHUB_TOKEN`／`github-token`。唔用 `GITHUB_ISSUES_TOKEN`／`github-issues-token` 寫檔。
+- 環境變數：`GITHUB_STATUS_TOKEN`。Secret Manager 名稱仍然係 `github-status-token`。呢支權杖需要產品倉 `contents:write` 同 `pull_requests:write`。
+- 唔擴大只讀 `GITHUB_TOKEN`／`github-token`。唔改用 `GITHUB_ISSUES_TOKEN`／`github-issues-token`。
 - 未設定 token 就略過：唔開 pull request、唔寫檔、唔當成確認。
-- 機械人拒絕推送檢測倉 `main`，亦拒絕合併。合併仍然係指定確認人用「合 PR #N」。
+- 機械人拒絕推送產品倉 `main`，亦拒絕合併。合併仍然係指定確認人用「合 PR #N」。
 - 呢條路只寫待確認。唔改 ALIGN、DEMO、IDEA、GAP 或其他節，唔改已拍板檔，唔改精煉包戳。
-- 呢份產品倉改動本身唔建立密鑰、唔部署 Project B、唔寫官方記憶。真寫入要等之後部署，而且要有真正嘅待確認項目。
+- 預設 `JIANCE_REPO` 係產品倉，`JIANCE_MEMORY_PREFIX` 係 `jiance檢測倉`。本地 `MEMORY_LOCAL_ROOT` 可以指向官方記憶資料夾（前綴留空），或者指向產品倉根（用前綴）。
+- 呢份改動本身唔建立密鑰、唔部署 Project B、唔寫線上服務。真寫入要等之後部署，而且要有真正嘅待確認項目。

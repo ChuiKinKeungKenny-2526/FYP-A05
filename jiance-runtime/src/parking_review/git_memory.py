@@ -1,4 +1,4 @@
-"""Load official memory from current 檢測倉 Git, never from chat history."""
+"""Load official memory from the product repo folder, never from chat history."""
 
 from __future__ import annotations
 
@@ -10,7 +10,14 @@ from pathlib import Path
 
 import yaml
 
-from parking_review.config import OPTIONAL_MEMORY_FILES, REQUIRED_MEMORY_FILES, Config
+from parking_review.config import (
+    OPTIONAL_MEMORY_FILES,
+    REQUIRED_MEMORY_FILES,
+    github_memory_source,
+    join_memory_path,
+    memory_prefix,
+    Config,
+)
 from parking_review.models import MemoryItem, OfficialMemory
 
 USER_AGENT = "parking-review-box-draft/0.1 (read-only official memory)"
@@ -140,10 +147,21 @@ def _load_optional_files(files: dict[str, str], reader) -> None:
             files[path] = text
 
 
-def _load_local(config: Config) -> OfficialMemory:
+def _local_root(config: Config) -> Path:
+    """MEMORY_LOCAL_ROOT is the memory folder when the prefix is empty.
+
+    When the prefix is set, MEMORY_LOCAL_ROOT is the product repo root.
+    """
     if not config.memory_local_root:
         raise MemoryLoadError("MEMORY_LOCAL_ROOT is required when MEMORY_SOURCE=local")
-    root = config.memory_local_root
+    folder = memory_prefix(config.jiance_memory_prefix)
+    if folder:
+        return config.memory_local_root / folder
+    return config.memory_local_root
+
+
+def _load_local(config: Config) -> OfficialMemory:
+    root = _local_root(config)
     files = {path: _read_local(root, path) for path in REQUIRED_MEMORY_FILES}
     def _optional_local(path: str) -> str:
         p = root / path
@@ -169,20 +187,23 @@ def _load_local(config: Config) -> OfficialMemory:
 
 def _load_github(config: Config) -> OfficialMemory:
     sha = fetch_commit_sha(config.jiance_repo, config.jiance_ref)
-    files = {
-        path: fetch_github_file(config.jiance_repo, config.jiance_ref, path)
-        for path in REQUIRED_MEMORY_FILES
-    }
-    _load_optional_files(
-        files,
-        lambda path: fetch_github_file(config.jiance_repo, config.jiance_ref, path),
-    )
+    folder = memory_prefix(config.jiance_memory_prefix)
+
+    def _read(path: str) -> str:
+        return fetch_github_file(
+            config.jiance_repo,
+            config.jiance_ref,
+            join_memory_path(folder, path),
+        )
+
+    files = {path: _read(path) for path in REQUIRED_MEMORY_FILES}
+    _load_optional_files(files, _read)
     return OfficialMemory(
         commit_sha=sha,
         pack_version=parse_pack_version(files["PACK.md"]),
         files=files,
         items=parse_status_and_decisions(files),
-        source=f"github:{config.jiance_repo}",
+        source=github_memory_source(config.jiance_repo, folder),
         ref=config.jiance_ref,
     )
 

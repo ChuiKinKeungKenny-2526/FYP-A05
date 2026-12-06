@@ -1,15 +1,16 @@
-"""檢測倉現況板「待確認」窄路。
+"""產品倉現況板「待確認」窄路。
 
 第一線真正為指定確認人記下待確認項目之後，先只改
-`CURRENT_STATUS.md` 嘅「## 待確認」節（`PEND-###`），跑檢測倉官方
-`python3 scripts/check_memory_schema.py`，再開或更新一張檢測倉 pull request。
+`jiance檢測倉/CURRENT_STATUS.md` 嘅「## 待確認」節（`PEND-###`），
+跑官方 `scripts/check_memory_schema.py`（`--root` 係官方記憶資料夾），
+再開或更新一張只改呢個檔嘅產品倉 pull request。
 
 呢條路唔係官方確認。指定確認人先至可以用「合 PR #N」合併。
-機械人拒絕推送檢測倉 `main`，亦拒絕合併。
+機械人拒絕推送產品倉 `main`，亦拒絕合併。
 
-寫入用 `GITHUB_STATUS_TOKEN`（日後 Secret Manager 名稱 `github-status-token`），
-範圍只限檢測倉 `contents:write` 同 `pull_requests:write`（或同等細權限）。
-唔好擴大只讀 `GITHUB_TOKEN`，亦唔好用 `GITHUB_ISSUES_TOKEN` 寫檔。
+寫入用 `GITHUB_STATUS_TOKEN`（Secret Manager 名稱 `github-status-token`）。
+呢支權杖需要產品倉 `contents:write` 同 `pull_requests:write`。
+唔好改用 `github-token` 或 `github-issues-token`。
 未設定呢個 token 就略過：唔開 PR、唔寫檔、唔當成確認。
 
 審查模型唔可以呼叫呢條路。只可以由機械人喺程式已經記下待確認之後排程。
@@ -18,6 +19,7 @@
 from __future__ import annotations
 
 import base64
+import contextvars
 import json
 import logging
 import os
@@ -35,11 +37,23 @@ from urllib.parse import quote, unquote, urlparse
 
 import yaml
 
-from parking_review.config import DEFAULT_JIANCE_REPO, Config, secret_from_env
+from parking_review.config import (
+    DEFAULT_JIANCE_MEMORY_PREFIX,
+    DEFAULT_JIANCE_REPO,
+    join_memory_path,
+    memory_prefix,
+    Config,
+    secret_from_env,
+)
 
 log = logging.getLogger(__name__)
 
-STATUS_FILE = "CURRENT_STATUS.md"
+STATUS_BASENAME = "CURRENT_STATUS.md"
+STATUS_FILE = join_memory_path(DEFAULT_JIANCE_MEMORY_PREFIX, STATUS_BASENAME)
+_status_path: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "status_contents_path",
+    default=STATUS_FILE,
+)
 PENDING_SECTION = "待確認"
 PENDING_CATEGORY = "待確認"
 MARKER = "<!-- status-pending-board -->"
@@ -152,12 +166,21 @@ class _Block:
     raw: str
 
 
+def status_contents_path(config: Config | None = None) -> str:
+    """GitHub contents path of the pending board."""
+    if config is None:
+        prefix = DEFAULT_JIANCE_MEMORY_PREFIX
+    else:
+        prefix = config.jiance_memory_prefix
+    return join_memory_path(prefix, STATUS_BASENAME)
+
+
 def status_token() -> str:
     """讀 `GITHUB_STATUS_TOKEN`。
 
-    對應日後 Secret Manager 名稱 `github-status-token`，範圍只限檢測倉
-    `contents:write` 同 `pull_requests:write`（或同等細權限）。
-    唔讀只讀 `GITHUB_TOKEN`，亦唔讀 `GITHUB_ISSUES_TOKEN`。
+    Secret Manager 名稱仍然係 `github-status-token`。
+    呢支權杖需要產品倉 `contents:write` 同 `pull_requests:write`。
+    唔讀 `GITHUB_TOKEN`，亦唔讀 `GITHUB_ISSUES_TOKEN`。
     永遠唔好記錄返回值。
     """
     return secret_from_env("GITHUB_STATUS_TOKEN")
@@ -244,8 +267,10 @@ def assert_pending_only_text(before: str, after: str) -> None:
 
 def assert_write_path(path: str) -> None:
     """只准寫現況板。已拍板檔同任何其他路徑都拒絕。"""
-    name = (path or "").strip().lstrip("/")
-    if name in DECIDED_PATHS or name != STATUS_FILE:
+    name = unquote((path or "").strip().lstrip("/"))
+    allowed = _status_path.get()
+    base = name.rsplit("/", 1)[-1]
+    if base in DECIDED_PATHS or name != allowed:
         raise StatusPendingRefused("拒絕寫入已拍板或其他檔案")
 
 
@@ -259,7 +284,7 @@ def branch_name(ref: str) -> str:
 def assert_writable_branch(ref: str) -> None:
     name = branch_name(ref)
     if not name or name in PROTECTED_BRANCHES or name.startswith("main/") or name.startswith("master/"):
-        raise StatusPendingRefused("拒絕寫入檢測倉 main")
+        raise StatusPendingRefused("拒絕寫入產品倉 main")
 
 
 def guarded_github_request(method: str, url: str, payload: dict[str, Any] | None = None) -> None:
@@ -313,12 +338,12 @@ def apply_pending_patch(status_md: str, record: PendingRecord) -> str:
     new_body = _upsert_pending_body(status_md, old_body, record)
     patched = status_md[:start] + new_body + status_md[end:]
     assert_pending_only_text(status_md, patched)
-    assert_write_path(STATUS_FILE)
+    assert_write_path(_status_path.get())
     return patched
 
 
 def run_official_checker(root: Path) -> tuple[bool, str]:
-    """喺暫存目錄跑檢測倉官方 `scripts/check_memory_schema.py`。唔用產品倉副本。"""
+    """喺官方記憶資料夾根跑 `scripts/check_memory_schema.py`。"""
     script = root / "scripts" / "check_memory_schema.py"
     if not script.is_file():
         return False, "官方格式檢查腳本唔喺檢測倉樹入面"
@@ -347,13 +372,26 @@ def run_official_checker(root: Path) -> tuple[bool, str]:
     return True, message or "格式檢查通過"
 
 
-def official_schema_check(patched: str, repo: str, ref: str, token: str) -> tuple[bool, str]:
-    """下載該 ref 嘅官方樹，換上已補丁嘅現況板，再跑官方檢查腳本。"""
+def official_schema_check(
+    patched: str,
+    repo: str,
+    ref: str,
+    token: str,
+    prefix: str | None = None,
+) -> tuple[bool, str]:
+    """下載該 ref 嘅產品倉樹，喺官方記憶資料夾跑檢查。
+
+    `--root` 係前綴目錄，唔係成個產品倉根。
+    """
+    folder = DEFAULT_JIANCE_MEMORY_PREFIX if prefix is None else memory_prefix(prefix)
     try:
         blob = _fetch_tarball(repo, ref, token)
         with tempfile.TemporaryDirectory(prefix="jiance-schema-") as tmp:
-            root = _extract_tarball(blob, Path(tmp))
-            target = root / STATUS_FILE
+            extracted = _extract_tarball(blob, Path(tmp))
+            root = extracted / folder if folder else extracted
+            if not root.is_dir():
+                return False, "官方記憶資料夾唔喺樹入面"
+            target = root / STATUS_BASENAME
             if not target.is_file():
                 return False, "官方樹缺少現況板"
             target.write_text(patched, encoding="utf-8")
@@ -393,7 +431,7 @@ def schedule_status_pending(reply: Any, event: Any, config: Config) -> None:
     if not status_token():
         log.info(
             "現況板待確認略過：GITHUB_STATUS_TOKEN 未設定"
-            "（檢測倉 contents:write 同 pull_requests:write）。呢個略過唔係確認。"
+            "（產品倉 contents:write 同 pull_requests:write）。呢個略過唔係確認。"
         )
         return
     try:
@@ -412,7 +450,7 @@ def schedule_status_pending(reply: Any, event: Any, config: Config) -> None:
             return
         if outcome.wrote:
             log.info(
-                "現況板待確認已寫入檢測倉 pull request #%s（未合併，唔係確認）",
+                "現況板待確認已寫入產品倉 pull request #%s（未合併，唔係確認）",
                 outcome.pr_number,
             )
         else:
@@ -442,72 +480,79 @@ def _sync(
     if config is not None and (config.jiance_repo or "").strip():
         repo = config.jiance_repo.strip()
     if not _REPO_RE.match(repo):
-        raise StatusPendingRefused("檢測倉倉庫名唔合法")
+        raise StatusPendingRefused("倉庫名唔合法")
+    prefix = DEFAULT_JIANCE_MEMORY_PREFIX if config is None else config.jiance_memory_prefix
+    path_token = _status_path.set(status_contents_path(config))
+    try:
 
-    open_pr = _find_open_pr(repo, secret, transport)
-    head = ""
-    if open_pr is not None:
-        head = branch_name(str((open_pr.get("head") or {}).get("ref") or ""))
-        assert_writable_branch(head)
-        read_ref = head
-        try:
-            pr_number = int(open_pr.get("number") or 0)
-        except (TypeError, ValueError):
+        open_pr = _find_open_pr(repo, secret, transport)
+        head = ""
+        if open_pr is not None:
+            head = branch_name(str((open_pr.get("head") or {}).get("ref") or ""))
+            assert_writable_branch(head)
+            read_ref = head
+            try:
+                pr_number = int(open_pr.get("number") or 0)
+            except (TypeError, ValueError):
+                pr_number = 0
+            if pr_number <= 0:
+                raise StatusPendingError("檢測倉 pull request 缺少編號")
+        else:
+            read_ref = "main"
             pr_number = 0
-        if pr_number <= 0:
-            raise StatusPendingError("檢測倉 pull request 缺少編號")
-    else:
-        read_ref = "main"
-        pr_number = 0
 
-    base_sha = _commit_sha(repo, read_ref, secret, transport)
-    original, blob_sha = _read_status(repo, base_sha, secret, transport)
-    patched = apply_pending_patch(original, record)
-    assert_pending_only_text(original, patched)
-    if patched == original:
-        return StatusPendingOutcome(
-            skipped=True,
-            wrote=False,
-            reason="待確認內容未變",
-            pr_number=pr_number,
-            item_id=_item_id_for(record, original),
+        base_sha = _commit_sha(repo, read_ref, secret, transport)
+        original, blob_sha = _read_status(repo, base_sha, secret, transport)
+        patched = apply_pending_patch(original, record)
+        assert_pending_only_text(original, patched)
+        if patched == original:
+            return StatusPendingOutcome(
+                skipped=True,
+                wrote=False,
+                reason="待確認內容未變",
+                pr_number=pr_number,
+                item_id=_item_id_for(record, original),
+            )
+
+        checker = schema_check or (
+            lambda text, slug, ref: official_schema_check(text, slug, ref, secret, prefix)
         )
+        ok, message = checker(patched, repo, base_sha)
+        if not ok:
+            reason = scrub_secret(message or "格式檢查未過", secret)
+            raise StatusPendingError(f"格式檢查未過，未寫入產品倉：{reason}")
 
-    checker = schema_check or (lambda text, slug, ref: official_schema_check(text, slug, ref, secret))
-    ok, message = checker(patched, repo, base_sha)
-    if not ok:
-        reason = scrub_secret(message or "格式檢查未過", secret)
-        raise StatusPendingError(f"格式檢查未過，未寫入檢測倉：{reason}")
+        item_id = _item_id_for(record, patched)
+        body = _pr_body(patched)
+        if pr_number:
+            _put_status(repo, head, patched, blob_sha, secret, transport)
+            _patch_pr_body(repo, pr_number, body, secret, transport)
+            log.info("現況板待確認已更新產品倉 pull request #%s（未合併，唔係確認）", pr_number)
+            return StatusPendingOutcome(
+                skipped=False,
+                wrote=True,
+                reason="已更新同一張產品倉 pull request",
+                pr_number=pr_number,
+                updated_existing_pr=True,
+                item_id=item_id,
+            )
 
-    item_id = _item_id_for(record, patched)
-    body = _pr_body(patched)
-    if pr_number:
-        _put_status(repo, head, patched, blob_sha, secret, transport)
-        _patch_pr_body(repo, pr_number, body, secret, transport)
-        log.info("現況板待確認已更新檢測倉 pull request #%s（未合併，唔係確認）", pr_number)
+        branch = _new_branch_name(item_id)
+        assert_writable_branch(branch)
+        _create_branch(repo, branch, base_sha, secret, transport)
+        _put_status(repo, branch, patched, blob_sha, secret, transport)
+        number = _open_pr(repo, branch, body, secret, transport)
+        log.info("現況板待確認已開啟產品倉 pull request #%s（未合併，唔係確認）", number)
         return StatusPendingOutcome(
             skipped=False,
             wrote=True,
-            reason="已更新同一張檢測倉 pull request",
-            pr_number=pr_number,
-            updated_existing_pr=True,
+            reason="已開啟產品倉 pull request",
+            pr_number=number,
+            updated_existing_pr=False,
             item_id=item_id,
         )
-
-    branch = _new_branch_name(item_id)
-    assert_writable_branch(branch)
-    _create_branch(repo, branch, base_sha, secret, transport)
-    _put_status(repo, branch, patched, blob_sha, secret, transport)
-    number = _open_pr(repo, branch, body, secret, transport)
-    log.info("現況板待確認已開啟檢測倉 pull request #%s（未合併，唔係確認）", number)
-    return StatusPendingOutcome(
-        skipped=False,
-        wrote=True,
-        reason="已開啟檢測倉 pull request",
-        pr_number=number,
-        updated_existing_pr=False,
-        item_id=item_id,
-    )
+    finally:
+        _status_path.reset(path_token)
 
 
 def _h2_chunks(text: str) -> dict[str, str]:
@@ -740,7 +785,7 @@ def _pr_body(patched: str) -> str:
         "ALIGN、DEMO、IDEA、GAP 同其他節冇改。已拍板檔冇改。精煉包冇改戳。",
         "",
         "呢張 pull request 唔係官方確認。指定確認人如果同意，先用「合 PR #N」合併。",
-        "機械人唔會推送檢測倉 main，亦唔會合併。",
+        "機械人唔會合併產品倉 main。",
         "",
         "待確認編號：",
     ]
@@ -779,7 +824,7 @@ def _find_open_pr(repo: str, token: str, transport: Transport | None) -> dict[st
                 continue
             head = branch_name(str((item.get("head") or {}).get("ref") or ""))
             if head in PROTECTED_BRANCHES:
-                raise StatusPendingRefused("拒絕寫入檢測倉 main")
+                raise StatusPendingRefused("拒絕寫入產品倉 main")
             if _is_our_pr(item):
                 found.append(item)
         if len(batch) < 100:
@@ -806,7 +851,7 @@ def _is_our_pr(item: dict[str, Any]) -> bool:
 
 def _commit_sha(repo: str, ref: str, token: str, transport: Transport | None) -> str:
     if branch_name(ref) in PROTECTED_BRANCHES and ref not in {"main", "master"}:
-        raise StatusPendingRefused("拒絕寫入檢測倉 main")
+        raise StatusPendingRefused("拒絕寫入產品倉 main")
     # 讀 main 或分支頭只係讀取。
     url = f"https://api.github.com/repos/{repo}/commits/{quote(ref, safe='')}"
     payload = _json_request("GET", url, None, token, transport)
@@ -815,9 +860,13 @@ def _commit_sha(repo: str, ref: str, token: str, transport: Transport | None) ->
     return str(payload["sha"])
 
 
+def _contents_api_path() -> str:
+    return "/".join(quote(part, safe="") for part in _status_path.get().split("/"))
+
+
 def _read_status(repo: str, ref: str, token: str, transport: Transport | None) -> tuple[str, str]:
     url = (
-        f"https://api.github.com/repos/{repo}/contents/{STATUS_FILE}"
+        f"https://api.github.com/repos/{repo}/contents/{_contents_api_path()}"
         f"?ref={quote(ref, safe='')}"
     )
     payload = _json_request("GET", url, None, token, transport)
@@ -855,8 +904,8 @@ def _put_status(
     transport: Transport | None,
 ) -> None:
     assert_writable_branch(branch)
-    assert_write_path(STATUS_FILE)
-    url = f"https://api.github.com/repos/{repo}/contents/{STATUS_FILE}"
+    assert_write_path(_status_path.get())
+    url = f"https://api.github.com/repos/{repo}/contents/{_contents_api_path()}"
     _json_request(
         "PUT",
         url,

@@ -34,7 +34,7 @@
 
 來源：[產品倉 `docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)、[產品倉 `docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)。邊界分鐘嘅例子以呢兩份為準，本倉唔另寫第二份排程表。
 
-用倉庫預設值跑 `terraform plan` 會把 `ingestion_enabled` 當成關閉，計劃可能提出拆掉而家運行緊嘅擷取工作同排程。呢類計劃必須失敗關閉，唔可以當跳過。見 [產品倉 `docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)。本檢測倉唔寫入產品雲端，亦唔自動 `terraform apply`。
+用倉庫預設值跑 `terraform plan` 會把 `ingestion_enabled` 當成關閉，計劃可能提出拆掉而家運行緊嘅擷取工作同排程。呢類計劃必須失敗關閉，唔可以當跳過。見 [產品倉 `docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)。官方記憶資料夾唔寫入產品雲端，亦唔自動 `terraform apply`。
 
 審查攝取改動時要問：係想改而家已經生效嘅講定窗口、係想改返舊嘅 6:00–23:59／0:00–5:59 cron、定係無意間用錯變數令計劃拆掉擷取？三者唔係同一單。
 

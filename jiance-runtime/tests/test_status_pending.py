@@ -1,4 +1,4 @@
-"""現況板待確認窄路測試。唔會推送或合併檢測倉 main。"""
+"""現況板待確認窄路測試。唔會推送或合併產品倉 main。"""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ import inspect
 import json
 import os
 import re
+import shutil
+import tempfile
 import unittest
-import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlparse
@@ -152,7 +153,9 @@ class FakeGitHub:
             ref = unquote(path.rsplit("/commits/", 1)[1])
             sha = ref if ref in self.by_sha else self.shas[ref]
             return 200, json.dumps({"sha": sha}).encode()
-        if method == "GET" and path.endswith("/contents/CURRENT_STATUS.md"):
+        decoded = unquote(path)
+        status_suffix = "/contents/" + sp.STATUS_FILE
+        if method == "GET" and decoded.endswith(status_suffix):
             ref = unquote(query["ref"][0])
             key = self.by_sha.get(ref, ref)
             text = self.files[key]
@@ -172,7 +175,7 @@ class FakeGitHub:
             self.shas[branch] = sha
             self.by_sha[sha] = branch
             return 201, b"{}"
-        if method == "PUT" and path.endswith("/contents/CURRENT_STATUS.md"):
+        if method == "PUT" and decoded.endswith(status_suffix):
             branch = payload["branch"]
             if branch in {"main", "master"}:
                 raise AssertionError("fake 拒絕寫 main")
@@ -481,16 +484,15 @@ class PendingPatchTests(unittest.TestCase):
 
 
 class OfficialSchemaTests(unittest.TestCase):
-    def test_official_checker_accepts_pend_patch(self) -> None:
-        ref = "dffbb8d22255c41f496a76ea2786f64dec8e9e60"
-        url = f"https://codeload.github.com/ChuiKinKeungKenny-2526/FYP-A05-jiance/tar.gz/{ref}"
-        req = urllib.request.Request(url, headers={"User-Agent": sp._USER_AGENT})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            blob = resp.read()
-        import tempfile
+    def _memory_copy(self, tmp: str) -> Path:
+        src = Path(__file__).resolve().parents[2] / "jiance檢測倉"
+        root = Path(tmp) / "jiance檢測倉"
+        shutil.copytree(src, root)
+        return root
 
+    def test_official_checker_accepts_pend_patch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="jiance-schema-test-") as tmp:
-            root = sp._extract_tarball(blob, Path(tmp))
+            root = self._memory_copy(tmp)
             original = (root / "CURRENT_STATUS.md").read_text(encoding="utf-8")
             patched = sp.apply_pending_patch(original, _record(want="補一句待確認說明", impact="審查流程"))
             self.assertTrue(sp.sections_outside_pending_equal(original, patched))
@@ -504,23 +506,25 @@ class OfficialSchemaTests(unittest.TestCase):
             self.assertEqual((root / "PACK.md").read_bytes(), pack_before)
 
     def test_checker_script_is_the_official_file(self) -> None:
-        ref = "dffbb8d22255c41f496a76ea2786f64dec8e9e60"
-        url = f"https://codeload.github.com/ChuiKinKeungKenny-2526/FYP-A05-jiance/tar.gz/{ref}"
-        req = urllib.request.Request(url, headers={"User-Agent": sp._USER_AGENT})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            blob = resp.read()
-        import tempfile
-
         with tempfile.TemporaryDirectory(prefix="jiance-schema-script-") as tmp:
-            root = sp._extract_tarball(blob, Path(tmp))
+            root = self._memory_copy(tmp)
             script = (root / "scripts" / "check_memory_schema.py").read_text(encoding="utf-8")
             self.assertIn("def main(", script)
             self.assertIn("CURRENT_STATUS.md", script)
-            stale = Path(__file__).resolve().parents[2] / "jiance檢測倉" / "scripts" / "check_memory_schema.py"
-            if stale.is_file():
-                self.assertNotEqual(script, "")
-            # 測試只跑官方樹入面嗰份腳本，唔把官方記憶抄入產品倉副本。
             self.assertTrue((root / "scripts" / "check_memory_schema.py").is_file())
+
+    def test_write_path_is_the_prefixed_status_file(self) -> None:
+        fake = FakeGitHub(FIXTURE)
+        outcome = sp.sync_recorded_pending(
+            _reply(),
+            token=TOKEN,
+            transport=fake,
+            schema_check=_ok_schema,
+        )
+        self.assertTrue(outcome.wrote)
+        puts = [url for method, url, _payload in fake.calls if method == "PUT"]
+        self.assertTrue(puts)
+        self.assertIn("jiance%E6%AA%A2%E6%B8%AC%E5%80%89/CURRENT_STATUS.md", puts[0])
 
 
 if __name__ == "__main__":

@@ -16,8 +16,8 @@ spec:
         run.googleapis.com/secrets: DISCORD_BOT_TOKEN=discord-bot-token:latest
         # 現況板待確認窄路要等之後嘅 Project B 部署先可以注入。
         # 呢張產品改動唔建立、唔綁定密鑰：GITHUB_STATUS_TOKEN=github-status-token:latest
-        # 範圍只限檢測倉 contents:write 同 pull_requests:write。
-        # 唔好擴大 GITHUB_TOKEN，亦唔好用 GITHUB_ISSUES_TOKEN 寫檔。
+        # 呢支權杖需要產品倉 contents:write 同 pull_requests:write。
+        # 唔好擴大 GITHUB_TOKEN，亦唔好改用 GITHUB_ISSUES_TOKEN。
     spec:
       serviceAccountName: parking-review-sa@fyp-a05-jiance-review.iam.gserviceaccount.com
       containers:
@@ -26,9 +26,11 @@ spec:
             - name: MEMORY_SOURCE
               value: github
             - name: JIANCE_REPO
-              value: ChuiKinKeungKenny-2526/FYP-A05-jiance
+              value: ChuiKinKeungKenny-2526/FYP-A05
             - name: JIANCE_REF
               value: main
+            - name: JIANCE_MEMORY_PREFIX
+              value: jiance檢測倉
             - name: LLM_PROVIDER
               value: stub
           # 喺呢度綁定 Secret Manager；永遠唔好把密鑰值寫進倉。
