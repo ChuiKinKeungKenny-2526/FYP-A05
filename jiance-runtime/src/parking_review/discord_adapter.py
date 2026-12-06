@@ -32,6 +32,7 @@ from parking_review.account_map import (
     sighting_from_message,
 )
 from parking_review.qa_archive import archive_qa, should_archive
+from parking_review.status_pending import schedule_status_pending
 from parking_review.notifications import (
     attach_confirmer_thread_info,
     bump_gap_notice,
@@ -845,6 +846,14 @@ def schedule_account_map_collect(message: Any, event: ForumEvent, config: Config
     loop.create_task(_run(), name="unofficial-github-discord-map")
 
 
+def _schedule_status_if_recorded(reply: Any, event: ForumEvent, config: Config) -> None:
+    """程式真係記下待確認之後，先排程現況板窄路。失敗唔改變 Discord 回覆，亦唔係確認。"""
+    try:
+        schedule_status_pending(reply, event, config)
+    except Exception as exc:
+        log.warning("現況板待確認排程失敗（唔係確認）(%s)", type(exc).__name__)
+
+
 def schedule_qa_archive(event: ForumEvent, reply_text: str, config: Config) -> None:
     """File the already-sent Discord Q&A after the reply exists. Never blocks Discord.
 
@@ -911,6 +920,7 @@ async def process_review_event(
             await _send_text(channel, first.text)
         if not needs_vertex_enrich(first, event, config):
             schedule_qa_archive(event, first.text or "", config)
+            _schedule_status_if_recorded(first, event, config)
             return first
         enriched = await asyncio.to_thread(
             enrich_programmatic_reply, first, event, memory, config
@@ -939,6 +949,7 @@ async def process_review_event(
         if follow:
             visible = (visible.rstrip() + "\n\n" + follow) if visible.strip() else follow
         schedule_qa_archive(event, visible, config)
+        _schedule_status_if_recorded(first, event, config)
         return enriched
 
 
