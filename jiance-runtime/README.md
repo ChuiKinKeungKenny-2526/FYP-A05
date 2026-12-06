@@ -4,17 +4,18 @@
 
 佢**唔係**官方記憶。官方記憶仍然只住喺檢測倉，機械人繼續只讀檢測倉。呢個資料夾亦**唔經**產品 official apply；部署只去獨立審查專案 Project B（`fyp-a05-jiance-review`，地區 `asia-east2`）嘅 Cloud Run 同 Artifact Registry。密鑰只住 Project B Secret Manager，唔入 git。
 
-## 線上映像（未包含呢次改動）
+## 線上映像
 
-2026-12-06 核對，當時運行而且 100% 流量嘅映像係：
+2026-12-06 11:20 香港時間，停自動開帖改動已經部署到 Project B，並承接 100% 流量。當時核對到嘅線上映像係：
 
-- 服務修訂：`parking-review-bot-00026-lzh`
-- 映像：`asia-east2-docker.pkg.dev/fyp-a05-jiance-review/review/parking-review:20261201-2025`
-- digest：`sha256:41013a3f82752526b77fdf880bbfeef609eec3350df48d47a64bc02ef1a71ba1`
+- 服務：`parking-review-bot`（專案 `fyp-a05-jiance-review`，地區 `asia-east2`）
+- 就緒修訂：`parking-review-bot-00027-nw4`（Ready 2026-12-06 11:20:07 HKT），100% 流量
+- 映像：`asia-east2-docker.pkg.dev/fyp-a05-jiance-review/review/parking-review:20261206-1119`
+- digest：`sha256:989cd0a24123620aa06ff3d66e36a7f2688dc72c173339beb3d7e420f2ccf982`
 
-呢份源碼而家同嗰個映像有一個分別：唔再自動開「請審查、準備入 main」論壇帖。線上 Cloud Run 仍然行緊上面嗰個映像，所以線上會保持舊行為，直到之後另一次 Project B 部署。呢次改動唔部署。
+線上行為同呢份源碼一致：第一線唔再自動開「請審查、準備入 main」論壇帖。人手仍然可以自己用呢個標籤開帖；可選 `GITHUB_TOKEN` 仍然只讀。
 
-舊嘅本機草稿測試並無一併放入，因為有部份同呢個線上映像唔一致。
+舊嘅本機草稿測試並無一併放入，因為有部份同當初對齊嘅線上映像 `parking-review:20261201-2025`（修訂 `parking-review-bot-00026-lzh`）唔一致。
 
 ## 自動開審查帖
 
