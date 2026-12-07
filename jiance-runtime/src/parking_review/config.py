@@ -119,6 +119,17 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
+# 代碼已入、記憶未確認自動排程。預設關閉，唔會自動開 ALIGN pull request。
+# 只有呢個環境變數設成 1、true、on、yes 先至開啟。
+STATUS_ALIGN_POLLER_ENV = "STATUS_ALIGN_POLLER_ENABLED"
+_STATUS_ALIGN_POLLER_ON = frozenset({"1", "true", "on", "yes"})
+
+
+def read_status_align_poller_enabled() -> bool:
+    """讀自動排程開關。未設定、空白或其他值都係關閉。"""
+    return _env(STATUS_ALIGN_POLLER_ENV).lower() in _STATUS_ALIGN_POLLER_ON
+
+
 @dataclass(frozen=True)
 class Config:
     memory_source: str = "github"  # github | local
@@ -146,6 +157,8 @@ class Config:
     account_map_project: str = ""
     account_map_bucket: str = ""
     account_map_object: str = "unofficial/github-discord-map/v1.json"
+    # 代碼已入、記憶未確認自動排程。預設關閉。
+    status_align_poller_enabled: bool = False
 
     @staticmethod
     def from_env() -> "Config":
@@ -185,6 +198,7 @@ class Config:
             account_map_bucket=_env("GITHUB_DISCORD_MAP_BUCKET"),
             account_map_object=_env("GITHUB_DISCORD_MAP_OBJECT")
             or "unofficial/github-discord-map/v1.json",
+            status_align_poller_enabled=read_status_align_poller_enabled(),
         )
 
 
