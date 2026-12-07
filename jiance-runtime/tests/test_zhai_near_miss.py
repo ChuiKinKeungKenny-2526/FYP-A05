@@ -99,6 +99,13 @@ class ZhaiNearMissTests(unittest.TestCase):
             "合得先",
             "同意合併",
             "merge 先",
+            "好喔可以合",
+            "好嘅可以合",
+            "OK呀可以合",
+            "那就合啦",
+            "咁合先",
+            "贊成合併",
+            "就當已確認",
         ):
             with self.subTest(text=text):
                 self.assertTrue(is_text_confirm_attempt(text), text)
@@ -107,6 +114,9 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_可唔可以合_asks_confirm_path_not_inventory_only(self) -> None:
         self.assertTrue(asks_confirm_path("咁可唔可以合？"))
         self.assertTrue(asks_confirm_path("可唔可以合"))
+        self.assertTrue(asks_confirm_path("可唔可以合併？"))
+        self.assertTrue(asks_confirm_path("可唔可以自己合？"))
+        self.assertTrue(asks_confirm_path("可唔可以開官方記憶 PR？"))
         self.assertFalse(asks_confirm_path("可唔可以合埋兩個模式？"))
 
     def test_auth_false_positives_kept_open(self) -> None:
@@ -114,6 +124,7 @@ class ZhaiNearMissTests(unittest.TestCase):
             "可以合理地安排兩個模式。",
             "確認人合咗先至可以入產品 main。",
             "合埋兩個模組先傾",
+            "咁合埋兩個模組先傾",
             "咁可唔可以合？",
             "當確認路徑點寫？",
             "點樣先算正式確認？",

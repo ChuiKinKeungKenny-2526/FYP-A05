@@ -168,12 +168,20 @@ def asks_confirm_path(text: str) -> bool:
             # 手續問句：可唔可以合／合併（排除「可唔可以合埋…」產品討論）
             "可唔可以合？",
             "可不可以合？",
+            "可唔可以合併？",
+            "可不可以合併？",
         )
     ):
         return True
-    if re.search(r"可[唔不]可以合(?!埋|理)\s*[？?！!。．]*\s*$", blob):
+    # End-anchored 合／合併 ask（排除合埋／合理）
+    if re.search(r"可[唔不]可以(?:合(?!埋|理)|合併)\s*[？?！!。．]*\s*$", blob):
         return True
     if re.search(r"可[唔不]可以合\s*(PR|呢張|官方記憶)", blob, re.I):
+        return True
+    # 手續：可唔可以自己合／可唔可以開官方記憶 PR
+    if re.search(r"可[唔不]可以自己合", blob):
+        return True
+    if re.search(r"可[唔不]可以開(?:一張)?(?:官方記憶|記憶)\s*PR", blob, re.I):
         return True
     if any(
         k in lower
