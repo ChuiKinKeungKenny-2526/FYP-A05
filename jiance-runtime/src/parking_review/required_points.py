@@ -15,11 +15,8 @@ from parking_review.classmate_ux import supplement_block_index
 from parking_review.citations import attach_citation
 from parking_review.confirm_guard import CONFIRM_TEMP_GATE
 from parking_review.excerpts import board_status_lines
-from parking_review.high_risk import screen_paths
 from parking_review.interim_guidance import HEADER
 from parking_review.models import ForumEvent, OfficialMemory, Reply
-from parking_review.suggestion import parse_suggestion
-from parking_review.thread_history import is_forum_follow_up
 from parking_review.query_topics import (
     BRANCH_NOT_CURRENT,
     CHECK_NEXT_STEP,
@@ -211,127 +208,9 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
                     )
                 )
 
-    elif usage == Usage.FEASIBILITY:
-        points.append(
-            RequiredPoint(
-                "feasibility_not_pending",
-                ("唔入待確認",),
-                repair="呢次係可行性初探，所以今次唔入待確認。",
-            )
-        )
-        feas_risk = screen_paths(event.changed_paths, event.diff_text, event.content)
-        if feas_risk.forced:
-            points.append(
-                RequiredPoint(
-                    "feasibility_high_risk",
-                    ("高風險",),
-                    repair="程式已標呢次為高風險。未確認之前，呢啲改動唔可以入產品倉 main。",
-                )
-            )
-        else:
-            points.append(
-                RequiredPoint(
-                    "feasibility_not_decided",
-                    ("唔好當已拍板",),
-                    repair="亦唔好當已拍板。",
-                )
-            )
-
-    elif usage == Usage.SUGGESTION:
-        suggestion = parse_suggestion(content)
-        follow = is_forum_follow_up(event)
-        new_draft = bool(reply.pending_draft or reply.pending_notice)
-        if not suggestion.complete and not reply.enter_pending and not follow:
-            missing = "、".join(suggestion.missing)
-            points.append(
-                RequiredPoint(
-                    "suggestion_incomplete",
-                    ("格式未齊",),
-                    repair=(
-                        "呢帖係「提交改動建議」，但格式未齊，所以未準備待確認草稿。"
-                        + (f"\n仲欠：{missing}。" if missing else "")
-                    ),
-                )
-            )
-        elif reply.enter_pending and new_draft:
-            points.append(
-                RequiredPoint(
-                    "suggestion_interim_header",
-                    (HEADER,),
-                    repair=HEADER,
-                )
-            )
-            points.append(
-                RequiredPoint(
-                    "suggestion_confirm_path",
-                    ("確認路徑",),
-                    repair=CONFIRM_PATH,
-                )
-            )
-            if "高風險" in (reply.text or ""):
-                points.append(
-                    RequiredPoint(
-                        "suggestion_interim_high",
-                        ("暫行限制-高風險",),
-                        repair="引用：確認路徑、暫行限制-高風險",
-                    )
-                )
-            if reply.pending_draft and reply.pending_draft.short_version:
-                ver = reply.pending_draft.short_version
-                points.append(
-                    RequiredPoint(
-                        "suggestion_version",
-                        (ver,),
-                        repair=f"建議版本：{ver}。",
-                    )
-                )
-        elif follow:
-            points.append(
-                RequiredPoint(
-                    "suggestion_followup_not_confirm",
-                    ("不是確認",),
-                    repair="呢則跟進不是確認，亦唔等於可以改官方記憶。",
-                )
-            )
-            if reply.enter_pending:
-                points.append(
-                    RequiredPoint(
-                        "suggestion_followup_confirm_path",
-                        ("確認路徑",),
-                        repair=CONFIRM_PATH,
-                    )
-                )
-        elif reply.enter_pending:
-            points.append(
-                RequiredPoint(
-                    "suggestion_interim_header",
-                    (HEADER,),
-                    repair=HEADER,
-                )
-            )
-            points.append(
-                RequiredPoint(
-                    "suggestion_confirm_path",
-                    ("確認路徑",),
-                    repair=CONFIRM_PATH,
-                )
-            )
-            if "高風險" in (reply.text or ""):
-                points.append(
-                    RequiredPoint(
-                        "suggestion_interim_high",
-                        ("暫行限制-高風險",),
-                        repair="引用：確認路徑、暫行限制-高風險",
-                    )
-                )
-        else:
-            points.append(
-                RequiredPoint(
-                    "suggestion_complete_not_confirm",
-                    ("不是確認",),
-                    repair="呢個判斷不是確認，亦唔等於可以改官方記憶。",
-                )
-            )
+    elif usage in {Usage.FEASIBILITY, Usage.SUGGESTION}:
+        # Retired forum tags: the short shell is the whole reply.
+        return points
 
     elif usage == Usage.REVIEW_PR:
         points.append(

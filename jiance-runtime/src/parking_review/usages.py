@@ -1,10 +1,11 @@
-"""Classmate forum usages from DEC-007 / DISCORD_USAGE.md.
+"""Forum tag enum from DEC-007 / DISCORD_USAGE.md.
 
-Collect/confirm is not a classmate usage.
+Discord is for chat. There is no current classmate forum usage.
+Collect/confirm stays a confirmer action.
 
-The forum has two current usage tags. QUERY, REVIEW_PR and EXPLAIN_CI remain
-on the enum only so a leftover Discord tag can be redirected. They are not
-classmate usages and must not be listed as current tags.
+QUERY, FEASIBILITY, SUGGESTION, REVIEW_PR and EXPLAIN_CI stay on the enum
+only so a leftover Discord tag can be redirected. They are not classmate
+usages and must not be listed as current tags.
 """
 
 from __future__ import annotations
@@ -20,13 +21,16 @@ class Usage(str, Enum):
     EXPLAIN_CI = "解釋檢查失敗"
 
 
-CLASSMATE_USAGES: tuple[Usage, ...] = (
+# No current classmate forum usage. Retired tags stay on the enum for leftover routing.
+CLASSMATE_USAGES: tuple[Usage, ...] = ()
+ALL_USAGES: tuple[Usage, ...] = CLASSMATE_USAGES
+RETIRED_USAGES: tuple[Usage, ...] = (
+    Usage.QUERY,
     Usage.FEASIBILITY,
     Usage.SUGGESTION,
+    Usage.REVIEW_PR,
+    Usage.EXPLAIN_CI,
 )
-# Advertised usages. Retired tags stay on the enum for leftover routing only.
-ALL_USAGES: tuple[Usage, ...] = CLASSMATE_USAGES
-RETIRED_USAGES: tuple[Usage, ...] = (Usage.QUERY, Usage.REVIEW_PR, Usage.EXPLAIN_CI)
 
 # Official tag strings as they should appear on the forum.
 TAG_ALIASES = {

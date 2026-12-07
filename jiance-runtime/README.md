@@ -13,13 +13,13 @@
 - 映像：`asia-east2-docker.pkg.dev/fyp-a05-jiance-review/review/parking-review:20261206-1119`
 - digest：`sha256:989cd0a24123620aa06ff3d66e36a7f2688dc72c173339beb3d7e420f2ccf982`
 
-源碼行為：論壇「官方討論」回覆三個用法標籤（查詢／齋討論、可行性初探、提交改動建議）。產品 PR 審查寫喺 GitHub 留言。第一線唔會自動開論壇審查帖。可選 `GITHUB_TOKEN` 仍然只讀。呢段唔係新部署紀錄。
+源碼行為：舊論壇用法標籤只回一句退役說明，並指向產品倉 `jiance檢測倉/`（尤其 PACK.md）。產品 PR 審查寫喺 GitHub 留言。第一線唔會自動開論壇審查帖。可選 `GITHUB_TOKEN` 仍然只讀。呢段唔係新部署紀錄。
 
 舊嘅本機草稿測試並無一併放入，因為有部份同當初對齊嘅線上映像 `parking-review:20261201-2025`（修訂 `parking-review-bot-00026-lzh`）唔一致。
 
-## 論壇用法同審查主場
+## 論壇同審查主場
 
-官方討論有三個用法標籤。問某次檢查點解失敗，喺「查詢／齋討論」貼完整 GitHub Actions run URL 或完整 pull request URL。產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。第一線唔會自動開論壇審查帖。
+Discord 用嚟傾偈同交換意見。官方問題讀產品倉 `jiance檢測倉/`（尤其 PACK.md）。而家狀態跟 `CURRENT_STATUS.md`。產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。檢查結果留喺 GitHub Actions 同該張 pull request。第一線唔會自動開論壇審查帖。
 
 可選 `GITHUB_TOKEN` 仍然只讀，只用嚟提高 GitHub 讀取限額。呢個機械人唔會寫 GitHub pull request 評論。
 

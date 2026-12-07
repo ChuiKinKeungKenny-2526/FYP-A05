@@ -7,7 +7,8 @@
 # (GitHub Actions app id 15368). The job names are self-test and explain.
 # Naming a job ai-explain would satisfy a later required check with the
 # self-test, so the job name stays different from the Check Run name.
-# 呢個檢查尚未接入合併掣。呢份 workflow 唔改分支保護。
+# ai-explain 係產品 main 嘅必需要求狀態檢查，要有 AI 留言先至可以合併。
+# 呢份 workflow 唔改分支保護，亦唔改合併掣設定。
 # No GitHub Environment (including gcp-apply), no product-cloud WIF
 # (GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_PLAN_SERVICE_ACCOUNT,
 # GCP_APPLY_SERVICE_ACCOUNT), no parking-review-sa, no terraform apply,

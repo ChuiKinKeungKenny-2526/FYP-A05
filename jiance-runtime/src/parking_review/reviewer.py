@@ -61,6 +61,8 @@ from parking_review.query_topics import (
     mentions_retired_review,
     RETIRED_TAGS_STATUS_LINE,
     RETIRED_QUERY_SHELL,
+    RETIRED_FORUM_SHELL,
+    OFFICIAL_MEMORY_POINTER,
     mentions_retired_query,
     official_rule_answers,
     query_item_lines,
@@ -220,6 +222,12 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
         return False
     if stripped.startswith("請喺論壇開帖時揀一個用法標籤"):
         return False
+    if stripped.startswith("官方問題請直接睇 GitHub 產品倉官方記憶"):
+        return False
+    if stripped.startswith("論壇用法標籤已經退役"):
+        return False
+    if stripped.startswith("「查詢／齋討論」、「可行性初探」、「提交改動建議」"):
+        return False
     if stripped.startswith("產品 PR 的審查寫喺該張 pull request"):
         return False
     if stripped.startswith("高風險（未確認前唔入產品 main）"):
@@ -293,7 +301,7 @@ def dispatch(event: ForumEvent, memory: OfficialMemory, config: Config | None = 
 
     if event.channel_kind == "usage_readme":
         return _reply(
-            "呢個頻道係只睇嘅使用說明，唔用嚟傾。請到論壇「官方討論」開帖，並選一個用法標籤。",
+            "呢個頻道係只睇嘅使用說明，唔用嚟傾。" + OFFICIAL_MEMORY_POINTER,
             _cite(memory, ["DISCORD_USAGE.md"]),
             ignored=True,
         )
@@ -331,10 +339,8 @@ def dispatch(event: ForumEvent, memory: OfficialMemory, config: Config | None = 
 
     if event.usage == Usage.QUERY:
         return _handle_retired_query(event, memory)
-    if event.usage == Usage.FEASIBILITY:
-        return _handle_feasibility(event, memory)
-    if event.usage == Usage.SUGGESTION:
-        return _handle_suggestion(event, memory, config)
+    if event.usage in {Usage.FEASIBILITY, Usage.SUGGESTION}:
+        return _handle_retired_forum_usage(event, memory)
     if event.usage == Usage.REVIEW_PR:
         return _handle_retired_review(event, memory)
     if event.usage == Usage.EXPLAIN_CI:
@@ -616,10 +622,13 @@ def reply_is_closed_programmatic_shell(reply: Reply) -> bool:
         "要喺同一張 pull request 更新分支",
         "審查寫喺該張 pull request 的 GitHub 留言",
         "請喺論壇開帖時揀一個用法標籤",
+        "官方問題請直接睇 GitHub 產品倉官方記憶",
+        "論壇用法標籤已經退役",
         "格式未齊，所以未準備待確認草稿",
         "呢則跟進不是確認",
         "呢條問題屬檢查失敗解釋",
         "呢個用法已經退役",
+        "已經退役。",
         "已唔係同學正式用法標籤",
         "唔係。Discord 傾偈同機械人回覆都唔係官方記憶",
         "用 Firestore 做第二個官方真相，已被駁回",
@@ -706,15 +715,32 @@ def _only_check_topic(corpus: str) -> bool:
     return True
 
 
-def _handle_retired_query(event: ForumEvent, memory: OfficialMemory) -> Reply:
-    """Leftover 查詢／齋討論 tag: short retired shell. No inventory dump, no enrich."""
+def _retired_shell_text(event: ForumEvent, *, query: bool) -> str:
     ask = event.content or ""
     if asks_retired_tag_status(ask):
-        text = RETIRED_TAGS_STATUS_LINE
-    else:
-        text = RETIRED_QUERY_SHELL
+        return RETIRED_TAGS_STATUS_LINE
+    if query:
+        return RETIRED_QUERY_SHELL
+    return RETIRED_FORUM_SHELL
+
+
+def _handle_retired_query(event: ForumEvent, memory: OfficialMemory) -> Reply:
+    """Leftover 查詢／齋討論 tag: short retired shell. No inventory dump, no enrich."""
+    text = _retired_shell_text(event, query=True)
     lines = [text]
-    if mentions_retired_review(ask) and "GitHub 留言" not in text:
+    if mentions_retired_review(event.content or "") and "GitHub 留言" not in text:
+        lines.append(REVIEW_ON_GITHUB)
+    return _reply(
+        "\n".join(_dedupe_lines(lines)),
+        _cite(memory, ["DISCORD_USAGE.md", "PACK.md"]),
+    )
+
+
+def _handle_retired_forum_usage(event: ForumEvent, memory: OfficialMemory) -> Reply:
+    """Leftover 可行性初探 / 提交改動建議: short shell. No pending, no enrich."""
+    text = _retired_shell_text(event, query=False)
+    lines = [text]
+    if mentions_retired_review(event.content or "") and "GitHub 留言" not in text:
         lines.append(REVIEW_ON_GITHUB)
     return _reply(
         "\n".join(_dedupe_lines(lines)),
@@ -777,6 +803,7 @@ def _handle_check_question(event: ForumEvent, memory: OfficialMemory) -> Reply:
 
 
 def _handle_feasibility(event: ForumEvent, memory: OfficialMemory) -> Reply:
+    """Kept for callers that still build a feasibility reply. Forum dispatch uses the retired shell."""
     corpus = discussion_corpus(event)
     risk = screen_paths(event.changed_paths, event.diff_text, corpus)
     items = find_items(memory, corpus)
@@ -1538,6 +1565,7 @@ def _programmatic_usage_forbids_pending(event: ForumEvent) -> bool:
         return False
     return event.usage in {
         Usage.FEASIBILITY,
+        Usage.SUGGESTION,
         Usage.QUERY,
         Usage.REVIEW_PR,
         Usage.EXPLAIN_CI,

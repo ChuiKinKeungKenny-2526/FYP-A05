@@ -634,7 +634,19 @@ def fact_sheet_answer(
             if "DISCORD_USAGE.md" not in files:
                 files.append("DISCORD_USAGE.md")
         else:
-            blocks.append("今次未讀到 DISCORD_USAGE.md 入面嘅用法標籤，所以未另寫第二份清單。")
+            current = ""
+            for raw in (memory.text("DISCORD_USAGE.md") or "").splitlines():
+                line = raw.strip().lstrip("*").strip()
+                if line.startswith("Discord 用嚟傾偈"):
+                    current = line
+                    break
+            if current:
+                blocks.append(current)
+                blocks.append(f"依據：DISCORD_USAGE.md @ {memory_tip}。")
+                if "DISCORD_USAGE.md" not in files:
+                    files.append("DISCORD_USAGE.md")
+            else:
+                blocks.append("今次未讀到 DISCORD_USAGE.md 入面嘅用法標籤，所以未另寫第二份清單。")
 
     if want_built:
         rows = _built_rows(docs, memory)
