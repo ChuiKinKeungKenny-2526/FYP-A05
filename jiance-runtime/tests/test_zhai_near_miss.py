@@ -19,9 +19,13 @@ from parking_review.query_topics import (
     asks_confirm_path,
     asks_format_vs_official,
     asks_high_risk_list,
+    asks_not_online_features,
     asks_reply_refs_role,
+    asks_retired_tag_status,
     asks_suggestion_format,
+    asks_vacancy_ingest,
 )
+from parking_review.product_facts import asks_api_inventory
 from parking_review.required_points import asks_board_status
 from parking_review.reviewer import handle_event, needs_vertex_enrich
 from parking_review.usages import Usage
@@ -494,6 +498,94 @@ class ZhaiNearMissTests(unittest.TestCase):
                         cfg,
                     ),
                     q,
+                )
+
+
+    def test_自己合_official_memory_pr_takes_confirm_path(self) -> None:
+        self.assertTrue(asks_confirm_path("同學可唔可以自己合官方記憶 PR？"))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="同學可唔可以自己合官方記憶 PR？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertFalse(reply.confirm_attempt_rejected)
+        self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
+
+    def test_retired_tag_status_not_check_failure_howto(self) -> None:
+        q = "解釋檢查失敗呢個標籤仲係咪正式用法？"
+        self.assertTrue(asks_retired_tag_status(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("已唔係同學正式用法標籤", reply.text)
+        self.assertIn("查詢／齋討論", reply.text)
+        self.assertNotIn("用法標籤（檢測倉", reply.text)
+        self.assertFalse(
+            needs_vertex_enrich(
+                reply,
+                ForumEvent(usage=Usage.QUERY, content=q, author="同學", channel_kind="forum"),
+                Config(llm_provider="vertex"),
+            )
+        )
+
+    def test_vacancy_api_and_not_online_routing(self) -> None:
+        self.assertTrue(asks_vacancy_ingest("空位資料點樣入？"))
+        self.assertTrue(asks_api_inventory("而家有邊幾個 API？"))
+        self.assertTrue(asks_not_online_features("夜間品質審查有冇？"))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        vac = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="空位資料點樣入？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertTrue(vac.text.lstrip().startswith("空位資料路徑"), vac.text[:80])
+        api = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="而家有邊幾個 API？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("端點", api.text)
+        night = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="夜間品質審查有冇？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("未有運行", night.text)
+        self.assertFalse(
+            needs_vertex_enrich(
+                night,
+                ForumEvent(usage=Usage.QUERY, content="夜間品質審查有冇？", author="同學", channel_kind="forum"),
+                Config(llm_provider="vertex"),
+            )
+        )
+
+    def test_memory_and_firestore_skip_enrich(self) -> None:
+        memory = self._local_memory()
+        cfg = self._cfg()
+        for q, prefix in (
+            ("Discord 傾完係咪等於已拍板？", "唔係。Discord"),
+            ("官方記憶係咪可以放 Firestore？", "官方記憶只住喺檢測倉 Git"),
+        ):
+            with self.subTest(q=q):
+                reply = handle_event(
+                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+                    config=cfg,
+                    memory=memory,
+                )
+                self.assertTrue(reply.text.lstrip().startswith(prefix), reply.text[:80])
+                self.assertFalse(
+                    needs_vertex_enrich(
+                        reply,
+                        ForumEvent(usage=Usage.QUERY, content=q, author="同學", channel_kind="forum"),
+                        Config(llm_provider="vertex"),
+                    )
                 )
 
 
