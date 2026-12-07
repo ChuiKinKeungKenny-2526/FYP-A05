@@ -31,6 +31,7 @@ def make_citation(
     refs: list[str] | None = None,
     pr_url: str = "",
     ci_url: str = "",
+    single_basis: bool = False,
 ) -> Citation:
     ordered = []
     for path in files:
@@ -49,6 +50,7 @@ def make_citation(
         refs=list(dict.fromkeys(name for name in (refs or []) if name)),
         pr_index=short_github_index(pr_url) if pr_url else "",
         ci_index=short_github_index(ci_url) if ci_url else "",
+        single_basis=single_basis,
     )
 
 

@@ -25,6 +25,9 @@ class Citation:
     refs: list[str] = field(default_factory=list)
     pr_index: str = ""
     ci_index: str = ""
+    # Precise official excerpts already carry one 依據 line. Do not add
+    # PACK.md, the status board, or a second 依據 in the footer.
+    single_basis: bool = False
 
     def as_footer(self) -> str:
         """Slim footer: optional 引用 / short indexes, then the fixed index
@@ -41,6 +44,13 @@ class Citation:
         refs = [name for name in dict.fromkeys(self.refs or []) if name]
         if refs:
             lines.append("引用：" + "、".join(refs))
+        if self.single_basis:
+            if self.pr_index:
+                lines.append(self.pr_index)
+            if self.ci_index:
+                lines.append(self.ci_index)
+            lines.append(FOOTER_INDEX_POINTER)
+            return "\n".join(lines)
         indexes: list[str] = []
         if self.pr_index:
             indexes.append(self.pr_index)

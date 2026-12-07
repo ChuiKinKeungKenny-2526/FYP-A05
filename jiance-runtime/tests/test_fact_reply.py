@@ -31,6 +31,8 @@ class FactReplyTests(unittest.TestCase):
 
         def fake_file(_repo: str, ref: str, path: str) -> str:
             self.assertEqual(ref, "main")
+            if path == "docs/USER_FUNCTIONS.md":
+                return "# 用家功能\n\nFlutter 負責畫面同行程狀態。\n"
             if path == "README.md":
                 return readme
             if path == "docs/UNIFIED_BASELINE.md":
@@ -68,12 +70,17 @@ class FactReplyTests(unittest.TestCase):
             )
         self.assertGreaterEqual(fetched.call_count, 1)
         self.assertEqual(fetched.call_args.args[1], "main")
-        self.assertIn("TripRuntime", reply.text)
+        self.assertIn("行程狀態", reply.text)
+        self.assertNotIn("行車狀態", reply.text)
+        self.assertNotIn("基本定位", reply.text)
+        self.assertIn("docs/USER_FUNCTIONS.md", reply.text)
+        self.assertEqual(reply.text.count("依據："), 1)
+        self.assertNotIn("PACK.md @", reply.text)
+        self.assertNotIn("現況板", reply.text)
         self.assertIn("main 尖 `01234567`", reply.text)
         self.assertNotIn("58b564e3", reply.text)
         self.assertNotIn("喺而家呢版現況板未對到更貼題嘅答案", reply.text)
         self.assertNotIn("檢測倉冇清單", reply.text)
-        self.assertIn("|", reply.text)
         self.assertNotIn("POST /v1/", reply.text)
         self.assertFalse(reply.enter_pending)
 

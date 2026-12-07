@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from parking_review.config import Config
+from parking_review.interim_guidance import HEADER
 from parking_review.models import ForumEvent, OfficialMemory
 from parking_review.query_topics import quote_latest_section
 from parking_review.reply_refs import latest_section_body, parse_latest_table, resolve_latest_ref
@@ -73,7 +74,7 @@ class LatestRefTests(unittest.TestCase):
         self.assertIn("自己改檔", confirm_body)
         self.assertIn("check_memory_schema", confirm_body)
         self.assertNotIn("呢版短寫法已停用", confirm_body)
-        self.assertNotIn("自己喺 GitHub 合併", confirm_body)
+        self.assertIn("自己喺 GitHub 合併", confirm_body)
         self.assertIn("兩個來源", suggestion_body)
         self.assertIn("建議紀錄", suggestion_body)
         self.assertIn("只係紀錄", suggestion_body)
@@ -104,7 +105,7 @@ class LatestRefTests(unittest.TestCase):
         confirm = ask("指定確認人要點樣先算正式確認官方記憶？")
         self.assertIn(confirm_body, confirm.text)
         self.assertIn(quote_latest_section(memory, "確認路徑"), confirm.text)
-        self.assertNotIn("自己喺 GitHub 合併", confirm.text)
+        self.assertIn("自己喺 GitHub 合併", confirm.text)
         self.assertNotIn("建議請用固定格式", confirm.text)
 
         suggestion = ask("建議格式係點？建議要點寫？")
@@ -115,12 +116,19 @@ class LatestRefTests(unittest.TestCase):
         self.assertNotIn("建議請用固定格式", suggestion.text)
         self.assertIn(f"建議格式 {table['建議格式']}", suggestion.text)
 
+        # A 查詢 does not enter pending, so the interim header sentence is not
+        # left on the reply. The rest of the loaded latest section stays.
+        def shown(body: str) -> str:
+            return body.replace(HEADER, "").strip()
+
         interim = ask("暫行限制而家可以做咩？")
-        self.assertIn(high_body, interim.text)
-        self.assertIn(normal_body, interim.text)
+        self.assertIn(shown(high_body), interim.text)
+        self.assertIn(shown(normal_body), interim.text)
+        self.assertNotIn(HEADER, interim.text)
         high_only = ask("暫行限制-高風險而家可以做咩？")
-        self.assertIn(high_body, high_only.text)
-        self.assertNotIn(normal_body, high_only.text)
+        self.assertIn(shown(high_body), high_only.text)
+        self.assertNotIn(shown(normal_body), high_only.text)
+        self.assertNotIn(HEADER, high_only.text)
 
 
 if __name__ == "__main__":
