@@ -22,7 +22,7 @@ from parking_review.classmate_ux import (
     DEFERRED_SUPPLEMENT_CONFIRMER,
     DEFERRED_SUPPLEMENT_MARKER,
 )
-from parking_review.config import Config, PRODUCT_CLOUD_PROJECT
+from parking_review.config import Config, read_status_align_poller_enabled, PRODUCT_CLOUD_PROJECT
 from parking_review.llm import get_llm, is_resource_exhausted
 from parking_review.prompts import FORMAT_EXAMPLES, SYSTEM_RULES
 from parking_review.excerpts import board_status_lines, find_file_hits, find_items, item_blurb
@@ -37,6 +37,7 @@ from parking_review.official_pack import (
 )
 from parking_review.product_facts import asks_user_functions, fact_sheet_answer
 from parking_review.query_topics import (
+    asks_align_online,
     enrich_official_excerpts,
     official_rule_answers,
     query_item_lines,
@@ -362,6 +363,18 @@ def _query_substance(
         lines.append(f"而家精煉包係 {memory.pack_version}。")
     if asks_board_status(event.content):
         lines.extend(board_status_lines(memory))
+    if asks_align_online(event.content):
+        poller_on = False
+        if config is not None:
+            poller_on = bool(getattr(config, "status_align_poller_enabled", False))
+        else:
+            poller_on = read_status_align_poller_enabled()
+        poller_label = "已開啟" if poller_on else "未設／關閉（預設關）"
+        lines.append(
+            "ALIGN／狀態欄寫入：已拍板文件（確認路徑／DEC-022）寫「狀態欄寫入已上線」；"
+            f"而家呢個行程環境嘅 STATUS_ALIGN_POLLER_ENABLED 係「{poller_label}」。"
+            "唔好把文件句直接講成而家服務一定開住；現況板 ALIGN 節列出嘅係「代碼已入、記憶未確認」項。"
+        )
     item_lines = query_item_lines(memory, corpus)
     if item_lines:
         lines.extend(item_lines)
@@ -425,11 +438,14 @@ def _reject_confirm(
     if (
         event.usage == Usage.QUERY
         and reason in {"discord_text", "unofficial_source"}
-        and not confirm_guard.is_short_confirm_only(event.content)
+        and not confirm_guard.is_commandish_confirm(event.content)
     ):
         extra, extra_files, extra_ids, extra_refs, _single = _query_substance(
             event, memory, fallback=False, config=config
         )
+        # Write/merge rejects often mention PACK.md; do not attach the
+        # 「而家精煉包係 …」line as if the ask were a version query.
+        extra = [ln for ln in extra if not str(ln).startswith("而家精煉包係")]
         if extra:
             text = text + "\n" + "\n".join(extra)
             for path in extra_files:
