@@ -67,10 +67,10 @@
 
 ## 確認路徑 v4
 
-1. 只有指定確認人可以改已拍板官方記憶。同學同同學編程 AI 只可以通知確認人。
+1. 只有指定確認人可以改已拍板官方記憶。同學同同學編程 AI 只可以通知確認人，唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 pull request。他人開咗亦唔應合併。
 2. 確認人自己改檔，開一張只改 `jiance檢測倉/` 嘅產品倉 pull request。
 3. 喺產品倉根目錄跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`，必須通過。
-4. 確認人睇過之後先合併。「合 PR #N」只可以由指定確認人使用。
+4. 確認人睇過之後先合併。「合 PR #N」只可以由指定確認人使用。確認人亦可以自己喺 GitHub 合併嗰張 PR。
 5. 待確認寫入已上線：只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）嘅產品倉 pull request。狀態欄寫入已上線：只開或更新只改同一檔「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 pull request。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。第一線仍然唔可以合併、確認、或改已拍板正文。指定確認人合併之後先至算寫入現況板。見 DEC-022。
 6. 精煉包日期戳寫入已上線。第一版只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期；日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 `pack_version`；唔改硬規則、`required_files` 或其他精煉包正文。機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；指定確認人合併之後先至算寫入。機械人仍然拒絕推 `main`、拒絕合併。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。硬規則仍然唔可以由機械人寫。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。觸發同跳過條件見 DEC-022。
 7. 產品功能 PR 唔好隨便改 `jiance檢測倉/`，亦永唔用「合」。產品 `main`、官方記憶、同 official apply 仍然分三道閘。
@@ -86,6 +86,8 @@ Discord 打「合 PR #N」、「確認」、「呢個就係確認版」、OK 或
 ```
 
 ## 暫行限制-高風險 v2
+
+呢個係暫行指引，官方記憶未改、尚未確認。
 
 高風險分類仍以 PACK 硬規則第 1 條為準。分開兩種：
 
@@ -107,6 +109,8 @@ Discord 打「合 PR #N」、「確認」、「呢個就係確認版」、OK 或
 ```
 
 ## 暫行限制-普通 v2
+
+呢個係暫行指引，官方記憶未改、尚未確認。
 
 未當成已拍板。普通改動要過前門先入 main。官方記憶未對齊就要用 ALIGN-### 留底，並寫明只入咗 main 未上雲，定已正式上雲仍未對齊。淨係改 UI、唔涉及雲端：合併後唔使另外 official apply。
 
@@ -175,7 +179,7 @@ Discord 打「合 PR #N」、「確認」、「呢個就係確認版」、OK 或
 
 ## 官方 apply v2
 
-只喺會改雲端嘅合併之後。合併產品 `main` 仍然唔會自動 apply。本地 terraform apply 唔係官方。Dispatch 本身唔係 terraform apply。
+只喺會改雲端嘅合併之後。合併產品 `main` 仍然唔會自動 apply。本地 terraform apply 唔係官方。Dispatch 本身唔係 terraform apply。唔好喺 GCP console 直接改正式雲。
 
 - IDE：`bash scripts/dispatch-official-apply.sh` 仍然要先喺 `Confirmation:` 打準 `APPLY` 先會 dispatch。之後，若已登入嘅 `gh` 帳號係已列名嘅 `gcp-apply` User reviewer，腳本可以只自動批准呢一次剛 dispatch 的 run。若自動批准失敗或呢個登入唔在名單，仍然要人手喺該 run 批准 `gcp-apply`。
 - GUI：apply.yml 頁 → Run workflow → `main` → `confirm` 仍然要打準 `APPLY` → 新 run 批准 `gcp-apply`。唔好寫成 GUI「只點掣、唔使打字」。唔改 GUI 表單設計。
