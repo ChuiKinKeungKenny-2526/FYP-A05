@@ -89,6 +89,12 @@ def asks_built_status(text: str) -> bool:
 def asks_user_functions(text: str) -> bool:
     """True when the classmate asks which user-facing functions exist now."""
     blob = text or ""
+    # REPLY_REFS「最新版／功能總表」題由目錄說明處理，唔好當用家功能總表倒出。
+    if ("REPLY_REFS" in blob or "回覆索引" in blob) and any(
+        k in blob for k in ("最新版", "功能總表", "總表", "目錄", "係咪", "是不是", "完整")
+    ):
+        if not any(k in blob for k in ("用家功能", "使用者功能", "用戶功能")):
+            return False
     if asks_built_status(blob) and not _explicit_user_inventory(blob):
         return False
     if _explicit_user_inventory(blob):
@@ -96,6 +102,11 @@ def asks_user_functions(text: str) -> bool:
     if "功能" in blob and any(
         k in blob
         for k in ("邊啲", "哪些", "有咩", "有冇", "列出", "而家", "目前", "清單", "總表", "幾多")
+    ):
+        return True
+    # 「App 有冇 X」未必帶「功能」二字；仍應走官方用家功能摘錄，唔好發明標籤。
+    if re.search(r"(App|應用|程式)", blob, re.I) and any(
+        k in blob for k in ("有冇", "有咩", "有沒有", "哪些", "邊啲")
     ):
         return True
     return False
