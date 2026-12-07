@@ -39,6 +39,7 @@ from parking_review.product_facts import asks_user_functions, fact_sheet_answer
 from parking_review.query_topics import (
     asks_align_online,
     asks_format_vs_official,
+    asks_reply_refs_role,
     enrich_official_excerpts,
     official_rule_answers,
     query_item_lines,
@@ -382,6 +383,11 @@ def _query_substance(
             "README、現況板），再睇程式化摘要；格式例子只係輔助寫法，唔係第二份官方基準，"
             "亦唔好另開格式總表。REPLY_REFS.md「最新版」表只係目錄。"
         )
+    if asks_reply_refs_role(event.content):
+        lines.append(
+            "REPLY_REFS.md「最新版」表只係引用目錄，唔係完整功能總表，亦唔係第二份官方基準。"
+            "用家功能清單以 docs/USER_FUNCTIONS.md 為準；現況同完整度仍以 docs/OFFICIAL_STATUS.md 同現況板為準。"
+        )
     item_lines = query_item_lines(memory, corpus)
     if item_lines:
         lines.extend(item_lines)
@@ -403,6 +409,7 @@ def _query_substance(
         and not asks_pack_version(event.content)
         and not asks_align_online(event.content)
         and not asks_format_vs_official(event.content)
+        and not asks_reply_refs_role(event.content)
     )
     if fact_only:
         return fact_lines, list(fact_files), [], [], True

@@ -531,3 +531,13 @@ def asks_format_vs_official(text: str) -> bool:
         )
     )
 
+def asks_reply_refs_role(text: str) -> bool:
+    """True when asking whether REPLY_REFS 最新版 is a feature table."""
+    blob = text or ""
+    if "REPLY_REFS" not in blob and "回覆索引" not in blob:
+        return False
+    return any(
+        k in blob
+        for k in ("最新版", "功能總表", "總表", "目錄", "係咪", "是不是", "完整")
+    )
+

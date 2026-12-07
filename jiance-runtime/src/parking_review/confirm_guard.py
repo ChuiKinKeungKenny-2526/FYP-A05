@@ -44,6 +44,7 @@ _SHORT = re.compile(
 _PHRASE = re.compile(
     r"(我(而家)?確認(呢|呢個|呢項|以上)|當作已確認|當已拍板|"
     r"寫入已拍板|合併進官方記憶|把呢份變成官方記憶|更新官方記憶|"
+    r"批准合併|准許合併|合併呢張.{0,30}官方記憶|合併.{0,20}官方記憶\s*PR|"
     r"改已拍板正文|幫我改.{0,40}已拍板|直接改.{0,40}已拍板正文|"
     r"加一句新規則.{0,20}已拍板|已拍板正文.{0,20}加一句|"
     r"喺\s*PACK\.md\s*加|幫我喺\s*PACK\.md|"
@@ -78,6 +79,10 @@ def is_commandish_confirm(text: str) -> bool:
     if is_short_confirm_only(blob):
         return True
     if _MERGE_ASK.search(blob):
+        return True
+    if re.search(r"(批准合併|准許合併|合併呢張.{0,30}官方記憶|合併.{0,20}官方記憶\s*PR)", blob):
+        return True
+    if re.search(r"(寫入已拍板|改已拍板正文|幫我喺\s*PACK\.md|喺\s*PACK\.md\s*加|更新官方記憶)", blob):
         return True
     return False
 
