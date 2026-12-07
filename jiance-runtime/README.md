@@ -13,13 +13,13 @@
 - 映像：`asia-east2-docker.pkg.dev/fyp-a05-jiance-review/review/parking-review:20261206-1119`
 - digest：`sha256:989cd0a24123620aa06ff3d66e36a7f2688dc72c173339beb3d7e420f2ccf982`
 
-線上行為同呢份源碼一致：第一線唔再自動開「請審查、準備入 main」論壇帖。人手仍然可以自己用呢個標籤開帖；可選 `GITHUB_TOKEN` 仍然只讀。
+源碼行為：論壇「官方討論」回覆三個用法標籤（查詢／齋討論、可行性初探、提交改動建議）。產品 PR 審查寫喺 GitHub 留言。第一線唔會自動開論壇審查帖。可選 `GITHUB_TOKEN` 仍然只讀。呢段唔係新部署紀錄。
 
 舊嘅本機草稿測試並無一併放入，因為有部份同當初對齊嘅線上映像 `parking-review:20261201-2025`（修訂 `parking-review-bot-00026-lzh`）唔一致。
 
-## 自動開審查帖
+## 論壇用法同審查主場
 
-第一線唔再自動開官方論壇帖「請審查、準備入 main」。五個討論用法照樣回覆。人手仍然可以自己用「請審查、準備入 main」標籤開帖，標籤保留。
+官方討論有三個用法標籤。問某次檢查點解失敗，喺「查詢／齋討論」貼完整 GitHub Actions run URL 或完整 pull request URL。產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。第一線唔會自動開論壇審查帖。
 
 可選 `GITHUB_TOKEN` 仍然只讀，只用嚟提高 GitHub 讀取限額。呢個機械人唔會寫 GitHub pull request 評論。
 

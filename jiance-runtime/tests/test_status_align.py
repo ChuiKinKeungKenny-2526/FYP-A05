@@ -515,9 +515,13 @@ class AlignSyncTests(unittest.TestCase):
         self.assertNotIn("已正式上雲", echoed.reason)
         for module in (llm, prompts, reviewer):
             source = inspect.getsource(module)
-            self.assertNotIn("status_align", source)
+            # The reviewer may read the poller flag to separate「文件寫已上線」from
+            # 「而家呢個服務有冇開 poller」. It must not import or call the writer.
+            self.assertNotIn("import status_align", source)
+            self.assertNotIn("from parking_review import status_align", source)
             self.assertNotIn("sync_recorded_align", source)
             self.assertNotIn("apply_align_patch", source)
+            self.assertNotIn("run_status_align_cycle", source)
         self.assertNotIn("status_align", inspect.getsource(discord_adapter.handle_discord_message))
         self.assertNotIn("run_status_align_cycle", inspect.getsource(discord_adapter.handle_discord_message))
         loop_source = inspect.getsource(discord_adapter._status_align_poll_loop)

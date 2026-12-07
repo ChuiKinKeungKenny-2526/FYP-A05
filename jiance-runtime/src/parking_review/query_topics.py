@@ -610,3 +610,78 @@ def asks_reply_refs_role(text: str) -> bool:
         for k in ("最新版", "功能總表", "總表", "目錄", "係咪", "是不是", "完整")
     )
 
+
+# Forum check questions. Full GitHub URLs are required; a bare number is not a link.
+# These sentences are the programmatic shell. They cite DISCORD_USAGE / HARNESS.
+
+BRANCH_NOT_CURRENT = (
+    "檢查通過、但合併被擋，而且原因係分支未跟上 main："
+    "呢個係產品倉 main 嘅合併保護，要喺同一張 pull request 更新分支，"
+    "唔好另開一張新 pull request。"
+)
+NEED_FULL_CHECK_URL = (
+    "要解釋某次檢查點解失敗，請喺「查詢／齋討論」貼上完整 GitHub Actions run URL，"
+    "或者完整 pull request URL。淨係一個號碼唔夠。"
+)
+CHECK_NEXT_STEP = (
+    "下一步：先睇產品倉 CI 日誌邊一項失敗，改完仍然對住同一張產品 pull request 更新。"
+)
+REVIEW_ON_GITHUB = (
+    "產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。"
+    "Discord「官方討論」用嚟討論。開帖揀一個用法標籤："
+    "查詢／齋討論、可行性初探、提交改動建議。"
+)
+PICK_USAGE = (
+    "請喺論壇開帖時揀一個用法標籤：查詢／齋討論、可行性初探、提交改動建議。"
+    "收集／確認唔屬同學用法。"
+)
+
+_CHECK_FAIL_RE = re.compile(
+    r"(?:檢查|CI|workflow|Actions|測試).{0,24}(?:失敗|唔過|過唔到|跑唔過|紅|failed|failure)"
+    r"|(?:失敗|唔過|過唔到|跑唔過|紅咗|failed).{0,24}(?:檢查|CI|workflow|Actions|測試)"
+    r"|點解.{0,16}(?:失敗|唔過|紅)",
+    re.I,
+)
+
+
+def mentions_retired_review(text: str) -> bool:
+    """True when the message names the retired review tag, not a current usage."""
+    blob = text or ""
+    if "請審查、準備入 main" in blob or "請審查、準備入main" in blob:
+        return True
+    return "請審查" in blob and "標籤" in blob
+
+
+def mentions_retired_explain(text: str) -> bool:
+    """True when the message names the retired check-explanation tag."""
+    return "解釋檢查失敗" in (text or "")
+
+
+def asks_check_failure(text: str) -> bool:
+    """True when the classmate asks why a check failed. A bare number is not enough."""
+    return bool(_CHECK_FAIL_RE.search(text or ""))
+
+
+def asks_branch_not_current(text: str) -> bool:
+    """Green checks blocked because the branch is not up to date. Not a CI failure."""
+    blob = text or ""
+    lower = blob.lower()
+    behind = any(k in blob for k in ("未跟上", "未更新到", "未追", "落後")) or any(
+        k in lower
+        for k in (
+            "not up to date",
+            "out of date",
+            "behind main",
+            "branch is not",
+        )
+    )
+    if not behind:
+        return False
+    blocked = any(
+        k in blob for k in ("合併唔到", "合唔到", "唔俾合併", "合併被擋", "擋住合併", "合併")
+    ) or any(k in lower for k in ("cannot merge", "can't merge", "merge blocked", "not mergeable"))
+    green = any(k in blob for k in ("全綠", "綠燈", "檢查通過", "CI 綠", "CI綠", "全部通過")) or any(
+        k in lower for k in ("all green", "checks passed", "checks are green", "ci passed", "ci is green")
+    )
+    return bool(behind and (blocked or green))
+
