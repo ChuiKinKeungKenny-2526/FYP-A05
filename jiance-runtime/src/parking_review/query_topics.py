@@ -16,7 +16,15 @@ from parking_review.excerpts import (
     official_item_answer_lines,
 )
 from parking_review.models import OfficialMemory
-from parking_review.reply_refs import REF_CONFIRM_PATH
+from parking_review.reply_refs import (
+    REF_CONFIRM_PATH,
+    REF_INTERIM_HIGH,
+    REF_INTERIM_NORMAL,
+    REF_SUGGESTION_FORMAT,
+    index_markdown,
+    latest_section_body,
+    resolve_latest_ref,
+)
 
 _APPLY = (
     "官方 apply",
@@ -76,15 +84,6 @@ HIGH_RISK_LINE = (
     "高風險（未確認前唔入產品 main）包括：資料攝取／排程；密鑰；"
     "Artifact Registry hkparking；正式 Cloud Run 映像、流量或修訂；"
     "會破壞 API 或已拍板架構嘅改動；密鑰抹除類。改動細唔等於低風險。"
-)
-
-CONFIRM_LINE = (
-    "正式確認係指定確認人自己改檔，自己開一張只改 jiance檢測倉/ 嘅產品倉 pull request。"
-    "同學唔可以開官方記憶 pull request。"
-    "要跑 python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉，並必須通過。"
-    "指定確認人講「合 PR #N」，亦可以自己喺 GitHub 合併。"
-    "喺 Discord 打「確認」、「合 PR #N」、讚好、貼反應或一句 OK，都唔算。"
-    "產品功能 pull request 永唔用「合」。"
 )
 
 APPLY_LINE = (
@@ -177,6 +176,58 @@ def asks_confirm_path(text: str) -> bool:
         if "打「確認」" not in blob and "讚好" not in blob and "合 PR" not in blob:
             return False
     return _has_any(blob, _CONFIRM)
+
+
+def asks_suggestion_format(text: str) -> bool:
+    """True when the classmate asks how a suggestion should be written."""
+    blob = text or ""
+    if any(
+        k in blob
+        for k in (
+            "建議格式",
+            "建議要點寫",
+            "建議點寫",
+            "點樣寫建議",
+            "點樣交建議",
+            "提交建議要寫",
+            "改動建議要寫",
+            "建議兩個來源",
+        )
+    ):
+        return True
+    return "建議" in blob and any(k in blob for k in ("格式", "要寫邊", "點寫", "欄位"))
+
+
+def asks_interim_limits(text: str) -> bool:
+    """True when the classmate asks what the interim limits allow."""
+    blob = text or ""
+    if "暫行限制" in blob or "只准做呢幾項" in blob:
+        return True
+    return "暫行指引" in blob and any(k in blob for k in ("可以做", "做咩", "邊啲", "限制", "點寫"))
+
+
+def _interim_targets(text: str) -> list[str]:
+    blob = text or ""
+    high = "暫行限制-高風險" in blob or "高風險" in blob or "最高風險" in blob
+    normal = "暫行限制-普通" in blob or ("普通" in blob and "高風險" not in blob)
+    if not high and not normal:
+        return [REF_INTERIM_HIGH, REF_INTERIM_NORMAL]
+    chosen: list[str] = []
+    if high:
+        chosen.append(REF_INTERIM_HIGH)
+    if normal:
+        chosen.append(REF_INTERIM_NORMAL)
+    return chosen
+
+
+def quote_latest_section(memory: OfficialMemory, number: str) -> str:
+    """Quote the loaded latest section. No second summary kept in code."""
+    md = index_markdown(memory)
+    body = latest_section_body(md, number)
+    label = resolve_latest_ref(number, md) or number
+    if body:
+        return f"{label}：\n{body}"
+    return f"今次未讀到引用索引入面嘅{number}最新節，所以未另抄步驟。"
 
 
 def asks_memory_plan(text: str) -> bool:
@@ -330,10 +381,22 @@ def official_rule_answers(memory: OfficialMemory, corpus: str) -> tuple[list[str
             item_ids.append(item_id)
 
     if asks_confirm_path(corpus):
-        lines.append(CONFIRM_LINE)
+        lines.append(quote_latest_section(memory, REF_CONFIRM_PATH))
+        _add_file("REPLY_REFS.md")
         _add_file("HARNESS.md")
         _add_file("PACK.md")
         refs.append(REF_CONFIRM_PATH)
+
+    if asks_suggestion_format(corpus):
+        lines.append(quote_latest_section(memory, REF_SUGGESTION_FORMAT))
+        _add_file("REPLY_REFS.md")
+        refs.append(REF_SUGGESTION_FORMAT)
+
+    if asks_interim_limits(corpus):
+        for number in _interim_targets(corpus):
+            lines.append(quote_latest_section(memory, number))
+            refs.append(number)
+        _add_file("REPLY_REFS.md")
 
     if asks_apply(corpus):
         lines.append(APPLY_LINE)

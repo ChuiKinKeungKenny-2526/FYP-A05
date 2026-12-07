@@ -42,7 +42,11 @@ _USAGE_LABELS = (
 
 _IMPLEMENT_ZH = ("點樣實作", "產品點樣實作", "點樣做 App", "點樣做App")
 _IMPLEMENT_EN = ("how to implement", "how is it implemented", "how to build")
-_STATUS_HINTS = ("已上線", "尚未建成", "尚未上線", "未建成", "已經完成", "未上線", "部份已上線")
+_ITEM_ID_RE = re.compile(r"\b(IDEA-\d{3})\b")
+_WHAT_RE = re.compile(r"^what:\s*(.*)$")
+# 「已經在用」係官方用來寫已上線嘅講法，要入已上線，唔好因為冇「已上線」三字就漏。
+_LIVE_MARKS = ("已上線", "部份已上線", "已經完成", "已經在用")
+_PENDING_MARKS = ("尚未建成", "尚未上線", "未建成", "未整好")
 
 
 def _explicit_user_inventory(text: str) -> bool:
@@ -392,23 +396,11 @@ def _user_rows(docs: ProductDocSnapshot) -> list[tuple[str, str]]:
     return rows[:12]
 
 
-def _status_sentences(line: str) -> list[str]:
-    blob = _strip_urls(line or "").replace("|", "／")
-    blob = re.sub(r"\s+", " ", blob).strip()
-    found: list[str] = []
-    for part in re.split(r"(?<=。)", blob):
-        part = part.strip()
-        if part and any(hint in part for hint in _STATUS_HINTS):
-            found.append(part)
-        if len(found) >= 6:
-            break
-    return found
-
-
 def _status_bucket(text: str) -> str:
     """Separate live from not-yet-built. A mixed sentence is not forced into one pile."""
-    live = any(k in text for k in ("已上線", "部份已上線", "已經完成"))
-    pending = any(k in text for k in ("尚未建成", "尚未上線", "未建成", "未整好"))
+    blob = text or ""
+    live = any(mark in blob for mark in _LIVE_MARKS)
+    pending = any(mark in blob for mark in _PENDING_MARKS)
     if live and pending:
         return ""
     if live:
@@ -418,32 +410,98 @@ def _status_bucket(text: str) -> str:
     return ""
 
 
+def _unwrap_what(raw: str) -> str:
+    text = (raw or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
+        text = text[1:-1].strip()
+    return text
+
+
+def _idea_items(markdown: str) -> list[tuple[str, str, str]]:
+    """One row per item heading under 理想／未做.
+
+    The paragraph before the first item is a lead-in, not a feature.
+    Item bodies stay inside the memory fence; only the heading and ``what``
+    are used, so the same id is not also listed from the lead-in.
+    """
+    lines = (markdown or "").splitlines()
+    start: int | None = None
+    level: int | None = None
+    for index, raw in enumerate(lines):
+        parsed = _heading(raw)
+        if parsed and (parsed[1] == "理想／未做" or parsed[1].startswith("理想／未做")):
+            start = index + 1
+            level = parsed[0]
+            break
+    if start is None or level is None:
+        return []
+    items: list[tuple[str, str, str]] = []
+    current_id = ""
+    current_heading = ""
+    current_what = ""
+    in_fence = False
+
+    def _flush() -> None:
+        nonlocal current_id, current_heading, current_what
+        if current_id:
+            items.append((current_id, current_heading, current_what))
+        current_id = ""
+        current_heading = ""
+        current_what = ""
+
+    for raw in lines[start:]:
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            if current_id and not current_what:
+                match = _WHAT_RE.match(stripped)
+                if match:
+                    current_what = _unwrap_what(match.group(1))
+            continue
+        parsed = _heading(raw)
+        if parsed and parsed[0] <= level:
+            break
+        if parsed and parsed[0] == level + 1:
+            _flush()
+            heading = parsed[1]
+            match = _ITEM_ID_RE.search(heading)
+            current_id = match.group(1) if match else heading
+            current_heading = heading
+    _flush()
+    return items
+
+
 def _built_rows(docs: ProductDocSnapshot, memory: OfficialMemory) -> list[tuple[str, str]]:
     live: list[tuple[str, str]] = []
     pending: list[tuple[str, str]] = []
+    seen: set[str] = set()
 
-    def _add(text: str, bucket: str = "") -> None:
-        kind = bucket or _status_bucket(text)
+    def _add(key: str, kind: str, text: str) -> None:
+        token = re.sub(r"\s+", "", key or "")
         cell = _cell(text, limit=220)
-        if not kind or not cell:
+        if not token or not kind or not cell or token in seen:
             return
         dest = live if kind == "已上線" else pending
-        if len(dest) < 8:
-            dest.append((kind, cell))
+        if len(dest) >= 16:
+            return
+        seen.add(token)
+        dest.append((kind, cell))
 
-    board = memory.text("CURRENT_STATUS.md")
-    for raw in section_lines(board, "理想／未做"):
-        line = raw.strip()
-        if line.startswith("### "):
-            _add(line[4:].strip())
-            continue
-        if not line or line.startswith("#") or line.startswith("|") or line.startswith(("- ", "* ")):
-            continue
-        for sentence in _status_sentences(line):
-            _add(sentence)
+    for item_id, heading, what in _idea_items(memory.text("CURRENT_STATUS.md")):
+        # Heading wins. A what-line that also says 未上線 must not drop「已經在用」.
+        bucket = _status_bucket(heading) or _status_bucket(what)
+        if bucket:
+            _add(item_id, bucket, heading)
     status = docs.files.get("docs/OFFICIAL_STATUS.md") or ""
-    for point in _points(status, "未整好", limit=5):
-        _add(point, "尚未建成")
+    for point in _points(status, "未整好", limit=12):
+        if point.startswith("下列") or point.startswith("以下係"):
+            continue
+        match = _ITEM_ID_RE.search(point)
+        if match and match.group(1) in seen:
+            continue
+        _add(point, "尚未建成", point)
     return live + pending
 
 

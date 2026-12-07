@@ -6,8 +6,9 @@ import unittest
 from unittest.mock import patch
 
 from parking_review.config import Config
+from parking_review.git_memory import ProductDocSnapshot
 from parking_review.models import ForumEvent, OfficialMemory
-from parking_review.product_facts import _cell
+from parking_review.product_facts import _built_rows, _cell
 from parking_review.reviewer import handle_event
 from parking_review.smoke import run_fact_reply_checks
 from parking_review.usages import Usage
@@ -85,6 +86,60 @@ class FactReplyTests(unittest.TestCase):
         clipped = _cell(raw, limit=24)
         self.assertEqual(clipped.count("`") % 2, 0)
         self.assertNotIn("…", clipped)
+
+    def test_built_rows_keep_each_item_once_and_count_already_in_use(self) -> None:
+        board = """## 理想／未做
+
+下列除 IDEA-003 外，係已拍板方向、但尚未建成嘅工作。IDEA-003 收集同確認動作面已上線。
+
+### IDEA-001 Discord 討論入口（伺服器已有；兩個通知頻道已經在用）
+
+```memory-item
+what: "通知頻道已經在用。自動 @ 未上線。"
+```
+
+### IDEA-003 收集同確認動作面（已上線）
+
+```memory-item
+what: 已上線。
+```
+
+### IDEA-005 官方記憶搬入
+
+```memory-item
+what: 搬遷已經完成。
+```
+
+### IDEA-009 未來項目
+
+```memory-item
+what: 呢項尚未建成。
+```
+"""
+        status = """## 未整好，所以最後一步做唔到
+
+下列先分開未整好。
+
+- 官方入口冇 Cloud Armor。
+- 官方入口冇 Cloud Armor。
+"""
+        memory = OfficialMemory(
+            commit_sha="abc",
+            pack_version="PACK-test",
+            files={"CURRENT_STATUS.md": board},
+        )
+        docs = ProductDocSnapshot(files={"docs/OFFICIAL_STATUS.md": status})
+        rows = _built_rows(docs, memory)
+        text = "\n".join(point for _kind, point in rows)
+        self.assertNotIn("下列除", text)
+        self.assertNotIn("下列先分開", text)
+        self.assertEqual(sum("IDEA-003" in point for _kind, point in rows), 1)
+        live_001 = [point for kind, point in rows if kind == "已上線" and "IDEA-001" in point]
+        self.assertEqual(live_001, ["IDEA-001 Discord 討論入口（伺服器已有；兩個通知頻道已經在用）"])
+        self.assertIn("已經在用", live_001[0])
+        self.assertEqual(sum(kind == "已上線" and "IDEA-005" in point for kind, point in rows), 1)
+        self.assertEqual(sum(kind == "尚未建成" and "IDEA-009" in point for kind, point in rows), 1)
+        self.assertEqual(sum("Cloud Armor" in point for _kind, point in rows), 1)
 
 
 if __name__ == "__main__":

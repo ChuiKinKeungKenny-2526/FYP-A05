@@ -218,6 +218,30 @@ def latest_ref_labels(reply_refs_md: str) -> set[str]:
     return {f"{number} {version}" for number, version in parse_latest_table(reply_refs_md).items()}
 
 
+def latest_section_body(reply_refs_md: str, number: str) -> str:
+    """Body of the section named by the loaded「最新版」 table.
+
+    The table is the directory. The matching ``## 編號 版本`` section is the
+    text to quote. This does not edit REPLY_REFS.md and does not invent a
+    version when the snapshot has no row.
+    """
+    token = (number or "").strip()
+    version = parse_latest_table(reply_refs_md).get(token, "")
+    if not token or not version:
+        return ""
+    match = re.search(
+        rf"^##\s+{re.escape(token)}\s+{re.escape(version)}\s*$",
+        reply_refs_md or "",
+        re.M,
+    )
+    if not match:
+        return ""
+    rest = (reply_refs_md or "")[match.end() :]
+    nxt = re.search(r"^##\s+", rest, re.M)
+    section = rest[: nxt.start()] if nxt else rest
+    return section.strip()
+
+
 def resolve_latest_ref(name: str, reply_refs_md: str) -> str:
     """Turn a bare 編號, or a stale 編號 vN, into the loaded「最新版」 label.
 

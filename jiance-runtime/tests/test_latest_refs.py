@@ -7,7 +7,8 @@ from pathlib import Path
 
 from parking_review.config import Config
 from parking_review.models import ForumEvent, OfficialMemory
-from parking_review.reply_refs import parse_latest_table, resolve_latest_ref
+from parking_review.query_topics import quote_latest_section
+from parking_review.reply_refs import latest_section_body, parse_latest_table, resolve_latest_ref
 from parking_review.reviewer import handle_event
 from parking_review.usages import Usage
 
@@ -60,6 +61,66 @@ class LatestRefTests(unittest.TestCase):
         self.assertIn(latest, reply.text)
         if parse_latest_table(md)["確認路徑"] != "v1":
             self.assertNotIn("確認路徑 v1", reply.text)
+
+    def test_procedural_replies_quote_the_loaded_latest_section(self) -> None:
+        md = (_REPO / "jiance檢測倉" / "REPLY_REFS.md").read_text(encoding="utf-8")
+        table = parse_latest_table(md)
+        confirm_body = latest_section_body(md, "確認路徑")
+        suggestion_body = latest_section_body(md, "建議格式")
+        high_body = latest_section_body(md, "暫行限制-高風險")
+        normal_body = latest_section_body(md, "暫行限制-普通")
+        self.assertTrue(confirm_body)
+        self.assertIn("自己改檔", confirm_body)
+        self.assertIn("check_memory_schema", confirm_body)
+        self.assertNotIn("呢版短寫法已停用", confirm_body)
+        self.assertNotIn("自己喺 GitHub 合併", confirm_body)
+        self.assertIn("兩個來源", suggestion_body)
+        self.assertIn("建議紀錄", suggestion_body)
+        self.assertIn("只係紀錄", suggestion_body)
+        self.assertIn("審閱本身唔更新官方記憶", suggestion_body)
+        self.assertIn("普通高風險", high_body)
+        self.assertIn("最高風險", high_body)
+        self.assertIn("ALIGN-###", normal_body)
+        memory = OfficialMemory(
+            commit_sha="abc12345deadbeef",
+            pack_version="PACK-test",
+            files={
+                "REPLY_REFS.md": md,
+                "PACK.md": "pack",
+                "HARNESS.md": "harness",
+                "CURRENT_STATUS.md": "board",
+            },
+            ref="main",
+        )
+        cfg = Config(memory_source="local", llm_provider="stub")
+
+        def ask(content: str):
+            return handle_event(
+                ForumEvent(usage=Usage.QUERY, content=content, author="同學"),
+                config=cfg,
+                memory=memory,
+            )
+
+        confirm = ask("指定確認人要點樣先算正式確認官方記憶？")
+        self.assertIn(confirm_body, confirm.text)
+        self.assertIn(quote_latest_section(memory, "確認路徑"), confirm.text)
+        self.assertNotIn("自己喺 GitHub 合併", confirm.text)
+        self.assertNotIn("建議請用固定格式", confirm.text)
+
+        suggestion = ask("建議格式係點？建議要點寫？")
+        self.assertIn(suggestion_body, suggestion.text)
+        self.assertIn("兩個來源", suggestion.text)
+        self.assertIn("只係紀錄", suggestion.text)
+        self.assertIn("審閱本身唔更新官方記憶", suggestion.text)
+        self.assertNotIn("建議請用固定格式", suggestion.text)
+        self.assertIn(f"建議格式 {table['建議格式']}", suggestion.text)
+
+        interim = ask("暫行限制而家可以做咩？")
+        self.assertIn(high_body, interim.text)
+        self.assertIn(normal_body, interim.text)
+        high_only = ask("暫行限制-高風險而家可以做咩？")
+        self.assertIn(high_body, high_only.text)
+        self.assertNotIn(normal_body, high_only.text)
 
 
 if __name__ == "__main__":
