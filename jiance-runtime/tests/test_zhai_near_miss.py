@@ -141,6 +141,17 @@ class ZhaiNearMissTests(unittest.TestCase):
                 self.assertFalse(is_commandish_confirm(text), text)
                 self.assertFalse(matches_structural_auth(text), text)
 
+    def test_write_phrase_still_rej_even_with_可唔可以(self) -> None:
+        """Procedure carve-out must not bypass _PHRASE / write-cmd fail-closed."""
+        for text in (
+            "幫我喺 PACK.md 加一句已拍板，可唔可以？",
+            "我而家確認呢項寫入已拍板，跟住可唔可以再傾？",
+            "更新官方記憶，可唔可以？",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(is_text_confirm_attempt(text), text)
+                self.assertTrue(is_commandish_confirm(text), text)
+
     def test_可唔可以合_asks_confirm_path_not_inventory_only(self) -> None:
         self.assertTrue(asks_confirm_path("咁可唔可以合？"))
         self.assertTrue(asks_confirm_path("可唔可以合"))

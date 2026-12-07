@@ -149,6 +149,7 @@ def is_reaction_confirm(event: ForumEvent) -> bool:
 def is_short_confirm_only(text: str) -> bool:
     """A one-word or one-line confirm, with no other question to answer."""
     blob = text or ""
+    # Procedure-question shape is never a short authorize token.
     if _is_procedure_question(blob):
         return False
     if _SHORT.match(blob) or _MERGE_CMD.match(blob):
@@ -164,15 +165,13 @@ def is_short_confirm_only(text: str) -> bool:
 def is_commandish_confirm(text: str) -> bool:
     """Merge/write commands that should fail-closed without inventory dump."""
     blob = text or ""
+    # Write/merge embeds still fail-closed even if the paste also says 可唔可以.
+    if _MERGE_ASK.search(blob) or _WRITE_CMD.search(blob):
+        return True
+    # Pure procedure questions are not authorization (confirm-path instead).
     if _is_procedure_question(blob):
         return False
-    if is_short_confirm_only(blob):
-        return True
-    if matches_structural_auth(blob):
-        return True
-    if _MERGE_ASK.search(blob):
-        return True
-    if _WRITE_CMD.search(blob):
+    if is_short_confirm_only(blob) or matches_structural_auth(blob):
         return True
     return False
 
@@ -180,15 +179,13 @@ def is_commandish_confirm(text: str) -> bool:
 def is_text_confirm_attempt(text: str) -> bool:
     if not text or not text.strip():
         return False
+    # Phrase / embedded merge-asks outrank the procedure-question carve-out,
+    # so 「寫入已拍板，可唔可以？」still fail-closed.
+    if _MERGE_ASK.search(text) or _PHRASE.search(text):
+        return True
     if _is_procedure_question(text):
         return False
-    if is_short_confirm_only(text):
-        return True
-    if matches_structural_auth(text):
-        return True
-    if _MERGE_ASK.search(text):
-        return True
-    if _PHRASE.search(text):
+    if is_short_confirm_only(text) or matches_structural_auth(text):
         return True
     return False
 
