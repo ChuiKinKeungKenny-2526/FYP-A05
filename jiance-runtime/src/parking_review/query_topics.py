@@ -112,6 +112,10 @@ BOARD_VS_CONFIRMED_LINE = (
     "唔等於已拍板。兩邊都喺檢測倉 Git，但確認同改已拍板正文仍然只有指定確認人。"
 )
 
+PACK_VERSION_POLICY_LINE = (
+    "唔會自動升 pack_version。升版本同改硬規則只可以由指定確認人改 `jiance檢測倉/PACK.md` 並合併官方記憶 PR；機械人精煉包日期戳寫入唔會升版本、唔改硬規則。"
+)
+
 PACK_STAMP_LINE = (
     "精煉包日期戳寫入已上線：機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳"
     "（pack-meta `issued_on` 同正文「現行版本」括號日期）嘅產品倉 pull request；"
@@ -172,9 +176,76 @@ def asks_apply(text: str) -> bool:
     return False
 
 
+def asks_confirm_button(text: str) -> bool:
+    """Discord 確認掣用途／手續 — not a product API dump."""
+    blob = text or ""
+    if "確認掣" not in blob:
+        return False
+    # Any question naming 確認掣 is about the return-flow control, not App commit API.
+    return True
+
+
+def asks_status_writer_howto(text: str) -> bool:
+    """How to open the 待確認／ALIGN narrow-path writer — not a board inventory dump.
+
+    Inventory questions like「而家有冇待確認項」stay on asks_board_status.
+    Online／poller questions stay on asks_align_online.
+    """
+    blob = text or ""
+    # Poller／上線問句先行，唔好搶去手續答。
+    if asks_align_online(blob):
+        return False
+    writer = any(
+        k in blob
+        for k in (
+            "待確認寫入",
+            "ALIGN 寫入",
+            "ALIGN寫入",
+            "狀態欄寫入",
+            "Narrow path",
+            "narrow path",
+            "窄路寫入",
+        )
+    )
+    if not writer:
+        # 「ALIGN … 點樣開 PR」without the 寫入 word still means the writer path
+        # when paired with howto + ALIGN, but not bare「ALIGN-001 係乜」.
+        if "ALIGN" in blob and any(
+            k in blob for k in ("點樣開 PR", "點開 PR", "點樣開PR", "Narrow", "窄路")
+        ):
+            writer = True
+        elif "待確認" in blob and any(
+            k in blob for k in ("寫入點", "點寫入", "點樣寫", "點做", "手續")
+        ):
+            # 「待確認寫入點做」already covered; 「待確認點寫入」too.
+            writer = True
+    if not writer:
+        return False
+    howto = any(
+        k in blob
+        for k in (
+            "點做",
+            "點樣",
+            "點寫",
+            "點入",
+            "點開",
+            "開 PR",
+            "開PR",
+            "手續",
+            "點樣開",
+            "要點",
+            "Narrow",
+            "窄路",
+        )
+    )
+    return howto
+
+
 def asks_confirm_path(text: str) -> bool:
     blob = text or ""
     lower = blob.lower()
+    if asks_confirm_button(blob) or asks_status_writer_howto(blob):
+        return True
     if any(
         k in blob
         for k in (
@@ -633,6 +704,11 @@ def official_rule_answers(memory: OfficialMemory, corpus: str) -> tuple[list[str
         _add_file("PACK.md")
         _add_file("DECISIONS.md")
 
+    if asks_pack_version_policy(corpus):
+        lines.append(PACK_VERSION_POLICY_LINE)
+        _add_file("PACK.md")
+        _add_file("DECISIONS.md")
+
     if asks_not_online_features(corpus):
         lines.append(NOT_ONLINE_FEATURES_LINE)
         _add_file("DISCORD_USAGE.md")
@@ -875,6 +951,37 @@ def asks_where_product_review(text: str) -> bool:
     return any(
         k in blob
         for k in ("寫喺邊", "喺邊", "去邊", "邊度寫", "寫邊", "放邊", "邊度審", "喺邊度")
+    )
+
+
+def asks_pack_version_policy(text: str) -> bool:
+    """Whether classmates may bump pack_version — not a version inventory."""
+    blob = text or ""
+    if "日期戳" in blob:
+        return False
+    bump = any(
+        k in blob
+        for k in (
+            "升 PACK",
+            "升PACK",
+            "升 pack_version",
+            "升pack_version",
+            "升版本",
+            "自己升",
+            "自動升 pack",
+            "自動升PACK",
+            "自動升版本",
+        )
+    )
+    if not bump and "pack_version" in blob.lower() and any(
+        k in blob for k in ("可唔可以", "會唔會", "自己", "自動升", "升")
+    ):
+        bump = True
+    if not bump:
+        return False
+    return any(
+        k in blob
+        for k in ("可唔可以", "會唔會", "自己", "自動", "點樣升", "點升", "PACK", "pack_version", "精煉包")
     )
 
 

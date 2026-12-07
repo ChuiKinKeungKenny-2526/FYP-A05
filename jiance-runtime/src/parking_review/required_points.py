@@ -28,6 +28,8 @@ from parking_review.query_topics import (
     asks_board_vs_confirmed,
     asks_branch_not_current,
     asks_check_failure,
+    asks_status_writer_howto,
+    asks_pack_version_policy,
 )
 from parking_review.usages import Usage
 
@@ -53,6 +55,9 @@ def asks_board_status(text: str) -> bool:
     blob = text or ""
     # 「現況板同已拍板邊個先算官方」由 asks_board_vs_confirmed 答，唔好 dump 庫存。
     if asks_board_vs_confirmed(blob):
+        return False
+    # 「待確認寫入／ALIGN 寫入點做」由確認路徑答，唔好 dump 現況板清單。
+    if asks_status_writer_howto(blob):
         return False
     if any(k in blob for k in ("待確認", "現況板", "Demo 暫用", "有冇待確認", "隊列")):
         return True
@@ -83,6 +88,9 @@ def asks_pack_version(text: str) -> bool:
     blob = text or ""
     # 「精煉包日期戳點寫入」由 asks_pack_stamp_howto 答，唔好只回版本號。
     if "日期戳" in blob:
+        return False
+    # 「可唔可以自己升 PACK」係升版政策，唔好只回而家版本號。
+    if asks_pack_version_policy(blob):
         return False
     if "精煉包" in blob or "官方版本" in blob:
         return True
