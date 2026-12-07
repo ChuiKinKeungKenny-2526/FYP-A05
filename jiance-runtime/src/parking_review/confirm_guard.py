@@ -92,8 +92,20 @@ _STRUCT_AUTH = re.compile(
     re.I,
 )
 
-# Procedure-question shape: never treat as authorization (confirm-path instead).
+# Procedure / howto about confirm-merge: never treat as authorization.
+# Covers 可唔可以… and 點樣／要點／邊個／手續…＋合／確認 (confirm-path instead).
 _PROCEDURE_Q = re.compile(r"可[唔不]可以", re.I)
+_HOWTO_CUE = re.compile(
+    r"(?:"
+    r"要點(?:做|樣)?|點樣|點做|"
+    r"點先(?:可以|算)?|"
+    r"邊個|邊位|邊人|"
+    r"手續|經邊|係點|"
+    r"how\s+to\s+(?:confirm|merge)|how\s+do\s+i\s+(?:confirm|merge)"
+    r")",
+    re.I,
+)
+_CONFIRM_VERB = re.compile(r"(?:合|合併|確認|merge\b|lgtm\b|批准|准許)", re.I)
 
 # Exact one-line confirm tokens (no other question).
 _SHORT = re.compile(
@@ -140,8 +152,16 @@ _WRITE_CMD = re.compile(
 
 
 def _is_procedure_question(text: str) -> bool:
-    """可唔可以＋動作 → 確認路徑，唔當授權。"""
-    return bool(_PROCEDURE_Q.search(text or ""))
+    """Howto / who / 可唔可以 about confirm-merge → 確認路徑，唔當授權。"""
+    blob = text or ""
+    if not blob.strip():
+        return False
+    if _PROCEDURE_Q.search(blob):
+        return True
+    # 「合 PR 要點做？」「邊個先可以合？」etc.
+    if _HOWTO_CUE.search(blob) and _CONFIRM_VERB.search(blob):
+        return True
+    return False
 
 
 def matches_structural_auth(text: str) -> bool:

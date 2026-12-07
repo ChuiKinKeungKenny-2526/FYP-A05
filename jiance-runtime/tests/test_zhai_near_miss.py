@@ -145,6 +145,11 @@ class ZhaiNearMissTests(unittest.TestCase):
             "可唔可以合",
             "可唔可以合併？",
             "可唔可以自己合？",
+            "合 PR 要點做？",
+            "邊個先可以合？",
+            "點先可以合入 main？",
+            "確認手續係點？",
+            "正式確認要經邊度？",
         ):
             with self.subTest(text=text):
                 self.assertFalse(is_text_confirm_attempt(text), text)
@@ -168,6 +173,11 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_confirm_path("可唔可以合併？"))
         self.assertTrue(asks_confirm_path("可唔可以自己合？"))
         self.assertTrue(asks_confirm_path("可唔可以開官方記憶 PR？"))
+        self.assertTrue(asks_confirm_path("合 PR 要點做？"))
+        self.assertTrue(asks_confirm_path("邊個先可以合？"))
+        self.assertTrue(asks_confirm_path("確認手續係點？"))
+        self.assertTrue(asks_confirm_path("點先可以合入 main？"))
+        self.assertTrue(asks_confirm_path("正式確認要經邊度？"))
         self.assertFalse(asks_confirm_path("可唔可以合埋兩個模式？"))
 
     def test_auth_false_positives_kept_open(self) -> None:
@@ -272,6 +282,39 @@ class ZhaiNearMissTests(unittest.TestCase):
         event = ForumEvent(usage=Usage.QUERY, content="點樣實作語音提示？", author="同學")
         self.assertFalse(needs_vertex_enrich(reply, event, cfg))
 
+    def test_confirm_path_and_doc_shell_skip_vertex_enrich(self) -> None:
+        cfg = Config(llm_provider="vertex")
+        path_reply = Reply(
+            text=(
+                "確認路徑 v4：\n"
+                "1. 只有指定確認人可以改已拍板官方記憶。\n"
+                "依據：REPLY_REFS.md @ main。"
+            ),
+            citation=Citation(pack_version="PACK-test", commit_sha="x"),
+        )
+        self.assertFalse(
+            needs_vertex_enrich(
+                path_reply,
+                ForumEvent(usage=Usage.QUERY, content="確認手續係點？", author="同學"),
+                cfg,
+            )
+        )
+        doc_reply = Reply(
+            text=(
+                "下面係按官方文件摘出嘅摘要，唔係第二份官方基線，亦唔係確認。\n"
+                "使用者功能（官方文件摘錄）：基本定位。\n"
+                "依據：docs/USER_FUNCTIONS.md @ main。"
+            ),
+            citation=Citation(pack_version="PACK-test", commit_sha="x"),
+        )
+        self.assertFalse(
+            needs_vertex_enrich(
+                doc_reply,
+                ForumEvent(usage=Usage.QUERY, content="而家 App 有哪些使用者功能？", author="同學"),
+                cfg,
+            )
+        )
+
     def test_rule_floor_answers_skip_vertex_enrich(self) -> None:
         reply = Reply(
             text=(
@@ -328,6 +371,29 @@ class ZhaiNearMissTests(unittest.TestCase):
         )
         self.assertTrue(reply.confirm_attempt_rejected)
         self.assertNotIn(FALLBACK, reply.text)
+
+    def test_合_PR_howto_takes_confirm_path_not_rej(self) -> None:
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="合 PR 要點做？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertFalse(reply.confirm_attempt_rejected)
+        self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
+        self.assertNotIn(DEFERRED, reply.text)
+
+    def test_邊個先可以合_takes_confirm_path(self) -> None:
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="邊個先可以合？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertFalse(reply.confirm_attempt_rejected)
+        self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
 
 
 if __name__ == "__main__":

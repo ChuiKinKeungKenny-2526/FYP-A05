@@ -183,6 +183,30 @@ def asks_confirm_path(text: str) -> bool:
         return True
     if re.search(r"可[唔不]可以開(?:一張)?(?:官方記憶|記憶)\s*PR", blob, re.I):
         return True
+    # Howto / who / 手續 about confirm-merge (broader than 可唔可以＋合).
+    # Keep product discussion「可唔可以合埋／合理」out via earlier exclusions + 合埋 guard.
+    if re.search(r"可[唔不]可以合(?:埋|理)", blob):
+        pass
+    elif re.search(
+        r"(?:"
+        r"確認手續|正式確認要經|"
+        r"點先可以合|"
+        r"邊個先?(?:可以)?合|"
+        r"合\s*PR\s*要點|"
+        r"要點(?:做|樣)?\s*合\s*PR|"
+        r"點樣合\s*PR|"
+        r"點樣先算(?:正式)?確認|"
+        r"邊個.*(?:確認|合併)"
+        r")",
+        blob,
+        re.I,
+    ):
+        return True
+    elif re.search(
+        r"(?:要點(?:做|樣)?|點樣|點做|點先|邊個|邊位|邊人|手續|經邊|係點)",
+        blob,
+    ) and re.search(r"(?:合\s*PR|合併|確認路徑|正式確認|合入\s*main)", blob, re.I):
+        return True
     if any(
         k in lower
         for k in ("how to confirm", "how do i confirm", "how does confirmation", "confirmation path")
