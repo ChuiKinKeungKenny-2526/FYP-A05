@@ -24,10 +24,11 @@ _LIVE_RE = re.compile(
     re.I,
 )
 
-DISCLAIMER = (
-    "下面係按官方文件摘出嘅摘要，唔係第二份官方基線，亦唔係確認。"
-    "即時雲端數值未經今次核實。"
-)
+DISCLAIMER = "下面係按官方文件摘出嘅摘要，唔係第二份官方基線，亦唔係確認。"
+
+# Only for document claims about what is live or not-yet-built, or a documented
+# 「而家」gap. Approved rules (confirm path, usage tags, high-risk list) do not use this.
+DOC_RECORD = "呢啲係文件紀錄，唔係今次核實嘅即時現況。"
 
 BOARD_ONLY_FALLBACK = "請直接睇現況板原文"
 
@@ -286,6 +287,29 @@ def _table(rows: list[tuple[str, str]], headers: tuple[str, str] = ("來源", "�
     return lines
 
 
+def _plan_gap_lines(markdown: str) -> list[str]:
+    """Documented plan-vs-now gap. Not a second baseline and not a live probe."""
+    lines = [
+        "上面係計劃寫低嘅端點，唔等於而家全部用得成。",
+    ]
+    bullet = ""
+    for raw in (markdown or "").splitlines():
+        line = raw.strip().lstrip("-").strip()
+        if "crowd-report" not in line and "眾包黃旗" not in line:
+            continue
+        cleaned = _strip_urls(line).replace("|", "／")
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if cleaned and _balanced_ticks(cleaned) and not _LIVE_RE.search(cleaned):
+            bullet = cleaned
+            break
+    if bullet:
+        lines.append(bullet)
+        lines.append(DOC_RECORD)
+    else:
+        lines.append("今次讀到嘅 docs/OFFICIAL_STATUS.md 未見眾包端點差距，所以未另寫而家係咪用得成。")
+    return lines
+
+
 def _api_routes(markdown: str) -> list[str]:
     found: list[str] = []
     for raw in (markdown or "").splitlines():
@@ -474,9 +498,10 @@ def fact_sheet_answer(
         if routes:
             blocks.append(f"產品倉 README.md「Backend API」寫低 {len(routes)} 個端點：")
             blocks.extend(_table([("README.md", route) for route in routes]))
+            blocks.extend(_plan_gap_lines(docs.files.get("docs/OFFICIAL_STATUS.md") or ""))
         else:
             blocks.append("今次讀到嘅 README.md 未見 /v1/ 端點清單。唔好當成檢測倉冇清單。")
-        cite = _cite_loaded(docs, ("README.md", "docs/UNIFIED_BASELINE.md"))
+        cite = _cite_loaded(docs, ("README.md", "docs/UNIFIED_BASELINE.md", "docs/OFFICIAL_STATUS.md"))
         if cite:
             blocks.append(cite)
         if "README.md" not in files:
@@ -496,8 +521,9 @@ def fact_sheet_answer(
     if want_built:
         rows = _built_rows(docs, memory)
         if rows:
-            blocks.append("已上線／尚未建成（文件紀錄，唔係今次核實嘅即時雲端）：")
+            blocks.append("已上線／尚未建成：")
             blocks.extend(_table(rows, ("狀態", "要點")))
+            blocks.append(DOC_RECORD)
         else:
             blocks.append(_missing_product_line())
         blocks.append(f"依據：現況板 @ {memory_tip}。")

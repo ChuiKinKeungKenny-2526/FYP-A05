@@ -290,8 +290,14 @@ def run_fact_reply_checks() -> list[str]:
             and bool(routes)
             and f"{len(routes)} 個端點" in api.text
             and all(route in api.text for route in routes)
+            and "唔等於而家全部用得成" in api.text
+            and "POST /v1/feedback/crowd-report" in api.text
+            and "App 而家亦未送" in api.text
+            and "X-Load-Balancer-Client-IP" in api.text
+            and "呢啲係文件紀錄，唔係今次核實嘅即時現況" in api.text
             and "README.md" in api.text
             and "docs/UNIFIED_BASELINE.md" in api.text
+            and "docs/OFFICIAL_STATUS.md" in api.text
             and "github.com" not in body(api.text)
         ),
         api.text[:240],
@@ -306,7 +312,7 @@ def run_fact_reply_checks() -> list[str]:
             and "| 尚未建成 |" in built.text
             and cells_intact(built.text)
             and "現況板待確認項" not in built.text
-            and "即時雲端數值未經今次核實" in built.text
+            and "呢啲係文件紀錄，唔係今次核實嘅即時現況" in built.text
             and "github.com" not in body(built.text)
             and "/blob/" not in body(built.text)
         ),
@@ -327,6 +333,8 @@ def run_fact_reply_checks() -> list[str]:
             ))
             and "DISCORD_USAGE.md" in tags.text
             and "|" in tags.text
+            and "未經今次核實" not in tags.text
+            and "未必準確" not in tags.text
         ),
         tags.text[:240],
     )
@@ -338,8 +346,15 @@ def run_fact_reply_checks() -> list[str]:
         (
             asks_confirm_path(confirm_q)
             and fallback not in confirm.text
-            and "合 PR" in confirm.text
+            and "自己改檔" in confirm.text
+            and "同學唔可以開官方記憶" in confirm.text
             and "check_memory_schema" in confirm.text
+            and "合 PR #N" in confirm.text
+            and "自己喺 GitHub 合併" in confirm.text
+            and "永唔用「合」" in confirm.text
+            and "對評估助手" not in confirm.text
+            and "未經今次核實" not in confirm.text
+            and "未必準確" not in confirm.text
             and not confirm.confirm_attempt_rejected
             and not confirm.enter_pending
         ),
@@ -354,6 +369,8 @@ def run_fact_reply_checks() -> list[str]:
             and "密鑰" in risk.text
             and "Artifact Registry" in risk.text
             and "改動細唔等於低風險" in risk.text
+            and "未經今次核實" not in risk.text
+            and "未必準確" not in risk.text
         ),
         risk.text[:200],
     )
