@@ -60,6 +60,8 @@ from parking_review.query_topics import (
     mentions_retired_explain,
     mentions_retired_review,
     RETIRED_TAGS_STATUS_LINE,
+    RETIRED_QUERY_SHELL,
+    mentions_retired_query,
     official_rule_answers,
     query_item_lines,
 )
@@ -232,6 +234,10 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
         return False
     if "`DEC-014`" in stripped[:80] or stripped.startswith("`DEC-014`"):
         return False
+    if stripped.startswith("「查詢／齋討論」呢個用法已經退役"):
+        return False
+    if stripped.startswith("「查詢／齋討論」、「請審查、準備入 main」同「解釋檢查失敗」已唔係同學正式用法標籤"):
+        return False
     if stripped.startswith("「請審查、準備入 main」同「解釋檢查失敗」已唔係同學正式用法標籤"):
         return False
     if stripped.startswith("自動 @、夜間品質審查、第一線重調而家未有運行"):
@@ -324,7 +330,7 @@ def dispatch(event: ForumEvent, memory: OfficialMemory, config: Config | None = 
         )
 
     if event.usage == Usage.QUERY:
-        return _handle_query(event, memory, config)
+        return _handle_retired_query(event, memory)
     if event.usage == Usage.FEASIBILITY:
         return _handle_feasibility(event, memory)
     if event.usage == Usage.SUGGESTION:
@@ -612,7 +618,8 @@ def reply_is_closed_programmatic_shell(reply: Reply) -> bool:
         "請喺論壇開帖時揀一個用法標籤",
         "格式未齊，所以未準備待確認草稿",
         "呢則跟進不是確認",
-        "呢條問題屬「查詢／齋討論」",
+        "呢條問題屬檢查失敗解釋",
+        "呢個用法已經退役",
         "已唔係同學正式用法標籤",
         "唔係。Discord 傾偈同機械人回覆都唔係官方記憶",
         "用 Firestore 做第二個官方真相，已被駁回",
@@ -626,7 +633,7 @@ def _check_explanation_lines(event: ForumEvent) -> list[str]:
     conclusion = (event.ci_conclusion or "").strip()
     notice_link = event.ci_url or event.pr_url or ""
     index = short_github_index(notice_link) if notice_link else ""
-    lines = ["呢條問題屬「查詢／齋討論」。"]
+    lines = ["呢條問題屬檢查失敗解釋。"]
     if notice_link:
         seen: list[str] = []
         if conclusion:
@@ -682,7 +689,7 @@ def _forum_check_lines(event: ForumEvent) -> list[str]:
 
 
 def _only_check_topic(corpus: str) -> bool:
-    # 問退役標籤仲係咪正式用法：固定句已列出而家三個標籤，唔好再叠用法庫存。
+    # 問退役標籤仲係咪正式用法：固定句已列出而家兩個標籤，唔好再叠用法庫存。
     if asks_retired_tag_status(corpus):
         return True
     if not (
@@ -691,11 +698,28 @@ def _only_check_topic(corpus: str) -> bool:
         or is_check_link_offering(corpus)
         or mentions_retired_review(corpus)
         or mentions_retired_explain(corpus)
+        or mentions_retired_query(corpus)
     ):
         return False
     if asks_fact_sheet(corpus) or asks_confirm_path(corpus):
         return False
     return True
+
+
+def _handle_retired_query(event: ForumEvent, memory: OfficialMemory) -> Reply:
+    """Leftover 查詢／齋討論 tag: short retired shell. No inventory dump, no enrich."""
+    ask = event.content or ""
+    if asks_retired_tag_status(ask):
+        text = RETIRED_TAGS_STATUS_LINE
+    else:
+        text = RETIRED_QUERY_SHELL
+    lines = [text]
+    if mentions_retired_review(ask) and "GitHub 留言" not in text:
+        lines.append(REVIEW_ON_GITHUB)
+    return _reply(
+        "\n".join(_dedupe_lines(lines)),
+        _cite(memory, ["DISCORD_USAGE.md", "PACK.md"]),
+    )
 
 
 def _handle_query(event: ForumEvent, memory: OfficialMemory, config: Config | None = None) -> Reply:
@@ -743,7 +767,7 @@ def _handle_retired_review(event: ForumEvent, memory: OfficialMemory) -> Reply:
 
 
 def _handle_check_question(event: ForumEvent, memory: OfficialMemory) -> Reply:
-    """Leftover check-explanation tag, or a 查詢 that already carries a full link."""
+    """Leftover check-explanation tag: explain when a full link is present."""
     lines = _forum_check_lines(event) or [NEED_FULL_CHECK_URL]
     return _reply(
         "\n".join(lines),

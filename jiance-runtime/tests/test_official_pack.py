@@ -19,7 +19,8 @@ from parking_review.official_pack import (
     load_model_product_docs,
     render_model_official_pack,
 )
-from parking_review.reviewer import _forum_enrich_user_prompt, handle_event
+from parking_review.citations import apply_index_policy
+from parking_review.reviewer import _forum_enrich_user_prompt, _handle_query, enforce_required_points, handle_event
 from parking_review.usages import Usage
 
 REPO = Path(__file__).resolve().parents[2]
@@ -77,11 +78,9 @@ def _config() -> Config:
 
 
 def _ask(content: str, memory: OfficialMemory, cfg: Config):
-    return handle_event(
-        ForumEvent(usage=Usage.QUERY, content=content, author="同學"),
-        config=cfg,
-        memory=memory,
-    )
+    event = ForumEvent(usage=Usage.QUERY, content=content, author="同學")
+    reply = _handle_query(event, memory, cfg)
+    return apply_index_policy(enforce_required_points(reply, event, memory), event, memory)
 
 
 class OfficialPackTests(unittest.TestCase):

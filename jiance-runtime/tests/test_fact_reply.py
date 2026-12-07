@@ -9,7 +9,13 @@ from parking_review.config import Config
 from parking_review.git_memory import ProductDocSnapshot
 from parking_review.models import ForumEvent, OfficialMemory
 from parking_review.product_facts import _built_rows, _cell
-from parking_review.reviewer import handle_event
+from parking_review.citations import apply_index_policy
+from parking_review.reviewer import _handle_query, enforce_required_points, handle_event
+
+def _ask_query(event, config=None, memory=None):
+    reply = _handle_query(event, memory, config)
+    return apply_index_policy(enforce_required_points(reply, event, memory), event, memory)
+
 from parking_review.smoke import run_fact_reply_checks
 from parking_review.usages import Usage
 
@@ -59,7 +65,7 @@ class FactReplyTests(unittest.TestCase):
             patch("parking_review.git_memory.fetch_commit_sha", return_value=sha) as fetched,
             patch("parking_review.git_memory.fetch_github_file", side_effect=fake_file),
         ):
-            reply = handle_event(
+            reply = _ask_query(
                 ForumEvent(
                     usage=Usage.QUERY,
                     content="List all Current functions of the app (user)",

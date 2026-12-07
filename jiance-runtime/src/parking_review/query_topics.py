@@ -849,7 +849,7 @@ BRANCH_NOT_CURRENT = (
     "唔好另開一張新 pull request。"
 )
 NEED_FULL_CHECK_URL = (
-    "要解釋某次檢查點解失敗，請喺「查詢／齋討論」貼上完整 GitHub Actions run URL，"
+    "要解釋某次檢查點解失敗，請貼上完整 GitHub Actions run URL，"
     "或者完整 pull request URL。淨係一個號碼唔夠。"
 )
 CHECK_NEXT_STEP = (
@@ -858,10 +858,10 @@ CHECK_NEXT_STEP = (
 REVIEW_ON_GITHUB = (
     "產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。"
     "Discord「官方討論」用嚟討論。開帖揀一個用法標籤："
-    "查詢／齋討論、可行性初探、提交改動建議。"
+    "可行性初探、提交改動建議。"
 )
 PICK_USAGE = (
-    "請喺論壇開帖時揀一個用法標籤：查詢／齋討論、可行性初探、提交改動建議。"
+    "請喺論壇開帖時揀一個用法標籤：可行性初探、提交改動建議。"
     "收集／確認唔屬同學用法。"
 )
 
@@ -886,18 +886,41 @@ def mentions_retired_explain(text: str) -> bool:
     return "解釋檢查失敗" in (text or "")
 
 
+def mentions_retired_query(text: str) -> bool:
+    """True when the message names the retired 查詢／齋討論 tag."""
+    blob = text or ""
+    if "查詢／齋討論" in blob or "查詢/齋討論" in blob:
+        return True
+    return "齋討論" in blob and ("標籤" in blob or "用法" in blob)
+
+
+OFFICIAL_MEMORY_FOLDER_URL = (
+    "https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉"
+)
+
+# Body has no raw github.com URL: apply_index_policy strips non-footer GitHub links.
+RETIRED_QUERY_SHELL = (
+    "「查詢／齋討論」呢個用法已經退役。"
+    "官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。"
+    "公開資料夾見依據／索引。而家開帖只揀：可行性初探、提交改動建議。"
+)
+
 RETIRED_TAGS_STATUS_LINE = (
-    "「請審查、準備入 main」同「解釋檢查失敗」已唔係同學正式用法標籤。"
-    "而家開帖只揀：查詢／齋討論、可行性初探、提交改動建議。"
-    "要解釋某次檢查點解失敗，請喺「查詢／齋討論」貼上完整 GitHub Actions run URL，"
-    "或者完整 pull request URL。淨係一個號碼唔夠。"
+    "「查詢／齋討論」、「請審查、準備入 main」同「解釋檢查失敗」已唔係同學正式用法標籤。"
+    "而家開帖只揀：可行性初探、提交改動建議。"
+    "官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。"
+    "產品 PR 審查寫喺該張 pull request 的 GitHub 留言。"
 )
 
 
 def asks_retired_tag_status(text: str) -> bool:
     """True when asking whether a retired forum tag is still an official usage."""
     blob = text or ""
-    if not (mentions_retired_explain(blob) or mentions_retired_review(blob)):
+    if not (
+        mentions_retired_explain(blob)
+        or mentions_retired_review(blob)
+        or mentions_retired_query(blob)
+    ):
         return False
     return any(
         k in blob
@@ -911,6 +934,7 @@ def asks_retired_tag_status(text: str) -> bool:
             "退咗",
             "取消咗",
             "仲係唔係",
+            "退役",
         )
     )
 

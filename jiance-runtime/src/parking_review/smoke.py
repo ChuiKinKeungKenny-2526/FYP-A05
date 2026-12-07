@@ -9,7 +9,7 @@ from parking_review.fingerprint import fingerprint
 from parking_review.git_memory import load_official_memory
 from parking_review.models import ForumEvent, ThreadMessage
 from parking_review.risk_escalate import ASK_SUBMIT_MARKER
-from parking_review.reviewer import handle_event
+from parking_review.reviewer import _handle_query, handle_event
 from parking_review.usages import Usage
 
 EXPECTED_PACK = "PACK-v1.3"
@@ -96,12 +96,13 @@ def run_auto_open_stopped_checks() -> list[str]:
         should_auto_open_pr(pr) is False and plan_auto_open([pr], []) == [],
     )
     check(
-        "同學用法係三個標籤；舊標籤只可以解析做轉介，唔列入同學用法",
+        "同學用法係兩個標籤；舊標籤只可以解析做轉介，唔列入同學用法",
         (
-            tuple(ALL_USAGES) == (Usage.QUERY, Usage.FEASIBILITY, Usage.SUGGESTION)
+            tuple(ALL_USAGES) == (Usage.FEASIBILITY, Usage.SUGGESTION)
             and parse_usage("查詢／齋討論") is Usage.QUERY
             and parse_usage("請審查、準備入 main") is Usage.REVIEW_PR
             and parse_usage("解釋檢查失敗") is Usage.EXPLAIN_CI
+            and Usage.QUERY not in ALL_USAGES
             and Usage.REVIEW_PR not in ALL_USAGES
             and Usage.EXPLAIN_CI not in ALL_USAGES
         ),
@@ -219,6 +220,16 @@ def run_fact_reply_checks() -> list[str]:
     fallback = "喺而家呢版現況板未對到更貼題嘅答案。請直接睇現況板原文。"
 
     def ask(content: str):
+        # Substance inventory still exercised via _handle_query.
+        # Discord leftover QUERY tag is retired (see ask_live_query).
+        from parking_review.citations import apply_index_policy
+        from parking_review.reviewer import enforce_required_points
+
+        event = ForumEvent(usage=Usage.QUERY, content=content, author="同學")
+        reply = _handle_query(event, memory, cfg)
+        return apply_index_policy(enforce_required_points(reply, event, memory), event, memory)
+
+    def ask_live_query(content: str):
         return handle_event(
             ForumEvent(usage=Usage.QUERY, content=content, author="同學"),
             config=cfg,
@@ -339,7 +350,6 @@ def run_fact_reply_checks() -> list[str]:
         (
             fallback not in tags.text
             and all(label in tags.text for label in (
-                "查詢／齋討論",
                 "可行性初探",
                 "提交改動建議",
             ))
@@ -352,6 +362,20 @@ def run_fact_reply_checks() -> list[str]:
             and "未必準確" not in tags.text
         ),
         tags.text[:240],
+    )
+
+    live_q = ask_live_query("電車資料點攞？")
+    check(
+        "退役查詢／齋討論：完整退役殼，唔傾庫存摘錄",
+        (
+            "已經退役" in live_q.text
+            and "PACK.md" in live_q.text
+            and "可行性初探" in live_q.text
+            and "提交改動建議" in live_q.text
+            and "下面係按官方文件摘出嘅摘要" not in live_q.text
+            and "現況板待確認項" not in live_q.text
+        ),
+        live_q.text[:240],
     )
 
     confirm_q = "指定確認人要點樣先算正式確認官方記憶？"
@@ -469,7 +493,7 @@ def run_smoke(fixture: Path | None = None) -> int:
         if not ok:
             failures.append(name)
 
-    # 1. 查詢／齋討論 — answer from status board, never pending, cite versions
+    # 1. 查詢 substance helper — answer from status board, never pending, cite versions
     q = handle_event(
         ForumEvent(
             usage=Usage.QUERY,
@@ -479,7 +503,7 @@ def run_smoke(fixture: Path | None = None) -> int:
         memory=memory,
     )
     check(
-        "查詢／齋討論：引用 PACK 同 commit，提到 GAP-003，唔入待確認，未問就唔套現況板清單",
+        "查詢 substance：引用 PACK 同 commit，提到 GAP-003，唔入待確認，未問就唔套現況板清單",
         (
             _has_citation(q.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
             and "GAP-003" in q.text
@@ -500,7 +524,7 @@ def run_smoke(fixture: Path | None = None) -> int:
         memory=memory,
     )
     check(
-        "查詢／齋討論：直接答精煉包版本同現況板沒有待確認項",
+        "查詢 substance：直接答精煉包版本同現況板沒有待確認項",
         (
             _has_citation(q_pending.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
             and EXPECTED_PACK in q_pending.text
