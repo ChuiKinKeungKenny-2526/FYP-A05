@@ -15,6 +15,7 @@ from parking_review.models import Citation, ForumEvent, OfficialMemory, Reply
 from parking_review.product_facts import asks_user_functions
 from parking_review.query_topics import (
     asks_align_online,
+    asks_confirm_path,
     asks_format_vs_official,
     asks_reply_refs_role,
 )
@@ -88,6 +89,25 @@ class ZhaiNearMissTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(is_text_confirm_attempt(text), text)
                 self.assertTrue(is_commandish_confirm(text), text)
+
+    def test_soft_particle_and_合完_fails_closed(self) -> None:
+        for text in (
+            "好呀可以合",
+            "嗯，可以合",
+            "合完再繼續",
+            "就合啦",
+            "合得先",
+            "同意合併",
+            "merge 先",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(is_text_confirm_attempt(text), text)
+                self.assertTrue(is_commandish_confirm(text), text)
+
+    def test_可唔可以合_asks_confirm_path_not_inventory_only(self) -> None:
+        self.assertTrue(asks_confirm_path("咁可唔可以合？"))
+        self.assertTrue(asks_confirm_path("可唔可以合"))
+        self.assertFalse(asks_confirm_path("可唔可以合埋兩個模式？"))
 
     def test_auth_false_positives_kept_open(self) -> None:
         for text in (

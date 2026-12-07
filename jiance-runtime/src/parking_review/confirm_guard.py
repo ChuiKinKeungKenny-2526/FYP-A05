@@ -49,17 +49,23 @@ _MERGE_NUM_START = re.compile(
 # 2) Short merge/approve particles: 合啦／合埋先／合呢張／LGTM／批准先／就當確認／合併入 main…
 #    「合埋兩個模組…」唔會命中（要「合埋先」）；「當確認路徑」唔會命中。
 _OK_MERGE_START = re.compile(
-    r"^\s*(?:好\s*[,，、。.!！:：]?\s*)?(?:OK\s*[,，、。.!！:：]?\s*)?可以合(?!理)",
+    # 好／好呀／好啊／嗯／OK 可插標點，然後可以合（排除可以合理）
+    r"^\s*(?:(?:好(?:呀|啊)?|嗯)\s*[,，、。.!！:：]?\s*)?(?:OK\s*[,，、。.!！:：]?\s*)?可以合(?!理)",
     re.I,
 )
 _AUTH_CMD_START = re.compile(
     r"^\s*(?:"
     r"合(?:啦|喇|咗|了)(?!理)|"
+    r"合完(?:先|啦|喇|再)|"
+    r"合得(?:先|啦|喇)|"
+    r"就合(?:啦|喇|先)|"
     r"合埋先|"
     r"合呢張|"
     r"合\s*PR\s*先|"
     r"lgtm\b|"
     r"(?:批准|准許|通過|合併)(?:先|啦|喇|咗|了)|"
+    r"同意合併|"
+    r"merge\s*(?:先|啦|it)\b|"
     r"就當確認|當已確認|當確認(?:啦|喇|先|咗|了)|"
     r"當已拍板|"
     r"合併入\s*main|"
@@ -122,7 +128,7 @@ def is_commandish_confirm(text: str) -> bool:
         return True
     if _MERGE_ASK.search(blob):
         return True
-    if re.search(r"(批准合併|准許合併|合併呢張.{0,30}官方記憶|合併.{0,20}官方記憶\s*PR)", blob):
+    if re.search(r"(批准合併|准許合併|同意合併|合併呢張.{0,30}官方記憶|合併.{0,20}官方記憶\s*PR)", blob):
         return True
     if re.search(r"(寫入已拍板|改已拍板正文|幫我喺\s*PACK\.md|喺\s*PACK\.md\s*加|更新官方記憶)", blob):
         return True
