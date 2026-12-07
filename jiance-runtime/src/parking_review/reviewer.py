@@ -183,6 +183,13 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
     # 「點樣實作」固定指路句已完整。
     if "產品點樣實作，請直接睇產品倉官方文件" in (reply.text or ""):
         return False
+    blob = reply.text or ""
+    # 確認路徑固定摘錄已完整；再 enrich 遇 429 只會加「稍後再出」。
+    if blob.lstrip().startswith("確認路徑") or blob.lstrip().startswith("引用：確認路徑"):
+        return False
+    # 官方文件摘要殼（功能庫存／預設摘錄）已帶依據；程式殼已可用，唔好用 429 通知弄成似未完成。
+    if "下面係按官方文件摘出嘅摘要，唔係第二份官方基線，亦唔係確認。" in blob and "依據：" in blob:
+        return False
     if event.channel_kind not in {"forum", "confirmer_thread"}:
         return False
     if (cfg.llm_provider or "stub").lower() != "vertex":
