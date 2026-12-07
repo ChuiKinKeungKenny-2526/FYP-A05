@@ -239,3 +239,33 @@ def detect(event: ForumEvent) -> str | None:
     if is_unofficial_memory_attempt(event.content):
         return "unofficial_source"
     return None
+
+
+def is_bare_acknowledgement(text: str) -> bool:
+    """True when the whole post is only a short ack/thanks — no real question.
+
+    Structural: after stripping punctuation/whitespace, every remaining character
+    belongs to the closed stance/ack/thanks class already used for soft particles.
+    Not an authorization matcher, and not an open synonym dictionary.
+    「放行先」and other metaphorical phrases are intentionally excluded.
+    """
+    import re
+
+    blob = (text or "").strip()
+    if not blob:
+        return True
+    cleaned = re.sub(r"[\s,，、。.\.!！?？:：;；…~～「」『』\"'‘’“”]+", "", blob)
+    if not cleaned:
+        return True
+    # Closed class only — same family as soft stance particles + common thanks.
+    return bool(
+        re.fullmatch(
+            r"(?:"
+            r"好的?|收到|行|係|嗯|喔|呀|啊|喇|啦|的|耶|"
+            r"OK|ok|Okay|okay|YES|Yes|yes|"
+            r"謝謝|唔該|多謝|感謝|thx|thanks|thankyou|Thanks|THX"
+            r")+",
+            cleaned,
+            re.I,
+        )
+    )
