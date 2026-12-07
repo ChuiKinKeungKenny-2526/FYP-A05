@@ -1,7 +1,7 @@
 """Interim guidance while a suggestion is pending (HARNESS.md §5, DEC-011).
 
 The long can-do / copy-list now lives in the citation index
-（暫行限制-高風險 v1 / 暫行限制-普通 v1）. Discord replies only keep the
+（暫行限制-高風險 / 暫行限制-普通，版本跟索引最新版）. Discord replies only keep the
 required first-line header when a complete suggestion has entered pending.
 This module does not weaken high-risk gates.
 """

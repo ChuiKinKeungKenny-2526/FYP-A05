@@ -552,7 +552,7 @@ def run_smoke(fixture: Path | None = None) -> int:
             and ASK_SUBMIT_MARKER in s_ok.text
             and "不是格式問題" in s_ok.text
             and "不是正式確認" in s_ok.text
-            and "引用：確認路徑 v1" in s_ok.text
+            and "引用：確認路徑" in s_ok.text
         ),
         s_ok.text[:240],
     )
@@ -593,11 +593,11 @@ def run_smoke(fixture: Path | None = None) -> int:
             and "點解入隊" in s_yes.pending_notice
             and "確認唔係喺呢度" in s_yes.pending_notice
             and "確認人討論串" in s_yes.pending_notice
-            and "引用：確認路徑 v1" in s_yes.pending_notice
+            and "引用：確認路徑" in s_yes.pending_notice
             and "github.com" not in s_yes.pending_notice
             and s_yes.pending_draft.short_version == "v3"
-            and "引用：確認路徑 v1" in s_yes.text
-            and "暫行限制-高風險 v1" in s_yes.text
+            and "引用：確認路徑" in s_yes.text
+            and "暫行限制-高風險" in s_yes.text
         ),
         s_yes.text[:240],
     )
@@ -726,7 +726,7 @@ def run_smoke(fixture: Path | None = None) -> int:
     )
     check(
         "Discord 打「確認」唔算確認",
-        c1.confirm_attempt_rejected and "唔算確認" in c1.text and "確認路徑 v1" in c1.text,
+        c1.confirm_attempt_rejected and "唔算確認" in c1.text and "確認路徑" in c1.text,
         c1.text[:200],
     )
     c2 = handle_event(

@@ -1,7 +1,7 @@
 """Confirmation is never done in Discord, by this bot, or by reactions.
 
 Temporary official gate (until IDEA-003 exists):
-檢測倉 pull request + python3 scripts/check_memory_schema.py + designated confirmer review.
+A product pull request that only changes jiance檢測倉/ + python3 scripts/check_memory_schema.py + designated confirmer review.
 """
 
 from __future__ import annotations

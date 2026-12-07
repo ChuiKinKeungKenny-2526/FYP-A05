@@ -23,7 +23,7 @@ from parking_review.thread_history import is_forum_follow_up
 from parking_review.usages import Usage
 
 SCHEMA_CMD = "python3 scripts/check_memory_schema.py"
-CONFIRM_PATH = "引用：確認路徑 v1"
+CONFIRM_PATH = "引用：確認路徑"
 
 _PRODUCT_PR_RE = re.compile(
     r"https://github\.com/[\w.-]+/(?![\w.-]*jiance)[\w.-]+/pull/\d+",
@@ -121,7 +121,7 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
         points.append(
             RequiredPoint(
                 "confirm_gate",
-                ("唔算確認", "確認路徑 v1"),
+                ("唔算確認", "確認路徑"),
                 repair=CONFIRM_TEMP_GATE + "\n" + CONFIRM_PATH,
             )
         )
@@ -134,7 +134,7 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
                     "confirmer_ready_not_official",
                     ("確認稿", "檢測倉", "合 PR", "唔會寫 GitHub"),
                     repair=(
-                        "已把呢份正文標成確認稿，可以喺檢測倉開 pull request。"
+                        "已把呢份正文標成確認稿，可以開一張只改 jiance檢測倉/ 嘅產品倉 pull request。"
                         "呢個仍然不是確認。機械人唔會寫 GitHub。"
                         "正式確認仍然要指定確認人講「合 PR #N」之後先合併。"
                     ),
@@ -222,7 +222,7 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
             points.append(
                 RequiredPoint(
                     "suggestion_confirm_path",
-                    ("確認路徑 v1",),
+                    ("確認路徑",),
                     repair=CONFIRM_PATH,
                 )
             )
@@ -230,8 +230,8 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
                 points.append(
                     RequiredPoint(
                         "suggestion_interim_high",
-                        ("暫行限制-高風險 v1",),
-                        repair="引用：確認路徑 v1、暫行限制-高風險 v1",
+                        ("暫行限制-高風險",),
+                        repair="引用：確認路徑、暫行限制-高風險",
                     )
                 )
             if reply.pending_draft and reply.pending_draft.short_version:
@@ -255,7 +255,7 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
                 points.append(
                     RequiredPoint(
                         "suggestion_followup_confirm_path",
-                        ("確認路徑 v1",),
+                        ("確認路徑",),
                         repair=CONFIRM_PATH,
                     )
                 )
@@ -270,7 +270,7 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
             points.append(
                 RequiredPoint(
                     "suggestion_confirm_path",
-                    ("確認路徑 v1",),
+                    ("確認路徑",),
                     repair=CONFIRM_PATH,
                 )
             )
@@ -278,8 +278,8 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
                 points.append(
                     RequiredPoint(
                         "suggestion_interim_high",
-                        ("暫行限制-高風險 v1",),
-                        repair="引用：確認路徑 v1、暫行限制-高風險 v1",
+                        ("暫行限制-高風險",),
+                        repair="引用：確認路徑、暫行限制-高風險",
                     )
                 )
         else:

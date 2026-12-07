@@ -13,6 +13,8 @@ from parking_review.reply_refs import (
     index_markdown,
     is_known_short_id,
     official_blob_url,
+    resolve_latest_ref,
+    rewrite_cite_lines,
     official_url_count,
     resolve_cite,
     sanitize_non_footer_github_urls,
@@ -91,13 +93,13 @@ def _memory_repo(memory: OfficialMemory) -> str:
 
 def _is_footer_index_line(line: str) -> bool:
     """True if this line is only short footer indexes, not body prose."""
-    from parking_review.reply_refs import ALLOWED_REF_IDS, is_generic_short_form
+    from parking_review.reply_refs import is_allowed_ref_token, is_generic_short_form
 
     parts = [p.strip() for p in (line or "").split("、") if p.strip()]
     if not parts:
         return False
     for part in parts:
-        if part in {"現況板"} or part in ALLOWED_REF_IDS or is_generic_short_form(part):
+        if part in {"現況板"} or is_allowed_ref_token(part) or is_generic_short_form(part):
             continue
         return False
     return True
@@ -144,8 +146,10 @@ def apply_index_policy(reply: Reply, event: ForumEvent, memory: OfficialMemory) 
     if cite is not None:
         kept_refs: list[str] = []
         for ref in cite.refs or []:
-            if is_known_short_id(ref, index_md):
-                kept_refs.append(ref)
+            resolved_name = resolve_latest_ref(ref, index_md)
+            if is_known_short_id(resolved_name, index_md):
+                if resolved_name not in kept_refs:
+                    kept_refs.append(resolved_name)
             else:
                 resolved = resolve_cite(ref, reply_refs_md=index_md)
                 if resolved.gap:
@@ -177,6 +181,7 @@ def apply_index_policy(reply: Reply, event: ForumEvent, memory: OfficialMemory) 
         if cite_changed:
             cite = replace(cite, refs=kept_refs, files=files)
             text = _reattach_footer(text, cite)
+        text = rewrite_cite_lines(text, index_md)
 
     # Insert at most one fallback URL + mark for the first gap that has a URL.
     text = sanitize_non_footer_github_urls(text, FOOTER_INDEX_POINTER)
@@ -207,4 +212,11 @@ def apply_index_policy(reply: Reply, event: ForumEvent, memory: OfficialMemory) 
             notices.append(notice)
             history.append(notice)
 
-    return replace(reply, text=text, citation=cite if cite is not None else reply.citation, index_gap_notices=notices)
+    pending = rewrite_cite_lines(reply.pending_notice or "", index_md)
+    return replace(
+        reply,
+        text=text,
+        citation=cite if cite is not None else reply.citation,
+        pending_notice=pending,
+        index_gap_notices=notices,
+    )

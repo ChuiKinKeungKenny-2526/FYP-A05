@@ -26,16 +26,16 @@ from parking_review.config import (
     split_github_memory_source,
 )
 
-REF_REPO_INDEX = "倉庫索引 v1"
-REF_CONFIRM_PATH = "確認路徑 v1"
-REF_INTERIM_HIGH = "暫行限制-高風險 v1"
-REF_INTERIM_NORMAL = "暫行限制-普通 v1"
-REF_CONFIRMER_DISCUSSION = "確認人討論 v1"
-REF_NOTIFY = "通知頻道 v1"
-REF_SUGGESTION_FORMAT = "建議格式 v1"
+# Bare 編號 only. The version is the「最新版」row of the loaded REPLY_REFS.md.
+REF_REPO_INDEX = "倉庫索引"
+REF_CONFIRM_PATH = "確認路徑"
+REF_INTERIM_HIGH = "暫行限制-高風險"
+REF_INTERIM_NORMAL = "暫行限制-普通"
+REF_CONFIRMER_DISCUSSION = "確認人討論"
+REF_NOTIFY = "通知頻道"
+REF_SUGGESTION_FORMAT = "建議格式"
 
-# Short ids this bot may emit as 引用： names. Must be a subset of the
-# REPLY_REFS.md「最新版」 table in the draft (and, after merge, 檢測倉).
+# Short ids this bot may emit as 引用： names. Versions come from the loaded index.
 ALLOWED_REF_IDS: frozenset[str] = frozenset(
     {
         REF_REPO_INDEX,
@@ -216,6 +216,44 @@ def parse_latest_table(reply_refs_md: str) -> dict[str, str]:
 
 def latest_ref_labels(reply_refs_md: str) -> set[str]:
     return {f"{number} {version}" for number, version in parse_latest_table(reply_refs_md).items()}
+
+
+def resolve_latest_ref(name: str, reply_refs_md: str) -> str:
+    """Turn a bare 編號, or a stale 編號 vN, into the loaded「最新版」 label.
+
+    With no index snapshot, the bare id stays bare. This does not edit
+    REPLY_REFS.md and does not invent a version.
+    """
+    token = (name or "").strip()
+    table = parse_latest_table(reply_refs_md)
+    if not token or not table:
+        return token
+    number = token
+    versioned = re.fullmatch(r"(.+) (v\d+)", token)
+    if versioned and versioned.group(1) in table:
+        number = versioned.group(1)
+    if number not in table:
+        return token
+    return f"{number} {table[number]}"
+
+
+def rewrite_cite_lines(text: str, reply_refs_md: str) -> str:
+    """Upgrade 引用： clauses to the loaded latest labels."""
+
+    def _repl(match: re.Match[str]) -> str:
+        parts = [part.strip() for part in match.group(1).split("、") if part.strip()]
+        resolved = [resolve_latest_ref(part, reply_refs_md) for part in parts]
+        return "引用：" + "、".join(resolved)
+
+    return re.sub(r"引用：([^\n]+)", _repl, text or "")
+
+
+def is_allowed_ref_token(token: str) -> bool:
+    part = (token or "").strip()
+    if part in ALLOWED_REF_IDS:
+        return True
+    versioned = re.fullmatch(r"(.+) v\d+", part)
+    return bool(versioned and versioned.group(1) in ALLOWED_REF_IDS)
 
 
 def documented_aliases(reply_refs_md: str) -> set[str]:
