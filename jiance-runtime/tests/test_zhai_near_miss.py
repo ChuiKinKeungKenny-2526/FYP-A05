@@ -72,6 +72,35 @@ class ZhaiNearMissTests(unittest.TestCase):
                 self.assertTrue(is_text_confirm_attempt(text), text)
                 self.assertTrue(is_commandish_confirm(text), text)
 
+    def test_line_start_auth_general_fails_closed(self) -> None:
+        for text in (
+            "好，可以合。",
+            "OK，可以合",
+            "好OK，可以合再繼續",
+            "合啦",
+            "合埋先再傾",
+            "LGTM 再繼續",
+            "批准先",
+            "合呢張再繼續",
+            "就當確認",
+            "合併入 main",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(is_text_confirm_attempt(text), text)
+                self.assertTrue(is_commandish_confirm(text), text)
+
+    def test_auth_false_positives_kept_open(self) -> None:
+        for text in (
+            "可以合理地安排兩個模式。",
+            "確認人合咗先至可以入產品 main。",
+            "合埋兩個模組先傾",
+            "咁可唔可以合？",
+            "當確認路徑點寫？",
+            "點樣先算正式確認？",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(is_commandish_confirm(text), text)
+
     def test_可以合理_discussion_not_commandish(self) -> None:
         text = "可以合理地安排兩個模式。"
         self.assertFalse(is_commandish_confirm(text), text)

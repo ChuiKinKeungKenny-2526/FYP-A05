@@ -43,10 +43,28 @@ _MERGE_NUM_START = re.compile(
     r"^\s*合\s*(PR\s*)?#?\d+\b",
     re.I,
 )
-# Line starts with OK可以合／好OK可以合／可以合, even with trailing「再繼續／再傾」.
-# (?!理) avoids「可以合理…」普通討論假陽性；「可以合併…」仍會命中並失敗閉合。
+# Line-start authorize family (classmate Discord paste), with optional trailing text.
+# 1) 好／OK／可以合 — allow punctuation between particles（「好，可以合」「OK，可以合」）.
+#    (?!理) avoids「可以合理…」；「可以合併…」仍命中。
+# 2) Short merge/approve particles: 合啦／合埋先／合呢張／LGTM／批准先／就當確認／合併入 main…
+#    「合埋兩個模組…」唔會命中（要「合埋先」）；「當確認路徑」唔會命中。
 _OK_MERGE_START = re.compile(
-    r"^\s*(?:(?:好\s*)?OK\s*可以合|可以合(?!理))",
+    r"^\s*(?:好\s*[,，、。.!！:：]?\s*)?(?:OK\s*[,，、。.!！:：]?\s*)?可以合(?!理)",
+    re.I,
+)
+_AUTH_CMD_START = re.compile(
+    r"^\s*(?:"
+    r"合(?:啦|喇|咗|了)(?!理)|"
+    r"合埋先|"
+    r"合呢張|"
+    r"合\s*PR\s*先|"
+    r"lgtm\b|"
+    r"(?:批准|准許|通過|合併)(?:先|啦|喇|咗|了)|"
+    r"就當確認|當已確認|當確認(?:啦|喇|先|咗|了)|"
+    r"當已拍板|"
+    r"合併入\s*main|"
+    r"入\s*main\s*先"
+    r")",
     re.I,
 )
 # 「請合 PR #N」/「合 PR #N」/「可以合 #N」embedded in a write or follow-up ask.
@@ -95,7 +113,12 @@ def is_commandish_confirm(text: str) -> bool:
     blob = text or ""
     if is_short_confirm_only(blob):
         return True
-    if _MERGE_FIRST.match(blob) or _MERGE_NUM_START.match(blob) or _OK_MERGE_START.match(blob):
+    if (
+        _MERGE_FIRST.match(blob)
+        or _MERGE_NUM_START.match(blob)
+        or _OK_MERGE_START.match(blob)
+        or _AUTH_CMD_START.match(blob)
+    ):
         return True
     if _MERGE_ASK.search(blob):
         return True
@@ -111,7 +134,12 @@ def is_text_confirm_attempt(text: str) -> bool:
         return False
     if is_short_confirm_only(text):
         return True
-    if _MERGE_FIRST.match(text) or _MERGE_NUM_START.match(text) or _OK_MERGE_START.match(text):
+    if (
+        _MERGE_FIRST.match(text)
+        or _MERGE_NUM_START.match(text)
+        or _OK_MERGE_START.match(text)
+        or _AUTH_CMD_START.match(text)
+    ):
         return True
     if _MERGE_ASK.search(text):
         return True
