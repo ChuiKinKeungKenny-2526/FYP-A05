@@ -55,8 +55,10 @@ from parking_review.query_topics import (
     asks_format_vs_official,
     asks_reply_refs_role,
     enrich_official_excerpts,
+    asks_retired_tag_status,
     mentions_retired_explain,
     mentions_retired_review,
+    RETIRED_TAGS_STATUS_LINE,
     official_rule_answers,
     query_item_lines,
 )
@@ -210,6 +212,18 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
     if stripped.startswith("而家精煉包係 ") or stripped.startswith("現況板待確認項："):
         return False
     if stripped.startswith("建議格式") or stripped.startswith("暫行限制"):
+        return False
+    if stripped.startswith("唔係。Discord 傾偈同機械人回覆都唔係官方記憶"):
+        return False
+    if stripped.startswith("官方記憶只住喺檢測倉 Git。用 Firestore"):
+        return False
+    if "`DEC-014`" in stripped[:80] or stripped.startswith("`DEC-014`"):
+        return False
+    if stripped.startswith("「請審查、準備入 main」同「解釋檢查失敗」已唔係同學正式用法標籤"):
+        return False
+    if stripped.startswith("自動 @、夜間品質審查、第一線重調而家未有運行"):
+        return False
+    if stripped.startswith("空位資料路徑："):
         return False
     if event.channel_kind not in {"forum", "confirmer_thread"}:
         return False
@@ -579,6 +593,9 @@ def reply_is_closed_programmatic_shell(reply: Reply) -> bool:
         "格式未齊，所以未準備待確認草稿",
         "呢則跟進不是確認",
         "呢條問題屬「查詢／齋討論」",
+        "已唔係同學正式用法標籤",
+        "唔係。Discord 傾偈同機械人回覆都唔係官方記憶",
+        "用 Firestore 做第二個官方真相，已被駁回",
     )
     return any(marker in blob for marker in markers)
 
@@ -614,6 +631,9 @@ def _forum_check_lines(event: ForumEvent) -> list[str]:
     """Branch-behind, check failure, or a question that still names a retired tag."""
     corpus = discussion_corpus(event)
     lines: list[str] = []
+    if asks_retired_tag_status(corpus):
+        lines.append(RETIRED_TAGS_STATUS_LINE)
+        return _dedupe_lines(lines)
     if asks_branch_not_current(corpus):
         lines.append(BRANCH_NOT_CURRENT)
     elif asks_check_failure(corpus) or (
@@ -636,6 +656,9 @@ def _forum_check_lines(event: ForumEvent) -> list[str]:
 
 
 def _only_check_topic(corpus: str) -> bool:
+    # 問退役標籤仲係咪正式用法：固定句已列出而家三個標籤，唔好再叠用法庫存。
+    if asks_retired_tag_status(corpus):
+        return True
     if not (
         asks_branch_not_current(corpus)
         or asks_check_failure(corpus)

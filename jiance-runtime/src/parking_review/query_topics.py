@@ -104,6 +104,11 @@ BOT_LINE = (
 
 HOWTO_LINE = "產品點樣實作，請直接睇產品倉官方文件，唔好用舊對話改寫產品基線。"
 
+NOT_ONLINE_FEATURES_LINE = (
+    "自動 @、夜間品質審查、第一線重調而家未有運行；唔好寫成已經上線。"
+    "已拍板正文（DISCORD_USAGE／HARNESS／MASTER_DESIGN）都係咁寫。"
+)
+
 VACANCY_PATH_MARKER = "空位資料路徑"
 
 PACK_STATED_FACTS_INSTRUCTION = (
@@ -180,6 +185,12 @@ def asks_confirm_path(text: str) -> bool:
     ):
         return True
     if re.search(r"可[唔不]可以合\s*(PR|呢張|官方記憶)", blob, re.I):
+        return True
+    if re.search(
+        r"可[唔不]可以(?:自己)?合(?:一張)?(?:官方記憶|記憶)?\s*PR",
+        blob,
+        re.I,
+    ):
         return True
     if re.search(r"可[唔不]可以(?:自己)?開(?:一張)?(?:官方記憶|記憶)\s*PR", blob, re.I):
         return True
@@ -333,6 +344,21 @@ def asks_high_risk_list(text: str) -> bool:
     return short in {"高風險", "高風險係", "高風險呢"}
 
 
+def asks_not_online_features(text: str) -> bool:
+    """True when asking whether auto-@ / night QA / first-line retrain are live."""
+    blob = text or ""
+    return any(
+        k in blob
+        for k in (
+            "自動 @",
+            "自動@",
+            "夜間品質審查",
+            "第一線重調",
+            "夜間審查",
+        )
+    )
+
+
 def asks_firestore_truth(text: str) -> bool:
     blob = text or ""
     if "Firestore" in blob:
@@ -382,6 +408,10 @@ def asks_vacancy_ingest(text: str) -> bool:
             "點嚟",
             "點處理",
             "點攞",
+            "點樣入",
+            "點入",
+            "點樣攞",
+            "資料點",
         )
     )
     missing_files = fileish and any(
@@ -490,6 +520,12 @@ def official_rule_answers(memory: OfficialMemory, corpus: str) -> tuple[list[str
         _add_file("PACK.md")
         _add_item("DEC-004")
         _add_item("DEC-009")
+
+    if asks_not_online_features(corpus):
+        lines.append(NOT_ONLINE_FEATURES_LINE)
+        _add_file("DISCORD_USAGE.md")
+        _add_file("HARNESS.md")
+        _add_file("MASTER_DESIGN.md")
 
     if asks_firestore_truth(corpus):
         item = memory.item("DEC-014")
@@ -657,9 +693,41 @@ def mentions_retired_explain(text: str) -> bool:
     return "解釋檢查失敗" in (text or "")
 
 
+RETIRED_TAGS_STATUS_LINE = (
+    "「請審查、準備入 main」同「解釋檢查失敗」已唔係同學正式用法標籤。"
+    "而家開帖只揀：查詢／齋討論、可行性初探、提交改動建議。"
+    "要解釋某次檢查點解失敗，請喺「查詢／齋討論」貼上完整 GitHub Actions run URL，"
+    "或者完整 pull request URL。淨係一個號碼唔夠。"
+)
+
+
+def asks_retired_tag_status(text: str) -> bool:
+    """True when asking whether a retired forum tag is still an official usage."""
+    blob = text or ""
+    if not (mentions_retired_explain(blob) or mentions_retired_review(blob)):
+        return False
+    return any(
+        k in blob
+        for k in (
+            "仲係咪",
+            "仲用",
+            "仲有冇",
+            "仲有没有",
+            "正式用法",
+            "標籤",
+            "退咗",
+            "取消咗",
+            "仲係唔係",
+        )
+    )
+
+
 def asks_check_failure(text: str) -> bool:
     """True when the classmate asks why a check failed. A bare number is not enough."""
-    return bool(_CHECK_FAIL_RE.search(text or ""))
+    blob = text or ""
+    # 「解釋檢查失敗」本身含「檢查失敗」字樣；問標籤仲用唔用唔等於問 CI 點解失敗。
+    cleaned = blob.replace("解釋檢查失敗", " ").replace("解釋失敗", " ")
+    return bool(_CHECK_FAIL_RE.search(cleaned))
 
 
 def asks_branch_not_current(text: str) -> bool:

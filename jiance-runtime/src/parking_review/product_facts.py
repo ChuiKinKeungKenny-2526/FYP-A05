@@ -126,6 +126,12 @@ def asks_api_inventory(text: str) -> bool:
             "有邊幾個端點",
             "端點清單",
             "有幾多個端點",
+            "有邊幾個 API",
+            "有邊幾個API",
+            "邊幾個 API",
+            "邊幾個API",
+            "幾多 API",
+            "幾多API",
         )
     ):
         return True
