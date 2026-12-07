@@ -81,6 +81,9 @@ def asks_board_status(text: str) -> bool:
 
 def asks_pack_version(text: str) -> bool:
     blob = text or ""
+    # 「精煉包日期戳點寫入」由 asks_pack_stamp_howto 答，唔好只回版本號。
+    if "日期戳" in blob:
+        return False
     if "精煉包" in blob or "官方版本" in blob:
         return True
     return bool(re.search(r"\bPACK(?:-v|\s*版本|\.md)?\b", blob, re.I))

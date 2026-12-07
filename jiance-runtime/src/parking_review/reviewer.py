@@ -214,6 +214,12 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
         return False
     if stripped.startswith("已拍板正文係確認後嘅官方記憶正文"):
         return False
+    if stripped.startswith("精煉包日期戳寫入已上線"):
+        return False
+    if stripped.startswith("請喺論壇開帖時揀一個用法標籤"):
+        return False
+    if stripped.startswith("產品 PR 的審查寫喺該張 pull request"):
+        return False
     if stripped.startswith("高風險（未確認前唔入產品 main）"):
         return False
     if stripped.startswith("而家精煉包係 ") or stripped.startswith("現況板待確認項："):

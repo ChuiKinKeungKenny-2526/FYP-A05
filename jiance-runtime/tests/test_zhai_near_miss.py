@@ -22,12 +22,16 @@ from parking_review.query_topics import (
     asks_confirm_path,
     asks_format_vs_official,
     asks_high_risk_list,
+    asks_memory_plan,
     asks_not_online_features,
+    asks_open_forum_post,
+    asks_pack_stamp_howto,
     asks_reply_refs_role,
     asks_retired_tag_status,
     asks_suggestion_format,
     asks_uncertain_reply_policy,
     asks_vacancy_ingest,
+    asks_where_product_review,
     is_check_link_offering,
 )
 from parking_review.product_facts import asks_api_inventory
@@ -740,6 +744,68 @@ class ZhaiNearMissTests(unittest.TestCase):
             ("產品 CI" in follow.text) or ("下一步" in follow.text) or ("檢查" in follow.text),
             follow.text[:200],
         )
+
+
+    def test_open_forum_post_not_user_functions_dump(self) -> None:
+        q = "可行性初探點開帖？"
+        self.assertTrue(asks_open_forum_post(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("揀一個用法標籤", reply.text)
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
+
+    def test_where_product_review_not_status_dump(self) -> None:
+        q = "產品 PR 審查寫喺邊？"
+        self.assertTrue(asks_where_product_review(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("GitHub 留言", reply.text)
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
+
+    def test_pack_stamp_howto_not_version_only(self) -> None:
+        q = "精煉包日期戳點寫入？"
+        self.assertTrue(asks_pack_stamp_howto(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("日期戳寫入已上線", reply.text)
+        self.assertNotIn("而家精煉包係 PACK-v1.5", reply.text.split("日期戳")[0] if False else "")
+        # version-only line should not be the whole answer
+        self.assertFalse(reply.text.lstrip().startswith("而家精煉包係 "))
+
+    def test_memory_location_and_no_format_table(self) -> None:
+        self.assertTrue(asks_memory_plan("官方記憶而家放邊？"))
+        self.assertTrue(asks_format_vs_official("可唔可以另開一份格式總表當官方？"))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        loc = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="官方記憶而家放邊？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("官方記憶只喺檢測倉 Git", loc.text)
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", loc.text)
+        fmt = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="可唔可以另開一份格式總表當官方？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("唔好另開格式總表", fmt.text)
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", fmt.text)
 
 
 

@@ -112,6 +112,15 @@ BOARD_VS_CONFIRMED_LINE = (
     "唔等於已拍板。兩邊都喺檢測倉 Git，但確認同改已拍板正文仍然只有指定確認人。"
 )
 
+PACK_STAMP_LINE = (
+    "精煉包日期戳寫入已上線：機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳"
+    "（pack-meta `issued_on` 同正文「現行版本」括號日期）嘅產品倉 pull request；"
+    "日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 pack_version；"
+    "硬規則同 required_files 唔改。指定確認人合併之後先至算寫入；"
+    "機械人仍然拒絕推 main、拒絕合併。"
+)
+
+
 HOWTO_LINE = "產品點樣實作，請直接睇產品倉官方文件，唔好用舊對話改寫產品基線。"
 
 NOT_ONLINE_FEATURES_LINE = (
@@ -308,6 +317,9 @@ def asks_memory_plan(text: str) -> bool:
         return True
     if "官方記憶" not in blob:
         return False
+    # 「官方記憶而家放邊」— location, not a product-status dump.
+    if any(k in blob for k in ("放邊", "喺邊", "放喺", "住喺邊", "而家放", "放喺邊")):
+        return True
     return _has_any(blob, _MEMORY_PLAN) or (
         "Discord" in blob and any(k in blob for k in ("官方記憶", "已改", "傾完"))
     )
@@ -607,6 +619,20 @@ def official_rule_answers(memory: OfficialMemory, corpus: str) -> tuple[list[str
         _add_file("CURRENT_STATUS.md")
         _add_file("PACK.md")
 
+    if asks_open_forum_post(corpus):
+        lines.append(PICK_USAGE)
+        _add_file("DISCORD_USAGE.md")
+
+    if asks_where_product_review(corpus):
+        lines.append(REVIEW_ON_GITHUB)
+        _add_file("DISCORD_USAGE.md")
+        _add_file("HARNESS.md")
+
+    if asks_pack_stamp_howto(corpus):
+        lines.append(PACK_STAMP_LINE)
+        _add_file("PACK.md")
+        _add_file("DECISIONS.md")
+
     if asks_not_online_features(corpus):
         lines.append(NOT_ONLINE_FEATURES_LINE)
         _add_file("DISCORD_USAGE.md")
@@ -704,8 +730,13 @@ def asks_align_online(text: str) -> bool:
 
 
 def asks_format_vs_official(text: str) -> bool:
-    """True when asking whether format examples outrank official docs."""
+    """True when asking whether format examples / 格式總表 outrank official docs."""
     blob = text or ""
+    # 「另開格式總表當官方」— no second baseline.
+    if "格式總表" in blob and any(
+        k in blob for k in ("官方", "另開", "第二", "當官方", "可唔可以")
+    ):
+        return True
     if "格式例子" not in blob and "格式範例" not in blob:
         return False
     return any(
@@ -805,6 +836,56 @@ def asks_retired_tag_status(text: str) -> bool:
             "取消咗",
             "仲係唔係",
         )
+    )
+
+
+def asks_open_forum_post(text: str) -> bool:
+    """How to open a Discord forum post / which usage tag to pick."""
+    blob = text or ""
+    usage_named = any(
+        k in blob
+        for k in (
+            "可行性初探",
+            "查詢／齋討論",
+            "查詢/齋討論",
+            "提交改動建議",
+            "齋討論",
+            "用法標籤",
+        )
+    )
+    openish = any(k in blob for k in ("開帖", "點開", "點樣開", "用邊個標籤", "揀邊個", "揀咩標籤"))
+    return bool(usage_named and openish)
+
+
+def asks_where_product_review(text: str) -> bool:
+    """Where product-PR review comments live — not an OFFICIAL_STATUS dump."""
+    blob = text or ""
+    if asks_retired_tag_status(blob):
+        return False
+    if "審查" not in blob:
+        return False
+    productish = (
+        "產品" in blob
+        or "PR" in blob
+        or "pull request" in blob.lower()
+        or "Pull Request" in blob
+    )
+    if not productish:
+        return False
+    return any(
+        k in blob
+        for k in ("寫喺邊", "喺邊", "去邊", "邊度寫", "寫邊", "放邊", "邊度審", "喺邊度")
+    )
+
+
+def asks_pack_stamp_howto(text: str) -> bool:
+    """How the PACK date-stamp writer works — not a pack_version inventory."""
+    blob = text or ""
+    if "日期戳" not in blob:
+        return False
+    return any(
+        k in blob
+        for k in ("點寫", "點更新", "點樣", "點入", "點做", "點寫入", "點樣寫", "寫入")
     )
 
 
