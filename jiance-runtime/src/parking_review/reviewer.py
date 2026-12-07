@@ -35,7 +35,11 @@ from parking_review.official_pack import (
     official_search_blob,
     render_model_official_pack,
 )
-from parking_review.product_facts import asks_user_functions, fact_sheet_answer
+from parking_review.product_facts import (
+    asks_user_functions,
+    default_official_doc_answer,
+    fact_sheet_answer,
+)
 from parking_review.query_topics import (
     asks_align_online,
     asks_format_vs_official,
@@ -425,7 +429,14 @@ def _query_substance(
         kind = classify_answer_limit(corpus, blob)
         if kind:
             return [limit_reply(kind)], [], [], [], True
+        # Ordinary 查詢：專門路由未命中時，預設用官方／產品文件作答（帶依據），
+        # 唔好只因為關鍵字未對就「未對到」。確認／合／寫入已拍板必須已在上游拒絕。
         if fallback:
+            default_lines, default_files = default_official_doc_answer(
+                memory, corpus, config
+            )
+            if default_lines:
+                return default_lines, list(default_files), [], [], True
             lines.append("喺而家呢版現況板未對到更貼題嘅答案。請直接睇現況板原文。")
     item_ids = list(dict.fromkeys([it.id for it in items] + rule_ids))
     if not files:

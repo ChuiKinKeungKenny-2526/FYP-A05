@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from parking_review.config import PRODUCT_DOC_FILES, Config
-from parking_review.excerpts import _strip_urls
+from parking_review.excerpts import _strip_urls, tokenize
 from parking_review.git_memory import ProductDocSnapshot, load_product_snapshot
 from parking_review.models import OfficialMemory
 
@@ -633,4 +633,145 @@ def fact_sheet_answer(
         if status_used and "docs/OFFICIAL_STATUS.md" not in files:
             files.append("docs/OFFICIAL_STATUS.md")
 
+    return blocks, files
+
+
+_DEFAULT_DOC_PATHS = (
+    "docs/USER_FUNCTIONS.md",
+    "README.md",
+    "docs/OFFICIAL_STATUS.md",
+)
+
+
+def _paragraphs(markdown: str) -> list[str]:
+    """Split markdown into short answer-sized paragraphs."""
+    chunks: list[str] = []
+    buf: list[str] = []
+    for raw in (markdown or "").splitlines():
+        line = raw.strip()
+        if not line:
+            if buf:
+                chunks.append(" ".join(buf))
+                buf = []
+            continue
+        if line.startswith("#"):
+            if buf:
+                chunks.append(" ".join(buf))
+                buf = []
+            title = line.lstrip("#").strip()
+            if title:
+                chunks.append(title)
+            continue
+        if line.startswith("|") or line.startswith("```"):
+            continue
+        if line.startswith(("- ", "* ")):
+            line = line[2:].strip()
+        elif re.match(r"^\d+\.\s+", line):
+            line = re.sub(r"^\d+\.\s+", "", line)
+        if line:
+            buf.append(line)
+    if buf:
+        chunks.append(" ".join(buf))
+    return [c for c in chunks if len(c) >= 12]
+
+
+def default_official_doc_answer(
+    memory: OfficialMemory, corpus: str, config: Config | None
+) -> tuple[list[str], list[str]]:
+    """When specialized routers miss, answer from official/product docs with citations.
+
+    Confirm / merge / write-已拍板 must already have been rejected upstream.
+    This is not a second official baseline and must not invent live cloud numbers.
+    """
+    cfg = config or Config.from_env()
+    docs = load_product_snapshot(cfg, _DEFAULT_DOC_PATHS)
+    q = tokenize(corpus)
+    scored: list[tuple[int, str, str]] = []
+    for path in _DEFAULT_DOC_PATHS:
+        body = (docs.files.get(path) or "").strip()
+        if not body:
+            continue
+        for para in _paragraphs(body):
+            if _LIVE_RE.search(para):
+                continue
+            overlap = len(q & tokenize(para))
+            # Prefer product-purpose intros even with weak overlap.
+            boost = 0
+            if path == "docs/USER_FUNCTIONS.md" and any(
+                k in para for k in ("泊車副駕", "香港用車", "Flutter", "行程狀態")
+            ):
+                boost = 1
+            score = overlap + boost
+            if score <= 0:
+                continue
+            cell = _cell(para, limit=180)
+            if cell:
+                scored.append((score, path, cell))
+    scored.sort(key=lambda row: (-row[0], row[1], row[2]))
+
+    picked: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for _score, path, cell in scored:
+        key = cell[:40]
+        if key in seen:
+            continue
+        seen.add(key)
+        picked.append((path, cell))
+        if len(picked) >= 4:
+            break
+
+    blocks: list[str] = [DISCLAIMER]
+    files: list[str] = []
+    if picked:
+        blocks.append("按題目喺官方／產品文件搵到嘅摘錄（唔係第二份官方基線）：")
+        for path, cell in picked:
+            blocks.append(f"• {path}：{cell}")
+            if path not in files:
+                files.append(path)
+    else:
+        # Still answer with a short official intro + directory pointers.
+        intro = ""
+        for path in ("docs/USER_FUNCTIONS.md", "README.md"):
+            body = (docs.files.get(path) or "").strip()
+            for para in _paragraphs(body):
+                if any(k in para for k in ("泊車副駕", "香港用車", "停車場")):
+                    intro = _cell(para, limit=180)
+                    if intro:
+                        if path not in files:
+                            files.append(path)
+                        break
+            if intro:
+                break
+        blocks.append(
+            "未命中更窄嘅專門路由；下面用官方／產品文件作答，唔另開第二份基準，亦唔係確認。"
+        )
+        if intro:
+            blocks.append(intro)
+        else:
+            blocks.append(_missing_product_line())
+        blocks.append(
+            "可以再收窄：用家功能睇 docs/USER_FUNCTIONS.md；"
+            "而家／尚未建成睇 docs/OFFICIAL_STATUS.md 同現況板；"
+            "確認手續睇確認路徑。REPLY_REFS.md「最新版」表只係目錄，唔係功能總表。"
+        )
+        for path in ("docs/USER_FUNCTIONS.md", "docs/OFFICIAL_STATUS.md", "README.md"):
+            if (docs.files.get(path) or "").strip() and path not in files:
+                files.append(path)
+
+    joined = "\n".join(blocks)
+    if any(k in joined for k in ("已上線", "尚未建成", "尚未上線", "而家")):
+        if DOC_RECORD not in blocks:
+            blocks.append(DOC_RECORD)
+
+    cite = _cite_loaded(docs, tuple(files))
+    if cite:
+        blocks.append(cite)
+    elif files:
+        # Fall back to memory tip when product tip missing.
+        tip = tip_label(getattr(memory, "ref", "") or "main", memory.commit_sha)
+        blocks.append(f"依據：{'、'.join(files)} @ {tip}。")
+
+    if not any((docs.files.get(path) or "").strip() for path in _DEFAULT_DOC_PATHS):
+        # Absolute miss: keep empty so caller may use last-resort text.
+        return [], []
     return blocks, files
