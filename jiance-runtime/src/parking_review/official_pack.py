@@ -214,6 +214,9 @@ def asks_live_cloud_numbers(text: str) -> bool:
     lower = blob.lower()
     if "審查雲" in blob or "審查雲端" in blob:
         return True
+    # 「正式雲而家有邊啲數字」— live figures, not a generic OFFICIAL_STATUS dump.
+    if "正式雲" in blob and any(k in blob for k in ("數字", "邊啲", "修訂", "流量", "revision")):
+        return True
     if ("revision" in lower or "修訂" in blob) and any(
         k in blob for k in ("邊個", "係邊", "流量", "而家", "幾多", "名")
     ):
