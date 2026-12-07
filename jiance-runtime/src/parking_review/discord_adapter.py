@@ -706,9 +706,9 @@ async def collect_forum_post_snapshots(
 
 
 async def create_forum_review_post(forum: Any, payload: dict[str, str]) -> Any | None:
-    """Do not open a 「請審查、準備入 main」 post.
+    """Do not open a forum post for product-PR review.
 
-    A person may still apply that tag in Discord. This bot does not create it.
+    Review stays on GitHub pull-request comments. This bot does not create a post.
     """
     _ = (forum, payload)
     log.info("product PR auto-open is off; not creating a 請審查、準備入 main post")
@@ -1542,7 +1542,10 @@ async def collect_pending_discussions(
     *,
     archived_limit: int = 50,
 ) -> list[PendingDiscussion]:
-    """Read suggestion/review forum threads that may await official confirmation."""
+    """Read suggestion threads that may await official confirmation.
+
+    Leftover review tags are not a current usage and are not collected here.
+    """
     out: list[PendingDiscussion] = []
     seen: set[str] = set()
 
@@ -1556,7 +1559,7 @@ async def collect_pending_discussions(
             str(getattr(t, "name", t) or "")
             for t in (getattr(thread, "applied_tags", None) or [])
         )
-        usage_tags = [t for t in tags if parse_usage(t) in {Usage.SUGGESTION, Usage.REVIEW_PR}]
+        usage_tags = [t for t in tags if parse_usage(t) == Usage.SUGGESTION]
         if not usage_tags and tags:
             # Untagged threads are skipped; official posts should have a usage tag.
             return

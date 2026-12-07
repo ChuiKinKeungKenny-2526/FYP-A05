@@ -96,16 +96,14 @@ def run_auto_open_stopped_checks() -> list[str]:
         should_auto_open_pr(pr) is False and plan_auto_open([pr], []) == [],
     )
     check(
-        "請審查標籤仍然在，討論用法同人手標籤可以解析",
+        "同學用法係三個標籤；舊標籤只可以解析做轉介，唔列入同學用法",
         (
-            Usage.REVIEW_PR.value == "請審查、準備入 main"
+            tuple(ALL_USAGES) == (Usage.QUERY, Usage.FEASIBILITY, Usage.SUGGESTION)
+            and parse_usage("查詢／齋討論") is Usage.QUERY
             and parse_usage("請審查、準備入 main") is Usage.REVIEW_PR
-            and parse_usage("請審查") is Usage.REVIEW_PR
-            and Usage.QUERY in ALL_USAGES
-            and Usage.FEASIBILITY in ALL_USAGES
-            and Usage.SUGGESTION in ALL_USAGES
-            and Usage.EXPLAIN_CI in ALL_USAGES
-            and Usage.REVIEW_PR in ALL_USAGES
+            and parse_usage("解釋檢查失敗") is Usage.EXPLAIN_CI
+            and Usage.REVIEW_PR not in ALL_USAGES
+            and Usage.EXPLAIN_CI not in ALL_USAGES
         ),
     )
     github_read = inspect.getsource(github_api_get_json)
@@ -344,9 +342,10 @@ def run_fact_reply_checks() -> list[str]:
                 "查詢／齋討論",
                 "可行性初探",
                 "提交改動建議",
-                "請審查、準備入 main",
-                "解釋檢查失敗",
             ))
+            and "請審查、準備入 main" not in tags.text
+            and "解釋檢查失敗" not in tags.text
+            and "收集／確認唔屬同學用法" in tags.text
             and "DISCORD_USAGE.md" in tags.text
             and "|" in tags.text
             and "未經今次核實" not in tags.text
@@ -649,66 +648,37 @@ def run_smoke(fixture: Path | None = None) -> int:
         tagged.short_version,
     )
 
-    # 4. 請審查、準備入 main
-    r_missing = handle_event(
-        ForumEvent(usage=Usage.REVIEW_PR, content="請幫我審。", author="同學丁"),
-        memory=memory,
-    )
-    check(
-        "請審查：未有 PR 就先要連結",
-        "pull request" in r_missing.text.lower() or "PR" in r_missing.text,
-        r_missing.text[:200],
-    )
-    r_hot = handle_event(
+    # 4. Leftover review tag redirects to GitHub comments. It does not review on Discord.
+    r_old = handle_event(
         ForumEvent(
             usage=Usage.REVIEW_PR,
             content="請審查呢個 PR",
             author="同學丁",
             pr_url="https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/99",
-            changed_paths=["ingestion.tf", "backend/secret_reload.tf"],
-            diff_text="backend_secret_reload_ts = \"2026-11-30\"\n",
+            changed_paths=["ingestion.tf"],
+            diff_text="ingestion_enabled = false\n",
         ),
         memory=memory,
     )
     check(
-        "請審查：命中攝取／密鑰路徑出長評，未確認前唔入 main，可發檢查通知",
+        "舊審查標籤：轉去 GitHub 留言，唔再出可以入，亦唔發檢查通知",
         (
-            _has_citation(r_hot.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
-            and "高風險" in r_hot.text
-            and "唔入產品" in r_hot.text
-            and r_hot.inspect_notice.startswith("檢查通知")
-            and "長討論" in r_hot.inspect_notice
+            _has_citation(r_old.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
+            and "GitHub 留言" in r_old.text
+            and "可以入" not in r_old.text
+            and "請審查、準備入 main" not in r_old.text
+            and not r_old.inspect_notice
+            and not r_old.enter_pending
         ),
-        r_hot.text[:200],
-    )
-    r_ok = handle_event(
-        ForumEvent(
-            usage=Usage.REVIEW_PR,
-            content="請審查文件小修正",
-            author="同學丁",
-            pr_url="https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/22",
-            changed_paths=["docs/README_typo.md"],
-            diff_text="-teh\n+the\n",
-        ),
-        memory=memory,
-    )
-    check(
-        "請審查：非高風險細 PR 可用短評「可以入」，而且不是確認",
-        (
-            "可以入" in r_ok.text
-            and "審查意見" in r_ok.text
-            and _has_citation(r_ok.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
-        ),
-        r_ok.text[:200],
+        r_old.text[:200],
     )
 
-    # 5. 解釋檢查失敗
+    # 5. Check failure is answered from 查詢 when a full URL is pasted.
     e = handle_event(
         ForumEvent(
-            usage=Usage.EXPLAIN_CI,
-            content="CI 過唔到，terraform plan 想拆擷取。",
+            usage=Usage.QUERY,
+            content="CI 過唔到，terraform plan 想拆擷取。https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/1",
             author="同學戊",
-            ci_url="https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/1",
             ci_conclusion="失敗",
             changed_paths=["ingestion.tf"],
             diff_text="ingestion_enabled = false\n",
@@ -716,36 +686,57 @@ def run_smoke(fixture: Path | None = None) -> int:
         memory=memory,
     )
     check(
-        "解釋檢查失敗：人話下一步，短通知，唔建議重建或重試正式服務",
+        "查詢貼完整 run：解釋下一步同高風險，唔開檢查通知，唔寫舊標籤",
         (
             _has_citation(e.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
-            and "解釋檢查失敗" in e.text
-            and e.inspect_notice.startswith("檢查通知")
+            and "下一步" in e.text
             and "高風險" in e.text
             and "重建映像庫" in e.text
+            and "解釋檢查失敗" not in e.text
+            and not e.inspect_notice
+            and not e.enter_pending
         ),
         e.text[:200],
     )
     e_nolink = handle_event(
         ForumEvent(
-            usage=Usage.EXPLAIN_CI,
-            content="CI 過唔到，唔知點解。",
+            usage=Usage.QUERY,
+            content="CI 過唔到，run 12345，唔知點解。",
             author="同學戊",
             thread_url="https://discord.com/channels/1/2/3",
         ),
         memory=memory,
     )
     check(
-        "解釋檢查失敗：無 CI／PR 連結就表明睇唔到，唔用討論帖當檢查連結，亦唔寫未提供結論",
+        "查詢只有號碼：要完整 URL，唔用討論帖當檢查連結",
         (
             _has_citation(e_nolink.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
-            and "睇唔到" in e_nolink.text
+            and "完整" in e_nolink.text
+            and "號碼" in e_nolink.text
             and "未提供結論" not in e_nolink.text
             and "https://discord.com/channels/1/2/3" not in e_nolink.text
-            and "https://discord.com/channels/1/2/3" not in (e_nolink.inspect_notice or "")
             and not e_nolink.enter_pending
         ),
         e_nolink.text[:240],
+    )
+    behind = handle_event(
+        ForumEvent(
+            usage=Usage.QUERY,
+            content="CI 全綠但合併唔到，GitHub 話 branch is not up to date。",
+            author="同學戊",
+        ),
+        memory=memory,
+    )
+    check(
+        "檢查全綠但分支未跟上：同一張 PR 更新，唔當 CI 失敗",
+        (
+            "同一張 pull request" in behind.text
+            and "合併保護" in behind.text
+            and "另開" in behind.text
+            and not behind.confirm_attempt_rejected
+            and not behind.enter_pending
+        ),
+        behind.text[:240],
     )
 
     # Confirm / reactions / unofficial source are never confirmation

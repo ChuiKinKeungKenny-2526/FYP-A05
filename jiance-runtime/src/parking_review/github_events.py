@@ -1,9 +1,9 @@
 """GitHub PR helpers for first-line review. No workflow is added to 檢測倉.
 
-The Discord Gateway does not auto-open a 「請審查、準備入 main」 forum post.
-A person may still apply that tag by hand. Optional GITHUB_TOKEN is read-only,
-and only used to raise GitHub rate limits. This module does not post GitHub
-pull-request comments.
+The Discord Gateway does not open a forum post for product-PR review.
+Review stays on GitHub pull-request comments. Optional GITHUB_TOKEN is
+read-only, and only used to raise GitHub rate limits. This module does not
+post GitHub pull-request comments.
 """
 
 from __future__ import annotations
@@ -152,11 +152,11 @@ def should_auto_open_pr(
     product_repo: str = DEFAULT_PRODUCT_REPO,
     product_base: str = "main",
 ) -> bool:
-    """False. This source does not auto-open a 「請審查、準備入 main」 post.
+    """False. This source does not open a forum post for product-PR review.
 
     Callers may still pass an open, non-draft, human-authored product PR that
-    targets main. None of those facts select a post. The tag remains for a
-    person who applies it by hand.
+    targets main. None of those facts select a post. Review stays on GitHub
+    pull-request comments.
     """
     _ = (pr, product_repo, product_base)
     return False

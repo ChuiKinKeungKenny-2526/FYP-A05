@@ -32,13 +32,7 @@ DOC_RECORD = "呢啲係文件紀錄，唔係今次核實嘅即時現況。"
 
 BOARD_ONLY_FALLBACK = "請直接睇現況板原文"
 
-_USAGE_LABELS = (
-    "查詢／齋討論",
-    "可行性初探",
-    "提交改動建議",
-    "請審查、準備入 main",
-    "解釋檢查失敗",
-)
+_USAGE_ITEM_RE = re.compile(r"^\s*\d+\.\s+\*\*(.+?)\*\*")
 
 _IMPLEMENT_ZH = ("點樣實作", "產品點樣實作", "點樣做 App", "點樣做App")
 _IMPLEMENT_EN = ("how to implement", "how is it implemented", "how to build")
@@ -150,7 +144,18 @@ def asks_usage_tags(text: str) -> bool:
     lower = blob.lower()
     if any(
         k in blob
-        for k in ("用法標籤", "有邊啲用法", "邊幾個用法", "有邊幾個用法", "五個用法", "五種用法", "邊啲用法")
+        for k in (
+            "用法標籤",
+            "有邊啲用法",
+            "邊幾個用法",
+            "有邊幾個用法",
+            "五個用法",
+            "五種用法",
+            "三個用法",
+            "三種用法",
+            "三個標籤",
+            "邊啲用法",
+        )
     ):
         return True
     if "標籤" in blob and "用法" in blob:
@@ -528,13 +533,24 @@ def _built_rows(docs: ProductDocSnapshot, memory: OfficialMemory) -> list[tuple[
     return live + pending
 
 
+def usage_labels_from_memory(memory: OfficialMemory) -> list[str]:
+    """Numbered bold labels under DISCORD_USAGE「開帖時點揀用法」. Not a second list."""
+    body = "\n".join(section_lines(memory.text("DISCORD_USAGE.md"), "開帖時點揀用法"))
+    labels: list[str] = []
+    for line in body.splitlines():
+        match = _USAGE_ITEM_RE.match(line)
+        if not match:
+            continue
+        label = match.group(1).strip()
+        if label and label not in labels:
+            labels.append(label)
+    return labels
+
+
 def _usage_rows(memory: OfficialMemory) -> list[tuple[str, str]]:
     text = memory.text("DISCORD_USAGE.md")
-    rows: list[tuple[str, str]] = []
-    for label in _USAGE_LABELS:
-        if label in text:
-            rows.append(("DISCORD_USAGE.md", label))
-    if rows and "收集／確認" in text and "唔係" in text:
+    rows = [("DISCORD_USAGE.md", label) for label in usage_labels_from_memory(memory)]
+    if rows and "唔屬同學用法" in text:
         rows.append(("DISCORD_USAGE.md", "收集／確認唔屬同學用法"))
     return rows
 

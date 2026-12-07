@@ -20,6 +20,14 @@ from parking_review.interim_guidance import HEADER
 from parking_review.models import ForumEvent, OfficialMemory, Reply
 from parking_review.suggestion import parse_suggestion
 from parking_review.thread_history import is_forum_follow_up
+from parking_review.query_topics import (
+    BRANCH_NOT_CURRENT,
+    CHECK_NEXT_STEP,
+    NEED_FULL_CHECK_URL,
+    REVIEW_ON_GITHUB,
+    asks_branch_not_current,
+    asks_check_failure,
+)
 from parking_review.usages import Usage
 
 SCHEMA_CMD = "python3 scripts/check_memory_schema.py"
@@ -311,38 +319,39 @@ def _points_for(event: ForumEvent, reply: Reply, memory: OfficialMemory) -> list
             )
 
     elif usage == Usage.REVIEW_PR:
-        if not event.pr_url and not event.changed_paths and not event.diff_text:
-            points.append(
-                RequiredPoint(
-                    "review_need_pr",
-                    ("pull request",),
-                    repair="請先貼對住產品倉 main 嘅 pull request 連結。",
-                )
+        points.append(
+            RequiredPoint(
+                "review_on_github",
+                ("GitHub 留言",),
+                repair=REVIEW_ON_GITHUB,
             )
-        elif "可以入" in (reply.text or ""):
-            points.append(
-                RequiredPoint(
-                    "review_can_merge",
-                    ("可以入", "審查意見"),
-                    repair="短評：可以入。呢句是審查意見，亦唔等於產品雲端已更改。",
-                )
-            )
-        elif "高風險" in (reply.text or ""):
-            points.append(
-                RequiredPoint(
-                    "review_high_risk_hold",
-                    ("高風險", "唔入產品"),
-                    repair="未確認之前，高風險部份唔入產品 main。",
-                )
-            )
+        )
 
-    elif usage == Usage.EXPLAIN_CI:
+    if usage in {Usage.QUERY, Usage.EXPLAIN_CI} and asks_branch_not_current(content):
+        points.append(
+            RequiredPoint(
+                "branch_same_pr",
+                ("同一張 pull request",),
+                repair=BRANCH_NOT_CURRENT,
+            )
+        )
+    elif usage in {Usage.QUERY, Usage.EXPLAIN_CI} and (
+        asks_check_failure(content) or usage == Usage.EXPLAIN_CI
+    ):
         if not event.ci_url and not event.pr_url:
             points.append(
                 RequiredPoint(
-                    "explain_no_link",
-                    ("睇唔到",),
-                    repair="你未有貼 CI 或 PR 連結，我睇唔到係邊個檢查失敗，亦唔會用討論帖連結代替。",
+                    "explain_need_full_url",
+                    ("完整",),
+                    repair=NEED_FULL_CHECK_URL,
+                )
+            )
+        else:
+            points.append(
+                RequiredPoint(
+                    "explain_next_step",
+                    ("下一步",),
+                    repair=CHECK_NEXT_STEP,
                 )
             )
 
@@ -379,7 +388,11 @@ def _strip_inapplicable(event: ForumEvent, reply: Reply) -> str:
         text = text.replace("結果：未提供結論\n", "")
         text = text.replace("未提供結論", "")
         text = re.sub(r"\n{3,}", "\n\n", text)
-    if event.usage == Usage.EXPLAIN_CI and event.thread_url and is_discord_url(event.thread_url):
+    if (
+        event.usage in {Usage.EXPLAIN_CI, Usage.QUERY, Usage.REVIEW_PR}
+        and event.thread_url
+        and is_discord_url(event.thread_url)
+    ):
         # A Discord thread URL must not be presented as the CI/PR link.
         if event.thread_url in text and event.thread_url not in (event.content or ""):
             text = text.replace(event.thread_url, "")

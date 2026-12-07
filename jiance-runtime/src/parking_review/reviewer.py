@@ -36,16 +36,27 @@ from parking_review.official_pack import (
     render_model_official_pack,
 )
 from parking_review.product_facts import (
+    asks_fact_sheet,
     asks_user_functions,
     default_official_doc_answer,
     fact_sheet_answer,
     official_rule_floor,
 )
 from parking_review.query_topics import (
+    BRANCH_NOT_CURRENT,
+    CHECK_NEXT_STEP,
+    NEED_FULL_CHECK_URL,
+    PICK_USAGE,
+    REVIEW_ON_GITHUB,
     asks_align_online,
+    asks_branch_not_current,
+    asks_check_failure,
+    asks_confirm_path,
     asks_format_vs_official,
     asks_reply_refs_role,
     enrich_official_excerpts,
+    mentions_retired_explain,
+    mentions_retired_review,
     official_rule_answers,
     query_item_lines,
 )
@@ -75,7 +86,6 @@ from parking_review.confirmer_thread import (
     unanswered_veto_in_thread,
 )
 from parking_review.notifications import (
-    format_inspect_notice,
     format_pending_notice,
     redirect_from_inspect_channel,
     redirect_from_pending_channel,
@@ -103,7 +113,6 @@ from parking_review.risk_escalate import (
 from parking_review.thread_history import (
     PAUSE_LINE,
     VETO_HEADER,
-    current_introduces_new_link,
     discussion_corpus,
     format_history_for_prompt,
     is_forum_follow_up,
@@ -182,6 +191,8 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
         return False
     # 「點樣實作」固定指路句已完整。
     if "產品點樣實作，請直接睇產品倉官方文件" in (reply.text or ""):
+        return False
+    if reply_is_closed_programmatic_shell(reply):
         return False
     blob = reply.text or ""
     # 確認路徑固定摘錄已完整；再 enrich 遇 429 只會加「稍後再出」。
@@ -278,9 +289,10 @@ def dispatch(event: ForumEvent, memory: OfficialMemory, config: Config | None = 
         return _handle_confirmer_thread(event, memory)
 
     if event.usage is None:
+        lines = [PICK_USAGE]
+        lines.extend(_forum_check_lines(event))
         return _reply(
-            "請喺論壇開帖時揀一個用法標籤（查詢／齋討論；可行性初探；提交改動建議；"
-            "請審查、準備入 main；解釋檢查失敗）。收集／確認唔屬同學用法。",
+            "\n".join(_dedupe_lines(lines)),
             _cite(memory, ["DISCORD_USAGE.md", "PACK.md"]),
         )
 
@@ -291,9 +303,9 @@ def dispatch(event: ForumEvent, memory: OfficialMemory, config: Config | None = 
     if event.usage == Usage.SUGGESTION:
         return _handle_suggestion(event, memory, config)
     if event.usage == Usage.REVIEW_PR:
-        return _handle_review(event, memory)
+        return _handle_retired_review(event, memory)
     if event.usage == Usage.EXPLAIN_CI:
-        return _handle_explain_ci(event, memory)
+        return _handle_check_question(event, memory)
     return _reply("未識別嘅用法。", _cite(memory, ["DISCORD_USAGE.md"]))
 
 
@@ -543,10 +555,120 @@ def _reject_confirm(
     )
 
 
+def _dedupe_lines(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    for line in lines:
+        text = (line or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def reply_is_closed_programmatic_shell(reply: Reply) -> bool:
+    """Complete gate text. A later 429 notice must not make it look unfinished."""
+    if reply.enter_pending:
+        return False
+    blob = reply.text or ""
+    markers = (
+        "今次唔入待確認",
+        "尚未入待確認",
+        "淨係一個號碼唔夠",
+        "要喺同一張 pull request 更新分支",
+        "審查寫喺該張 pull request 的 GitHub 留言",
+        "請喺論壇開帖時揀一個用法標籤",
+        "格式未齊，所以未準備待確認草稿",
+        "呢則跟進不是確認",
+        "呢條問題屬「查詢／齋討論」",
+    )
+    return any(marker in blob for marker in markers)
+
+
+def _check_explanation_lines(event: ForumEvent) -> list[str]:
+    """Same useful check explanation the retired forum tag used to give."""
+    conclusion = (event.ci_conclusion or "").strip()
+    notice_link = event.ci_url or event.pr_url or ""
+    index = short_github_index(notice_link) if notice_link else ""
+    lines = ["呢條問題屬「查詢／齋討論」。"]
+    if notice_link:
+        seen: list[str] = []
+        if conclusion:
+            seen.append(f"目前見到嘅結果係：{conclusion}")
+        if index:
+            seen.append(index)
+        if seen:
+            lines.append("。".join(seen) + "。")
+        lines.append(CHECK_NEXT_STEP)
+    else:
+        lines.append(NEED_FULL_CHECK_URL)
+    risk = screen_paths(event.changed_paths, event.diff_text, discussion_corpus(event))
+    if risk.forced:
+        lines.append(
+            "呢次失敗或改動觸及高風險範圍："
+            + "、".join(risk.reasons)
+            + "。修法唔可以係重試正式服務更新或重建映像庫。"
+        )
+    return lines
+
+
+def _forum_check_lines(event: ForumEvent) -> list[str]:
+    """Branch-behind, check failure, or a question that still names a retired tag."""
+    corpus = discussion_corpus(event)
+    lines: list[str] = []
+    if asks_branch_not_current(corpus):
+        lines.append(BRANCH_NOT_CURRENT)
+    elif asks_check_failure(corpus) or (
+        event.usage == Usage.EXPLAIN_CI and bool(event.ci_url or event.pr_url)
+    ):
+        if event.ci_url or event.pr_url:
+            lines.extend(_check_explanation_lines(event))
+        else:
+            lines.append(NEED_FULL_CHECK_URL)
+    if mentions_retired_review(corpus) or event.usage == Usage.REVIEW_PR:
+        lines.append(REVIEW_ON_GITHUB)
+    elif (
+        (mentions_retired_explain(corpus) or event.usage == Usage.EXPLAIN_CI)
+        and not asks_check_failure(corpus)
+        and not asks_branch_not_current(corpus)
+        and not (event.ci_url or event.pr_url)
+    ):
+        lines.append(NEED_FULL_CHECK_URL)
+    return _dedupe_lines(lines)
+
+
+def _only_check_topic(corpus: str) -> bool:
+    if not (
+        asks_branch_not_current(corpus)
+        or asks_check_failure(corpus)
+        or mentions_retired_review(corpus)
+        or mentions_retired_explain(corpus)
+    ):
+        return False
+    if asks_fact_sheet(corpus) or asks_confirm_path(corpus):
+        return False
+    return True
+
+
 def _handle_query(event: ForumEvent, memory: OfficialMemory, config: Config | None = None) -> Reply:
+    corpus = discussion_corpus(event)
+    special = _forum_check_lines(event)
+    cite_files = ["HARNESS.md", "DISCORD_USAGE.md"]
+    if special and _only_check_topic(corpus):
+        return _reply("\n".join(special), _cite(memory, cite_files))
     lines, files, item_ids, rule_refs, single_basis = _query_substance(
         event, memory, fallback=True, config=config
     )
+    if special:
+        if len(lines) == 1 and "未對到更貼題" in (lines[0] or ""):
+            lines = special
+            files = list(cite_files)
+            item_ids = []
+            rule_refs = []
+            single_basis = False
+        else:
+            lines = special + lines
+            for path in cite_files:
+                if path not in files:
+                    files.append(path)
     return _reply(
         "\n".join(lines),
         _cite(
@@ -556,6 +678,26 @@ def _handle_query(event: ForumEvent, memory: OfficialMemory, config: Config | No
             refs=rule_refs or None,
             single_basis=single_basis,
         ),
+    )
+
+
+def _handle_retired_review(event: ForumEvent, memory: OfficialMemory) -> Reply:
+    """Leftover review tag: point at GitHub comments. Do not advertise the tag."""
+    lines = _forum_check_lines(event)
+    if not any("GitHub 留言" in line for line in lines):
+        lines.insert(0, REVIEW_ON_GITHUB)
+    return _reply(
+        "\n".join(_dedupe_lines(lines)),
+        _cite(memory, ["DISCORD_USAGE.md", "HARNESS.md"]),
+    )
+
+
+def _handle_check_question(event: ForumEvent, memory: OfficialMemory) -> Reply:
+    """Leftover check-explanation tag, or a 查詢 that already carries a full link."""
+    lines = _forum_check_lines(event) or [NEED_FULL_CHECK_URL]
+    return _reply(
+        "\n".join(lines),
+        _cite(memory, ["HARNESS.md", "DISCORD_USAGE.md"], pr_url=event.pr_url, ci_url=event.ci_url),
     )
 
 
@@ -835,100 +977,6 @@ def _pending_entry_reasons(suggestion, risk) -> list[str]:
     if hits:
         reasons.append("程式判斷想改或影響面可能涉及全局範圍（命中：" + "、".join(hits) + "）")
     return reasons
-
-
-def _handle_review(event: ForumEvent, memory: OfficialMemory) -> Reply:
-    files = ["HARNESS.md", "PACK.md", "EDGE_CASES.md", "CURRENT_STATUS.md", "MASTER_DESIGN.md"]
-    if not event.pr_url and not event.changed_paths and not event.diff_text:
-        return _reply(
-            "請先貼對住產品倉 main 嘅 pull request 連結。我唔會用討論帖網址代替 PR。",
-            _cite(memory, files),
-        )
-    corpus = discussion_corpus(event)
-    risk = screen_paths(event.changed_paths, event.diff_text, corpus)
-    items = find_items(memory, corpus + "\n" + event.diff_text)
-    pr_label = short_github_index(event.pr_url) or (
-        "（本地提供咗路徑／diff，未有產品倉 PR 連結）" if not event.pr_url else ""
-    )
-    notice_link = event.pr_url or ""
-    follow = is_forum_follow_up(event)
-    new_link = bool(notice_link) and current_introduces_new_link(event, notice_link)
-    inspect = ""
-    if notice_link and (not follow or new_link):
-        inspect = format_inspect_notice(
-            title=f"產品 PR 審查：{pr_label}",
-            link=notice_link,
-            conclusion="高風險，未確認前唔入 main" if risk.forced else "待影響面掃描（程式未強制標高風險）",
-            high_risk_summary="；".join(risk.reasons) if risk.reasons else "",
-            author_id=event.author_id,
-        )
-    cite = _cite(
-        memory,
-        files,
-        [it.id for it in items],
-        refs=[REF_INTERIM_HIGH, REF_CONFIRM_PATH] if risk.forced else [],
-        pr_url=event.pr_url,
-    )
-    if risk.forced:
-        lines = [
-            "唔得。" + HIGH_RISK_WAIT,
-            "程式已標呢次為高風險：" + "、".join(risk.reasons) + "。未確認之前，高風險部份唔入產品 main。",
-        ]
-        if pr_label:
-            lines.append(pr_label + "。")
-        return _reply("\n".join(lines), cite, inspect_notice=inspect)
-    lines = [
-        "可以入。呢句是審查意見，亦唔等於產品雲端已更改。",
-    ]
-    if pr_label:
-        lines.append(pr_label + "。")
-    return _reply("\n".join(lines), cite, inspect_notice=inspect)
-
-
-def _handle_explain_ci(event: ForumEvent, memory: OfficialMemory) -> Reply:
-    files = ["HARNESS.md", "CURRENT_STATUS.md", "PACK.md"]
-    conclusion = (event.ci_conclusion or "").strip()
-    notice_link = ""
-    index = ""
-    if event.ci_url:
-        index = short_github_index(event.ci_url)
-        notice_link = event.ci_url
-    elif event.pr_url:
-        index = short_github_index(event.pr_url)
-        notice_link = event.pr_url
-    else:
-        notice_link = ""
-    if notice_link:
-        link_line = (f"目前見到嘅結果係：{conclusion}。" if conclusion else "") + (index + "。" if index else "")
-    else:
-        link_line = "你未有貼 CI 或 PR 連結，我睇唔到係邊個檢查失敗，亦唔會用討論帖連結代替。"
-    follow = is_forum_follow_up(event)
-    new_link = bool(notice_link) and current_introduces_new_link(event, notice_link)
-    inspect = ""
-    if notice_link and (not follow or new_link):
-        inspect = format_inspect_notice(
-            title="CI／檢查結果",
-            link=notice_link,
-            conclusion=conclusion,
-            author_id=event.author_id,
-        )
-    risk = screen_paths(event.changed_paths, event.diff_text, discussion_corpus(event))
-    lines = ["呢帖係「解釋檢查失敗」。"]
-    if link_line:
-        lines.append(link_line)
-    if notice_link:
-        lines.append("下一步：先睇產品倉 CI 日誌邊一項失敗，改完仍然對住產品 main 開或更新 PR。")
-    if risk.forced:
-        lines.append(
-            "呢次失敗或改動觸及高風險範圍："
-            + "、".join(risk.reasons)
-            + "。修法唔可以係重試正式服務更新或重建映像庫。"
-        )
-    return _reply(
-        "\n".join(lines),
-        _cite(memory, files, pr_url=event.pr_url, ci_url=event.ci_url),
-        inspect_notice=inspect,
-    )
 
 
 def _is_confirmer_discussion(event: ForumEvent, reply: Reply) -> bool:
@@ -1295,6 +1343,8 @@ def _maybe_model_enrich(
         return reply
     if "產品點樣實作，請直接睇產品倉官方文件" in (reply.text or ""):
         return reply
+    if reply_is_closed_programmatic_shell(reply):
+        return reply
 
     original_enter = bool(reply.enter_pending)
     original_notice = reply.pending_notice
@@ -1461,7 +1511,7 @@ def _apply_enrich_gates(
 
     The model may object and, on a complete suggestion, upgrade into pending.
     Usages whose programmatic first line must not enter pending (可行性初探,
-    查詢／齋討論, 請審查、準備入 main, 解釋檢查失敗) stay out of pending
+    查詢／齋討論, and leftover review / check-explanation tags) stay out of pending
     even if the model writes「第一線反對：」. Discussion follow-ups do not
     get a new pending notice.
     When replace_body is set (confirmer-thread discussion), the model text is
