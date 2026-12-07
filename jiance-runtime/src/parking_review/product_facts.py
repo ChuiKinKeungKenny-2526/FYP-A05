@@ -202,14 +202,53 @@ def section_lines(markdown: str, title: str, *, any_heading: bool = False) -> li
     return body
 
 
-def _cell(text: str, limit: int = 140) -> str:
+_BACKEND_RE = re.compile(
+    r"(POST\s+/v\d|/v1/|session_id|rating_tag|perk_status|\bHTTP\b|LEGACY_ENTRY|"
+    r"getTodayTrips|confirmParkedCandidate|submitTripReport|submit_trip_report)",
+    re.I,
+)
+_USER_CUE = ("畫面", "口播", "語音", "定位", "行程", "模式", "導航", "手動", "確認", "取消")
+
+
+def _balanced_ticks(text: str) -> bool:
+    return text.count("`") % 2 == 0
+
+
+def _clip_complete(text: str, limit: int) -> str:
+    """Keep a complete sentence or clause. Drop a cut that would open a backtick."""
+    if len(text) <= limit and _balanced_ticks(text):
+        return text
+    best = ""
+    buf = ""
+    for ch in text:
+        buf += ch
+        if ch in "。！？；":
+            if len(buf) <= limit and _balanced_ticks(buf):
+                best = buf.strip()
+            else:
+                break
+    if best:
+        return best
+    buf = ""
+    for ch in text:
+        buf += ch
+        if ch in "，、":
+            if len(buf) <= limit and _balanced_ticks(buf):
+                best = buf.strip()
+            else:
+                break
+    return best
+
+
+def _cell(text: str, limit: int = 180) -> str:
     cleaned = _strip_urls(text or "").replace("|", "／")
-    cleaned = re.sub(r"\s+", " ", cleaned).strip().strip("`").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if not cleaned or _LIVE_RE.search(cleaned):
         return ""
-    if len(cleaned) > limit:
-        return cleaned[:limit].rstrip() + "…"
-    return cleaned
+    clipped = _clip_complete(cleaned, limit)
+    if not clipped or not _balanced_ticks(clipped):
+        return ""
+    return clipped
 
 
 def _points(markdown: str, title: str, *, limit: int = 6) -> list[str]:
@@ -237,10 +276,11 @@ def _points(markdown: str, title: str, *, limit: int = 6) -> list[str]:
     return chosen[:limit]
 
 
-def _table(rows: list[tuple[str, str]]) -> list[str]:
+def _table(rows: list[tuple[str, str]], headers: tuple[str, str] = ("來源", "要點")) -> list[str]:
     if not rows:
         return []
-    lines = ["| 來源 | 要點 |", "| --- | --- |"]
+    left, right = headers
+    lines = [f"| {left} | {right} |", "| --- | --- |"]
     for source, point in rows:
         lines.append(f"| {source} | {point} |")
     return lines
@@ -284,54 +324,103 @@ def _missing_product_line() -> str:
     )
 
 
+def _user_visible(text: str) -> bool:
+    """User-facing prose. Backend route contracts are not user functions."""
+    if not text or _BACKEND_RE.search(text):
+        return False
+    return any(cue in text for cue in _USER_CUE)
+
+
+def _user_sentences(markdown: str, title: str, *, limit: int = 4) -> list[str]:
+    found: list[str] = []
+    for raw in section_lines(markdown, title):
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("|"):
+            continue
+        if line.startswith(("- ", "* ")):
+            line = line[2:].strip()
+        elif re.match(r"^\d+\.\s+", line):
+            line = re.sub(r"^\d+\.\s+", "", line)
+        pieces = re.split(r"(?<=。)", line) if "。" in line else [line]
+        for piece in pieces:
+            cell = _cell(piece)
+            if cell and _user_visible(cell):
+                found.append(cell)
+            if len(found) >= limit:
+                return found
+    return found
+
+
 def _user_rows(docs: ProductDocSnapshot) -> list[tuple[str, str]]:
+    """README capabilities a driver can see. Not the Backend API contract."""
     rows: list[tuple[str, str]] = []
     readme = docs.files.get("README.md") or ""
-    status = docs.files.get("docs/OFFICIAL_STATUS.md") or ""
     intro = _intro(readme, "泊車副駕")
-    if intro:
+    if intro and _user_visible(intro):
         rows.append(("README.md「泊車副駕」", intro))
-    for point in _points(readme, "模式", limit=4):
+    for point in _user_sentences(readme, "模式", limit=4):
         rows.append(("README.md「模式」", point))
-    for point in _points(readme, "而家點行", limit=3):
+    for point in _user_sentences(readme, "而家點行", limit=3):
         rows.append(("README.md「而家點行」", point))
-    for point in _points(status, "元件齊、路徑打通", limit=6):
-        rows.append(("docs/OFFICIAL_STATUS.md「元件齊、路徑打通（線上仍未驗）」", point))
-    return rows[:16]
+    for point in _user_sentences(readme, "已知限制", limit=3):
+        if any(cue in point for cue in ("畫面", "口播", "手動", "確認")):
+            rows.append(("README.md「已知限制」", point))
+    return rows[:12]
 
 
 def _status_sentences(line: str) -> list[str]:
     blob = _strip_urls(line or "").replace("|", "／")
+    blob = re.sub(r"\s+", " ", blob).strip()
     found: list[str] = []
     for part in re.split(r"(?<=。)", blob):
-        if not any(hint in part for hint in _STATUS_HINTS):
-            continue
-        cell = _cell(part, limit=160)
-        if cell:
-            found.append(cell)
-        if len(found) >= 4:
+        part = part.strip()
+        if part and any(hint in part for hint in _STATUS_HINTS):
+            found.append(part)
+        if len(found) >= 6:
             break
     return found
 
 
+def _status_bucket(text: str) -> str:
+    """Separate live from not-yet-built. A mixed sentence is not forced into one pile."""
+    live = any(k in text for k in ("已上線", "部份已上線", "已經完成"))
+    pending = any(k in text for k in ("尚未建成", "尚未上線", "未建成", "未整好"))
+    if live and pending:
+        return ""
+    if live:
+        return "已上線"
+    if pending:
+        return "尚未建成"
+    return ""
+
+
 def _built_rows(docs: ProductDocSnapshot, memory: OfficialMemory) -> list[tuple[str, str]]:
-    rows: list[tuple[str, str]] = []
+    live: list[tuple[str, str]] = []
+    pending: list[tuple[str, str]] = []
+
+    def _add(text: str, bucket: str = "") -> None:
+        kind = bucket or _status_bucket(text)
+        cell = _cell(text, limit=220)
+        if not kind or not cell:
+            return
+        dest = live if kind == "已上線" else pending
+        if len(dest) < 8:
+            dest.append((kind, cell))
+
     board = memory.text("CURRENT_STATUS.md")
     for raw in section_lines(board, "理想／未做"):
         line = raw.strip()
         if line.startswith("### "):
-            cell = _cell(line[4:], limit=120)
-            if cell:
-                rows.append(("現況板", cell))
+            _add(line[4:].strip())
             continue
         if not line or line.startswith("#") or line.startswith("|") or line.startswith(("- ", "* ")):
             continue
         for sentence in _status_sentences(line):
-            rows.append(("現況板「理想／未做」", sentence))
+            _add(sentence)
     status = docs.files.get("docs/OFFICIAL_STATUS.md") or ""
     for point in _points(status, "未整好", limit=5):
-        rows.append(("docs/OFFICIAL_STATUS.md「未整好」", point))
-    return rows[:16]
+        _add(point, "尚未建成")
+    return live + pending
 
 
 def _usage_rows(memory: OfficialMemory) -> list[tuple[str, str]]:
@@ -408,7 +497,7 @@ def fact_sheet_answer(
         rows = _built_rows(docs, memory)
         if rows:
             blocks.append("已上線／尚未建成（文件紀錄，唔係今次核實嘅即時雲端）：")
-            blocks.extend(_table(rows))
+            blocks.extend(_table(rows, ("狀態", "要點")))
         else:
             blocks.append(_missing_product_line())
         blocks.append(f"依據：現況板 @ {memory_tip}。")

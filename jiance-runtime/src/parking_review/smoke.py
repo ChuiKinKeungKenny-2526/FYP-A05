@@ -237,13 +237,33 @@ def run_fact_reply_checks() -> list[str]:
         unasked.text[:180],
     )
 
+    def table_cells(text: str) -> list[str]:
+        cells: list[str] = []
+        for line in (text or "").splitlines():
+            if not line.startswith("|"):
+                continue
+            if set(line.replace("|", "").replace("-", "").replace(":", "").strip()) <= {" "}:
+                continue
+            parts = [part.strip() for part in line.strip().strip("|").split("|")]
+            if parts and parts[0] in {"來源", "狀態", "用家見到"}:
+                continue
+            cells.extend(part for part in parts if part)
+        return cells
+
+    def cells_intact(text: str) -> bool:
+        cells = table_cells(text)
+        return bool(cells) and all(cell.count("`") % 2 == 0 and "…" not in cell for cell in cells)
+
     functions = ask("List all Current functions of the app (user)")
     check(
-        "英文功能清單：按產品倉文件摘要，唔好退路",
+        "英文功能清單：用家能力為主，句子完整，唔好退路",
         (
             fallback not in functions.text
             and "TripRuntime" in functions.text
-            and "|" in functions.text
+            and ("模式" in functions.text or "正常" in functions.text)
+            and "POST /v1/" not in functions.text
+            and "元件齊、路徑打通" not in functions.text
+            and cells_intact(functions.text)
             and "README.md" in functions.text
             and "docs/UNIFIED_BASELINE.md" in functions.text
             and "main 尖" in functions.text
@@ -252,6 +272,7 @@ def run_fact_reply_checks() -> list[str]:
             and "亦唔係確認" in functions.text
             and "github.com" not in body(functions.text)
             and "/blob/" not in body(functions.text)
+            and "/tree/" not in body(functions.text)
             and not functions.enter_pending
             and asks_user_functions("List all Current functions of the app (user)")
             and not asks_product_howto("List all Current functions of the app (user)")
@@ -278,15 +299,16 @@ def run_fact_reply_checks() -> list[str]:
 
     built = ask("而家有邊啲功能已經上線、邊啲尚未建成？")
     check(
-        "已上線／尚未建成：按現況板摘要，唔好退路，未問就唔套待確認清單",
+        "已上線／尚未建成：分得清、句子完整，唔好退路",
         (
             fallback not in built.text
-            and "尚未建成" in built.text
-            and "已上線" in built.text
-            and "現況板" in built.text
+            and "| 已上線 |" in built.text
+            and "| 尚未建成 |" in built.text
+            and cells_intact(built.text)
             and "現況板待確認項" not in built.text
-            and "|" in built.text
             and "即時雲端數值未經今次核實" in built.text
+            and "github.com" not in body(built.text)
+            and "/blob/" not in body(built.text)
         ),
         built.text[:240],
     )
@@ -345,8 +367,12 @@ def run_fact_reply_checks() -> list[str]:
 
     prompt = _forum_enrich_user_prompt(functions, ForumEvent(usage=Usage.QUERY, content="List all Current functions of the app (user)"), memory)
     prompt_src = inspect.getsource(_forum_enrich_user_prompt)
+    data_at = prompt.find("官方文件摘錄")
+    sample_at = prompt.find("格式例子")
+    ask_at = prompt.find("同學真正問題")
+    tail_at = prompt.find("最後要守")
     check(
-        "補充提示唔再強迫唔好特登成個表，退路唔係硬規則",
+        "補充提示：摘錄、好壞例子、問題、最後負面約束",
         (
             "唔好列出官方項清單" not in SYSTEM_RULES
             and "唔好列出官方項清單" not in prompt
@@ -357,8 +383,15 @@ def run_fact_reply_checks() -> list[str]:
             and "唔係硬規則" in prompt
             and "只用繁體" not in SYSTEM_RULES
             and "禁止日文" not in SYSTEM_RULES
+            and 0 <= data_at < sample_at < ask_at < tail_at
+            and "好例子" in prompt
+            and "壞例子" in prompt
+            and "唔好咁寫" in prompt
+            and "POST /v1/example" in prompt
+            and "甲項" in prompt
+            and "List all Current functions" in prompt[ask_at:]
         ),
-        prompt[:180],
+        prompt[sample_at:sample_at + 120],
     )
     fact_src = (repo / "jiance-runtime/src/parking_review/product_facts.py").read_text(encoding="utf-8")
     prompt_file = (repo / "jiance-runtime/src/parking_review/prompts.py").read_text(encoding="utf-8")

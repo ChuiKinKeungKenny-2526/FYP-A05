@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from parking_review.config import Config
 from parking_review.models import ForumEvent, OfficialMemory
+from parking_review.product_facts import _cell
 from parking_review.reviewer import handle_event
 from parking_review.smoke import run_fact_reply_checks
 from parking_review.usages import Usage
@@ -72,7 +73,18 @@ class FactReplyTests(unittest.TestCase):
         self.assertNotIn("喺而家呢版現況板未對到更貼題嘅答案", reply.text)
         self.assertNotIn("檢測倉冇清單", reply.text)
         self.assertIn("|", reply.text)
+        self.assertNotIn("POST /v1/", reply.text)
         self.assertFalse(reply.enter_pending)
+
+    def test_cell_keeps_a_whole_sentence_and_closed_ticks(self) -> None:
+        long = "行程狀態留喺畫面。" + ("其後仲有一句好長嘅補充，" * 30)
+        cell = _cell(long, limit=40)
+        self.assertEqual(cell, "行程狀態留喺畫面。")
+        self.assertNotIn("…", cell)
+        raw = "用家見到 `TripRuntime` 保存行程，" + ("後面仲有好長嘅字，" * 20)
+        clipped = _cell(raw, limit=24)
+        self.assertEqual(clipped.count("`") % 2, 0)
+        self.assertNotIn("…", clipped)
 
 
 if __name__ == "__main__":
