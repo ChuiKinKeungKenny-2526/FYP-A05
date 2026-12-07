@@ -17,6 +17,8 @@ from parking_review.models import Citation, ForumEvent, OfficialMemory, Reply, T
 from parking_review.product_facts import asks_user_functions
 from parking_review.query_topics import (
     asks_align_online,
+    asks_board_vs_confirmed,
+    asks_bot_limits,
     asks_confirm_path,
     asks_format_vs_official,
     asks_high_risk_list,
@@ -24,7 +26,9 @@ from parking_review.query_topics import (
     asks_reply_refs_role,
     asks_retired_tag_status,
     asks_suggestion_format,
+    asks_uncertain_reply_policy,
     asks_vacancy_ingest,
+    is_check_link_offering,
 )
 from parking_review.product_facts import asks_api_inventory
 from parking_review.required_points import asks_board_status
@@ -656,6 +660,86 @@ class ZhaiNearMissTests(unittest.TestCase):
         )
         self.assertIn("有具體問題再問就得", ack.text)
         self.assertNotIn("使用者功能（官方文件摘錄）", ack.text)
+
+
+    def test_bot_limits_capability_question(self) -> None:
+        q = "第一線機械人有咩唔可以做？"
+        self.assertTrue(asks_bot_limits(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("第一線唔可以確認", reply.text)
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
+        self.assertFalse(
+            needs_vertex_enrich(
+                reply,
+                ForumEvent(usage=Usage.QUERY, content=q, author="同學", channel_kind="forum"),
+                Config(llm_provider="vertex"),
+            )
+        )
+
+    def test_uncertain_policy_not_doc_dump(self) -> None:
+        q = "如果你唔肯定應該點答？"
+        self.assertTrue(asks_uncertain_reply_policy(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("未能準確回答", reply.text)
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
+
+    def test_board_vs_confirmed_not_inventory(self) -> None:
+        q = "現況板同已拍板正文邊個先算官方？"
+        self.assertTrue(asks_board_vs_confirmed(q))
+        self.assertFalse(asks_board_status(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("唔等於已拍板", reply.text)
+        self.assertNotIn("現況板待確認項：", reply.text)
+
+    def test_check_url_followup_after_ci_ask(self) -> None:
+        url = "https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/47802457643"
+        offering = f"呢個 run：{url}"
+        self.assertTrue(is_check_link_offering(offering))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        first = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="CI 失敗點解？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        hist = [
+            ThreadMessage(author="同學", content="CI 失敗點解？", is_bot=False),
+            ThreadMessage(author="bot", content=first.text[:300], is_bot=True),
+        ]
+        follow = handle_event(
+            ForumEvent(
+                usage=Usage.QUERY,
+                content=offering,
+                author="同學",
+                thread_history=hist,
+                ci_url=url,
+            ),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", follow.text)
+        self.assertTrue(
+            ("產品 CI" in follow.text) or ("下一步" in follow.text) or ("檢查" in follow.text),
+            follow.text[:200],
+        )
 
 
 

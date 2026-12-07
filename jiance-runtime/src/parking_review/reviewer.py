@@ -51,6 +51,7 @@ from parking_review.query_topics import (
     asks_align_online,
     asks_branch_not_current,
     asks_check_failure,
+    is_check_link_offering,
     asks_confirm_path,
     asks_format_vs_official,
     asks_reply_refs_role,
@@ -208,6 +209,10 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
     # 已拍板短固定句／建議格式／高風險清單／精煉包／現況板清單：程式答已完整。
     stripped = blob.lstrip()
     if stripped.startswith("唔會自動改。") or stripped.startswith("唔可以。第一線"):
+        return False
+    if stripped.startswith("唔肯定、題目太開放、或官方文件未寫到時"):
+        return False
+    if stripped.startswith("已拍板正文係確認後嘅官方記憶正文"):
         return False
     if stripped.startswith("高風險（未確認前唔入產品 main）"):
         return False
@@ -648,7 +653,11 @@ def _forum_check_lines(event: ForumEvent) -> list[str]:
     if asks_branch_not_current(ask):
         lines.append(BRANCH_NOT_CURRENT)
     elif asks_check_failure(ask) or (
-        event.usage == Usage.EXPLAIN_CI and bool(event.ci_url or event.pr_url)
+        bool(event.ci_url or event.pr_url)
+        and (
+            event.usage == Usage.EXPLAIN_CI
+            or is_check_link_offering(ask)
+        )
     ):
         if event.ci_url or event.pr_url:
             lines.extend(_check_explanation_lines(event))
@@ -673,6 +682,7 @@ def _only_check_topic(corpus: str) -> bool:
     if not (
         asks_branch_not_current(corpus)
         or asks_check_failure(corpus)
+        or is_check_link_offering(corpus)
         or mentions_retired_review(corpus)
         or mentions_retired_explain(corpus)
     ):

@@ -102,6 +102,16 @@ BOT_LINE = (
     "唔可以。第一線唔可以確認、唔可以寫已拍板正文，亦唔寫入產品雲端專案。"
 )
 
+UNCERTAIN_POLICY_LINE = (
+    "唔肯定、題目太開放、或官方文件未寫到時，應答「未能準確回答」，"
+    "講明缺咗邊樣或請對方收窄；唔好估，亦唔好當確認。"
+)
+
+BOARD_VS_CONFIRMED_LINE = (
+    "已拍板正文係確認後嘅官方記憶正文；現況板（待確認／ALIGN／Demo）係進度板，"
+    "唔等於已拍板。兩邊都喺檢測倉 Git，但確認同改已拍板正文仍然只有指定確認人。"
+)
+
 HOWTO_LINE = "產品點樣實作，請直接睇產品倉官方文件，唔好用舊對話改寫產品基線。"
 
 NOT_ONLINE_FEATURES_LINE = (
@@ -307,12 +317,79 @@ def asks_bot_limits(text: str) -> bool:
     blob = text or ""
     if "寫入產品雲" in blob or "寫入產品雲端" in blob:
         return True
-    if ("審查機械人" in blob or "第一線" in blob or "機械人" in blob) and "確認" in blob:
-        # 「指定確認人…算唔算正式確認」is confirm-path, not bot-limits.
-        if any(k in blob for k in ("算唔算正式確認", "點樣先算", "確認路徑", "打「確認」算唔算")):
-            return False
+    botish = any(k in blob for k in ("審查機械人", "第一線", "機械人"))
+    # 「指定確認人…算唔算正式確認」is confirm-path, not bot-limits.
+    confirm_pathish = any(
+        k in blob for k in ("算唔算正式確認", "點樣先算", "確認路徑", "打「確認」算唔算")
+    )
+    if botish and "確認" in blob and not confirm_pathish:
+        return True
+    # Capability / forbid list: what the first-line bot must not do.
+    if botish and any(
+        k in blob
+        for k in (
+            "唔可以做",
+            "有咩唔可以",
+            "唔准",
+            "有咩限制",
+            "限制係",
+            "做唔到",
+            "唔可以寫",
+            "唔可以合",
+            "唔可以確認",
+            "唔可以合併",
+        )
+    ):
         return True
     return "可唔可以確認官方記憶" in blob
+
+
+def asks_uncertain_reply_policy(text: str) -> bool:
+    """Meta ask: what to answer when unsure / imprecise — not a product fact dump."""
+    blob = text or ""
+    if not any(k in blob for k in ("唔肯定", "未能準確", "唔夠精準", "太開放")):
+        return False
+    return any(
+        k in blob
+        for k in ("應該點答", "點答", "點處理", "應該點", "要點答", "點樣答", "點回")
+    )
+
+
+def asks_board_vs_confirmed(text: str) -> bool:
+    """Which is authoritative: 現況板 vs 已拍板正文 — not a board inventory dump."""
+    blob = text or ""
+    if "現況板" not in blob:
+        return False
+    if not any(k in blob for k in ("已拍板", "已拍板正文", "拍板正文")):
+        return False
+    return any(
+        k in blob
+        for k in ("邊個先算", "邊份先算", "邊個係", "邊份係", "先算官方", "邊個官方", "邊個先")
+    )
+
+
+def is_check_link_offering(text: str) -> bool:
+    """True when the message is mainly offering a product CI/PR URL (follow-up paste)."""
+    blob = (text or "").strip()
+    if not blob:
+        return False
+    cleaned = re.sub(
+        r"^(?:呢個\s*)?(?:run|CI|PR|檢查|連結|呢條)?\s*[：:：]?\s*",
+        "",
+        blob,
+        flags=re.I,
+    ).strip()
+    url_re = re.compile(
+        r"https://github\.com/ChuiKinKeungKenny-2526/FYP-A05/(?:actions/runs|pull)/\d+",
+        re.I,
+    )
+    m = url_re.search(cleaned)
+    if not m:
+        return False
+    remainder = (cleaned[: m.start()] + cleaned[m.end() :]).strip(" \t\n\r.,;；。！!？?")
+    if len(remainder) > 24:
+        return False
+    return True
 
 
 def asks_high_risk_list(text: str) -> bool:
@@ -520,6 +597,15 @@ def official_rule_answers(memory: OfficialMemory, corpus: str) -> tuple[list[str
         _add_file("PACK.md")
         _add_item("DEC-004")
         _add_item("DEC-009")
+
+    if asks_uncertain_reply_policy(corpus):
+        lines.append(UNCERTAIN_POLICY_LINE)
+        _add_file("PACK.md")
+
+    if asks_board_vs_confirmed(corpus):
+        lines.append(BOARD_VS_CONFIRMED_LINE)
+        _add_file("CURRENT_STATUS.md")
+        _add_file("PACK.md")
 
     if asks_not_online_features(corpus):
         lines.append(NOT_ONLINE_FEATURES_LINE)

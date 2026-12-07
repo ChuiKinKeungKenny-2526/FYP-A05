@@ -25,6 +25,7 @@ from parking_review.query_topics import (
     CHECK_NEXT_STEP,
     NEED_FULL_CHECK_URL,
     REVIEW_ON_GITHUB,
+    asks_board_vs_confirmed,
     asks_branch_not_current,
     asks_check_failure,
 )
@@ -50,6 +51,9 @@ _DISCORD_RE = re.compile(
 
 def asks_board_status(text: str) -> bool:
     blob = text or ""
+    # 「現況板同已拍板邊個先算官方」由 asks_board_vs_confirmed 答，唔好 dump 庫存。
+    if asks_board_vs_confirmed(blob):
+        return False
     if any(k in blob for k in ("待確認", "現況板", "Demo 暫用", "有冇待確認", "隊列")):
         return True
     if "ALIGN" not in blob:
