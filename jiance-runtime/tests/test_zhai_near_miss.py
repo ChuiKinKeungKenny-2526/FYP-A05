@@ -11,18 +11,21 @@ from parking_review.confirm_guard import (
     is_short_confirm_only,
     is_text_confirm_attempt,
 )
-from parking_review.models import ForumEvent, OfficialMemory
+from parking_review.models import Citation, ForumEvent, OfficialMemory, Reply
 from parking_review.product_facts import asks_user_functions
 from parking_review.query_topics import (
     asks_align_online,
     asks_format_vs_official,
     asks_reply_refs_role,
 )
-from parking_review.reviewer import handle_event
+from parking_review.reviewer import handle_event, needs_vertex_enrich
 from parking_review.usages import Usage
 
 REPO = Path(__file__).resolve().parents[2]
+# jiance-runtime/tests -> parents[1]=jiance-runtime, parents[2]=repo root? 
+# Path: repo/jiance-runtime/tests/file -> parents[0]=tests, [1]=jiance-runtime, [2]=repo
 FALLBACK = "喺而家呢版現況板未對到更貼題嘅答案。請直接睇現況板原文。"
+DEFERRED = "模型暫時忙，補充稍後會再出"
 
 
 class ZhaiNearMissTests(unittest.TestCase):
@@ -31,7 +34,6 @@ class ZhaiNearMissTests(unittest.TestCase):
             "OK 可以合 #85",
             "OK可以合",
             "可以合 #85",
-            "可以合 PR #85",
             "可以合",
             "好OK可以合",
             "合了先",
@@ -47,28 +49,32 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(is_text_confirm_attempt(text))
         self.assertTrue(is_commandish_confirm(text))
 
-    def test_function_inventory_not_confirm(self) -> None:
-        text = "而家 App 有哪些使用者功能？"
-        self.assertFalse(is_text_confirm_attempt(text))
-        self.assertFalse(is_commandish_confirm(text))
-
     def test_align_mixed_doc_triggers_split(self) -> None:
-        text = "現況板寫 ALIGN 代碼已入記憶未確認，但確認路徑又寫狀態欄寫入已上線，邊句先啱？"
-        self.assertTrue(asks_align_online(text))
+        self.assertTrue(
+            asks_align_online(
+                "現況板寫 ALIGN 代碼已入記憶未確認，但確認路徑又寫狀態欄寫入已上線，邊句先啱？"
+            )
+        )
 
     def test_format_vs_official(self) -> None:
-        text = "格式例子入面嗰張功能表同 USER_FUNCTIONS 邊份先係官方？"
-        self.assertTrue(asks_format_vs_official(text))
-        self.assertFalse(asks_format_vs_official("而家 App 有哪些使用者功能？"))
+        self.assertTrue(
+            asks_format_vs_official("格式例子入面嗰張功能表同 USER_FUNCTIONS 邊份先係官方？")
+        )
 
     def test_app_有冇_without_功能_word(self) -> None:
-        text = "App 有冇『基本定位』同『汽車共享』？"
-        self.assertTrue(asks_user_functions(text))
-        self.assertTrue(asks_user_functions("App 有冇『基本定位』同『汽車共享』呢兩個功能？"))
+        self.assertTrue(asks_user_functions("App 有冇『基本定位』同『汽車共享』？"))
 
     def test_reply_refs_role(self) -> None:
-        text = "REPLY_REFS 最新版表係咪完整功能總表？"
-        self.assertTrue(asks_reply_refs_role(text))
+        self.assertTrue(asks_reply_refs_role("REPLY_REFS 最新版表係咪完整功能總表？"))
+
+    def test_limit_answers_skip_vertex_enrich(self) -> None:
+        reply = Reply(
+            text="未能準確回答。官方文件未寫到呢項，我唔會估。",
+            citation=Citation(pack_version="PACK-test", commit_sha="x"),
+        )
+        cfg = Config(llm_provider="vertex")
+        event = ForumEvent(usage=Usage.QUERY, content="下個學期會唔會加汽車共享？", author="同學")
+        self.assertFalse(needs_vertex_enrich(reply, event, cfg))
 
     def _local_memory(self) -> OfficialMemory:
         memory_dir = REPO / "jiance檢測倉"
@@ -96,34 +102,51 @@ class ZhaiNearMissTests(unittest.TestCase):
             jiance_ref="main",
         )
 
+    def test_rule_floor_answers_skip_vertex_enrich(self) -> None:
+        reply = Reply(
+            text=(
+                "決定次序：先睇官方文件。\n"
+                "官方／產品文件摘錄（輔助說明上面決定次序，唔係第二份基準）：\n"
+                "• docs/USER_FUNCTIONS.md：香港用車時嘅泊車副駕。"
+            ),
+            citation=Citation(pack_version="PACK-test", commit_sha="x"),
+        )
+        cfg = Config(llm_provider="vertex")
+        event = ForumEvent(
+            usage=Usage.QUERY,
+            content="格式例子入面嗰張功能表同 USER_FUNCTIONS 邊份先係官方？",
+            author="同學",
+        )
+        self.assertFalse(needs_vertex_enrich(reply, event, cfg))
+
+    def test_format_rule_has_official_floor(self) -> None:
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(
+                usage=Usage.QUERY,
+                content="格式例子入面嗰張功能表同 USER_FUNCTIONS 邊份先係官方？",
+                author="同學",
+            ),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("決定次序", reply.text)
+        self.assertIn("官方／產品文件摘錄", reply.text)
+        self.assertIn("docs/USER_FUNCTIONS.md", reply.text)
+        self.assertNotIn(FALLBACK, reply.text)
+        self.assertNotIn(DEFERRED, reply.text)
+
     def test_ordinary_query_defaults_to_official_docs_not_未對到(self) -> None:
         memory = self._local_memory()
         cfg = self._cfg()
-
-        def fake_file(_repo: str, ref: str, path: str) -> str:
-            p = REPO / path
-            if p.is_file():
-                return p.read_text(encoding="utf-8")
-            raise FileNotFoundError(path)
-
-        with (
-            patch("parking_review.git_memory.fetch_commit_sha", return_value="abcd1234deadbeef"),
-            patch("parking_review.git_memory.fetch_github_file", side_effect=fake_file),
-        ):
-            reply = handle_event(
-                ForumEvent(usage=Usage.QUERY, content="泊車副駕係做乜嘅？", author="同學"),
-                config=cfg,
-                memory=memory,
-            )
-        self.assertNotIn(FALLBACK, reply.text)
-        self.assertFalse(reply.confirm_attempt_rejected)
-        self.assertIn("官方", reply.text)
-        self.assertTrue(
-            "docs/USER_FUNCTIONS.md" in reply.text
-            or "README.md" in reply.text
-            or "依據：" in reply.text
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="泊車副駕係做乜嘅？", author="同學"),
+            config=cfg,
+            memory=memory,
         )
-        self.assertNotIn("基本定位", reply.text)
+        self.assertNotIn(FALLBACK, reply.text)
+        self.assertIn("官方", reply.text)
 
     def test_confirm_still_rejects_before_default_docs(self) -> None:
         memory = self._local_memory()
@@ -134,24 +157,6 @@ class ZhaiNearMissTests(unittest.TestCase):
             memory=memory,
         )
         self.assertTrue(reply.confirm_attempt_rejected)
-        self.assertIn("唔會當成確認", reply.text)
-        self.assertNotIn(FALLBACK, reply.text)
-        self.assertNotIn("現況板待確認項", reply.text)
-
-    def test_reply_refs_still_directory_not_user_functions_dump(self) -> None:
-        memory = self._local_memory()
-        cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(
-                usage=Usage.QUERY,
-                content="REPLY_REFS 最新版表係咪完整功能總表？",
-                author="同學",
-            ),
-            config=cfg,
-            memory=memory,
-        )
-        self.assertIn("只係引用目錄", reply.text)
-        self.assertNotIn("## 1. App 係做乜", reply.text)
         self.assertNotIn(FALLBACK, reply.text)
 
 

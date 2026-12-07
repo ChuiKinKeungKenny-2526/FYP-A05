@@ -775,3 +775,48 @@ def default_official_doc_answer(
         # Absolute miss: keep empty so caller may use last-resort text.
         return [], []
     return blocks, files
+
+
+def official_rule_floor(
+    memory: OfficialMemory, config: Config | None
+) -> tuple[list[str], list[str]]:
+    """Raise the programmatic floor under short settled-rule answers.
+
+    Used when format-example / REPLY_REFS directory answers would otherwise be a
+    one-liner if Vertex is busy. Not a second baseline.
+    """
+    cfg = config or Config.from_env()
+    docs = load_product_snapshot(
+        cfg, ("docs/USER_FUNCTIONS.md", "docs/OFFICIAL_STATUS.md", "README.md")
+    )
+    blocks: list[str] = []
+    files: list[str] = []
+    intro = ""
+    src_path = ""
+    for path in ("docs/USER_FUNCTIONS.md", "README.md"):
+        body = (docs.files.get(path) or "").strip()
+        for para in _paragraphs(body):
+            if any(k in para for k in ("泊車副駕", "香港用車", "行程狀態")):
+                intro = _cell(para, limit=160)
+                if intro:
+                    src_path = path
+                    if path not in files:
+                        files.append(path)
+                    break
+        if intro:
+            break
+    if intro and src_path:
+        blocks.append("官方／產品文件摘錄（輔助說明上面決定次序，唔係第二份基準）：")
+        blocks.append(f"• {src_path}：{intro}")
+        blocks.append(DOC_RECORD)
+        cite = _cite_loaded(docs, tuple(files))
+        if cite:
+            blocks.append(cite)
+        return blocks, files
+    tip = tip_label(getattr(memory, "ref", "") or "main", memory.commit_sha)
+    blocks.append(
+        f"短索引：docs/USER_FUNCTIONS.md、docs/OFFICIAL_STATUS.md、README.md、現況板 @ {tip}。"
+        "格式例子同 REPLY_REFS「最新版」表都唔可以代替呢啲官方文件。"
+    )
+    return blocks, ["docs/USER_FUNCTIONS.md", "docs/OFFICIAL_STATUS.md"]
+

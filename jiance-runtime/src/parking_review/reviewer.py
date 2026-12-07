@@ -39,6 +39,7 @@ from parking_review.product_facts import (
     asks_user_functions,
     default_official_doc_answer,
     fact_sheet_answer,
+    official_rule_floor,
 )
 from parking_review.query_topics import (
     asks_align_online,
@@ -169,6 +170,12 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
     """True when a Vertex supplement should be attempted after the first line."""
     cfg = config or Config.from_env()
     if reply.ignored or reply.confirm_attempt_rejected or not (reply.text or "").strip():
+        return False
+    # 「未能準確回答」已係完整程式結論；再 enrich 只會喺 429 時加「稍後再出」，令完整答變成似未完成。
+    if "未能準確回答" in (reply.text or ""):
+        return False
+    # 短固定句（格式例子／REPLY_REFS）已附官方摘錄地板時，程式答已完整。
+    if "官方／產品文件摘錄（輔助說明上面決定次序" in (reply.text or ""):
         return False
     if event.channel_kind not in {"forum", "confirmer_thread"}:
         return False
@@ -392,6 +399,13 @@ def _query_substance(
             "REPLY_REFS.md「最新版」表只係引用目錄，唔係完整功能總表，亦唔係第二份官方基準。"
             "用家功能清單以 docs/USER_FUNCTIONS.md 為準；現況同完整度仍以 docs/OFFICIAL_STATUS.md 同現況板為準。"
         )
+    if asks_format_vs_official(event.content) or asks_reply_refs_role(event.content):
+        floor_lines, floor_files = official_rule_floor(memory, config)
+        if floor_lines:
+            lines.extend(floor_lines)
+            for path in floor_files:
+                if path not in files:
+                    files.append(path)
     item_lines = query_item_lines(memory, corpus)
     if item_lines:
         lines.extend(item_lines)
@@ -1239,6 +1253,10 @@ def _maybe_model_enrich(
             return reply
         return _enrich_confirm_ready(reply, event, memory, config)
     if (config.llm_provider or "stub").lower() != "vertex":
+        return reply
+    if "未能準確回答" in (reply.text or ""):
+        return reply
+    if "官方／產品文件摘錄（輔助說明上面決定次序" in (reply.text or ""):
         return reply
 
     original_enter = bool(reply.enter_pending)
