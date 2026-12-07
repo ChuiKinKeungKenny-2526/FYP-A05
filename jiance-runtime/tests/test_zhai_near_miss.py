@@ -39,7 +39,16 @@ from parking_review.query_topics import (
 )
 from parking_review.product_facts import asks_api_inventory
 from parking_review.required_points import asks_board_status, asks_pack_version
-from parking_review.reviewer import handle_event, needs_vertex_enrich
+from parking_review.reviewer import _handle_query, handle_event, needs_vertex_enrich
+
+def _ask_query(event, config, memory):
+    """Substance path for near-miss checks. Discord QUERY tag is retired."""
+    from parking_review.citations import apply_index_policy
+    from parking_review.reviewer import enforce_required_points
+
+    reply = _handle_query(event, memory, config)
+    return apply_index_policy(enforce_required_points(reply, event, memory), event, memory)
+
 from parking_review.usages import Usage
 
 REPO = Path(__file__).resolve().parents[2]
@@ -354,15 +363,11 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_format_rule_has_official_floor(self) -> None:
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(
+        reply = _ask_query(ForumEvent(
                 usage=Usage.QUERY,
                 content="格式例子入面嗰張功能表同 USER_FUNCTIONS 邊份先係官方？",
                 author="同學",
-            ),
-            config=cfg,
-            memory=memory,
-        )
+            ), cfg, memory)
         self.assertIn("決定次序", reply.text)
         self.assertIn("官方／產品文件摘錄", reply.text)
         self.assertIn("docs/USER_FUNCTIONS.md", reply.text)
@@ -372,17 +377,14 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_ordinary_query_defaults_to_official_docs_not_未對到(self) -> None:
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="泊車副駕係做乜嘅？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content="泊車副駕係做乜嘅？", author="同學"), cfg, memory)
         self.assertNotIn(FALLBACK, reply.text)
         self.assertIn("官方", reply.text)
 
     def test_confirm_still_rejects_before_default_docs(self) -> None:
         memory = self._local_memory()
         cfg = self._cfg()
+        # confirm_guard runs in dispatch before usage routing, including leftover QUERY.
         reply = handle_event(
             ForumEvent(usage=Usage.QUERY, content="OK 可以合 #99", author="同學"),
             config=cfg,
@@ -394,11 +396,7 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_合_PR_howto_takes_confirm_path_not_rej(self) -> None:
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="合 PR 要點做？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content="合 PR 要點做？", author="同學"), cfg, memory)
         self.assertFalse(reply.confirm_attempt_rejected)
         self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
         self.assertNotIn(DEFERRED, reply.text)
@@ -406,11 +404,7 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_邊個先可以合_takes_confirm_path(self) -> None:
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="邊個先可以合？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content="邊個先可以合？", author="同學"), cfg, memory)
         self.assertFalse(reply.confirm_attempt_rejected)
         self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
 
@@ -420,18 +414,10 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_confirm_path("高風險更新仲要等邊個？"))
         memory = self._local_memory()
         cfg = self._cfg()
-        cats = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="有邊幾類高風險？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        cats = _ask_query(ForumEvent(usage=Usage.QUERY, content="有邊幾類高風險？", author="同學"), cfg, memory)
         self.assertIn("高風險（未確認前唔入產品 main）", cats.text)
         self.assertFalse(cats.confirm_attempt_rejected)
-        who = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="高風險更新仲要等邊個？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        who = _ask_query(ForumEvent(usage=Usage.QUERY, content="高風險更新仲要等邊個？", author="同學"), cfg, memory)
         self.assertTrue(who.text.lstrip().startswith("確認路徑"), who.text[:80])
         self.assertFalse(who.confirm_attempt_rejected)
 
@@ -439,11 +425,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_confirm_path("同學可唔可以自己開官方記憶 PR？"))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="同學可唔可以自己開官方記憶 PR？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content="同學可唔可以自己開官方記憶 PR？", author="同學"), cfg, memory)
         self.assertFalse(reply.confirm_attempt_rejected)
         self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
 
@@ -454,11 +436,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         cfg = self._cfg()
         for q in ("點樣提交改動建議？", "可行性初探要點寫？"):
             with self.subTest(q=q):
-                reply = handle_event(
-                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-                    config=cfg,
-                    memory=memory,
-                )
+                reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
                 self.assertTrue(reply.text.lstrip().startswith("建議格式"), reply.text[:80])
                 self.assertFalse(reply.confirm_attempt_rejected)
 
@@ -468,11 +446,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertFalse(asks_board_status(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("文件同而家要分開睇", reply.text)
         self.assertNotIn("現況板待確認項", reply.text)
         # Still skip enrich
@@ -497,11 +471,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         local = self._cfg()
         for q, prefix in cases:
             with self.subTest(q=q):
-                reply = handle_event(
-                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-                    config=local,
-                    memory=memory,
-                )
+                reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), local, memory)
                 self.assertTrue(reply.text.lstrip().startswith(prefix), reply.text[:80])
                 self.assertFalse(
                     needs_vertex_enrich(
@@ -517,11 +487,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_confirm_path("同學可唔可以自己合官方記憶 PR？"))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="同學可唔可以自己合官方記憶 PR？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content="同學可唔可以自己合官方記憶 PR？", author="同學"), cfg, memory)
         self.assertFalse(reply.confirm_attempt_rejected)
         self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
 
@@ -530,11 +496,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_retired_tag_status(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("已唔係同學正式用法標籤", reply.text)
         self.assertIn("查詢／齋討論", reply.text)
         self.assertNotIn("用法標籤（檢測倉", reply.text)
@@ -552,23 +514,11 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_not_online_features("夜間品質審查有冇？"))
         memory = self._local_memory()
         cfg = self._cfg()
-        vac = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="空位資料點樣入？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        vac = _ask_query(ForumEvent(usage=Usage.QUERY, content="空位資料點樣入？", author="同學"), cfg, memory)
         self.assertTrue(vac.text.lstrip().startswith("空位資料路徑"), vac.text[:80])
-        api = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="而家有邊幾個 API？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        api = _ask_query(ForumEvent(usage=Usage.QUERY, content="而家有邊幾個 API？", author="同學"), cfg, memory)
         self.assertIn("端點", api.text)
-        night = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="夜間品質審查有冇？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        night = _ask_query(ForumEvent(usage=Usage.QUERY, content="夜間品質審查有冇？", author="同學"), cfg, memory)
         self.assertIn("未有運行", night.text)
         self.assertFalse(
             needs_vertex_enrich(
@@ -586,11 +536,7 @@ class ZhaiNearMissTests(unittest.TestCase):
             ("官方記憶係咪可以放 Firestore？", "官方記憶只住喺檢測倉 Git"),
         ):
             with self.subTest(q=q):
-                reply = handle_event(
-                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-                    config=cfg,
-                    memory=memory,
-                )
+                reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
                 self.assertTrue(reply.text.lstrip().startswith(prefix), reply.text[:80])
                 self.assertFalse(
                     needs_vertex_enrich(
@@ -611,11 +557,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         cfg = self._cfg()
         for text in ("收到", "好的", "謝謝"):
             with self.subTest(reply=text):
-                reply = handle_event(
-                    ForumEvent(usage=Usage.QUERY, content=text, author="同學"),
-                    config=cfg,
-                    memory=memory,
-                )
+                reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=text, author="同學"), cfg, memory)
                 self.assertFalse(reply.confirm_attempt_rejected)
                 self.assertIn("有具體問題再問就得", reply.text)
                 self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
@@ -623,48 +565,32 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_follow_up_routes_on_current_message_not_history(self) -> None:
         memory = self._local_memory()
         cfg = self._cfg()
-        first = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="而家 App 有哪些使用者功能？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        first = _ask_query(ForumEvent(usage=Usage.QUERY, content="而家 App 有哪些使用者功能？", author="同學"), cfg, memory)
         hist = [
             ThreadMessage(author="同學", content="而家 App 有哪些使用者功能？", is_bot=False),
             ThreadMessage(author="bot", content=first.text[:400], is_bot=True),
         ]
-        risk = handle_event(
-            ForumEvent(
+        risk = _ask_query(ForumEvent(
                 usage=Usage.QUERY,
                 content="咁高風險有邊幾類？",
                 author="同學",
                 thread_history=hist,
-            ),
-            config=cfg,
-            memory=memory,
-        )
+            ), cfg, memory)
         self.assertIn("高風險（未確認前唔入產品 main）", risk.text)
         self.assertNotIn("使用者功能（官方文件摘錄）", risk.text)
-        path = handle_event(
-            ForumEvent(
+        path = _ask_query(ForumEvent(
                 usage=Usage.QUERY,
                 content="咁可唔可以合？",
                 author="同學",
                 thread_history=hist,
-            ),
-            config=cfg,
-            memory=memory,
-        )
+            ), cfg, memory)
         self.assertTrue(path.text.lstrip().startswith("確認路徑"), path.text[:80])
-        ack = handle_event(
-            ForumEvent(
+        ack = _ask_query(ForumEvent(
                 usage=Usage.QUERY,
                 content="收到",
                 author="同學",
                 thread_history=hist,
-            ),
-            config=cfg,
-            memory=memory,
-        )
+            ), cfg, memory)
         self.assertIn("有具體問題再問就得", ack.text)
         self.assertNotIn("使用者功能（官方文件摘錄）", ack.text)
 
@@ -674,11 +600,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_bot_limits(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("第一線唔可以確認", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
         self.assertFalse(
@@ -694,11 +616,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_uncertain_reply_policy(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("未能準確回答", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
 
@@ -708,11 +626,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertFalse(asks_board_status(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("唔等於已拍板", reply.text)
         self.assertNotIn("現況板待確認項：", reply.text)
 
@@ -722,26 +636,18 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(is_check_link_offering(offering))
         memory = self._local_memory()
         cfg = self._cfg()
-        first = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="CI 失敗點解？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        first = _ask_query(ForumEvent(usage=Usage.QUERY, content="CI 失敗點解？", author="同學"), cfg, memory)
         hist = [
             ThreadMessage(author="同學", content="CI 失敗點解？", is_bot=False),
             ThreadMessage(author="bot", content=first.text[:300], is_bot=True),
         ]
-        follow = handle_event(
-            ForumEvent(
+        follow = _ask_query(ForumEvent(
                 usage=Usage.QUERY,
                 content=offering,
                 author="同學",
                 thread_history=hist,
                 ci_url=url,
-            ),
-            config=cfg,
-            memory=memory,
-        )
+            ), cfg, memory)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", follow.text)
         self.assertTrue(
             ("產品 CI" in follow.text) or ("下一步" in follow.text) or ("檢查" in follow.text),
@@ -754,11 +660,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_open_forum_post(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("揀一個用法標籤", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
 
@@ -767,11 +669,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_where_product_review(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("GitHub 留言", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
 
@@ -780,11 +678,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_pack_stamp_howto(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("日期戳寫入已上線", reply.text)
         self.assertNotIn("而家精煉包係 PACK-v1.5", reply.text.split("日期戳")[0] if False else "")
         # version-only line should not be the whole answer
@@ -795,18 +689,10 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_format_vs_official("可唔可以另開一份格式總表當官方？"))
         memory = self._local_memory()
         cfg = self._cfg()
-        loc = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="官方記憶而家放邊？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        loc = _ask_query(ForumEvent(usage=Usage.QUERY, content="官方記憶而家放邊？", author="同學"), cfg, memory)
         self.assertIn("官方記憶只喺檢測倉 Git", loc.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", loc.text)
-        fmt = handle_event(
-            ForumEvent(usage=Usage.QUERY, content="可唔可以另開一份格式總表當官方？", author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        fmt = _ask_query(ForumEvent(usage=Usage.QUERY, content="可唔可以另開一份格式總表當官方？", author="同學"), cfg, memory)
         self.assertIn("唔好另開格式總表", fmt.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", fmt.text)
 
@@ -823,11 +709,7 @@ class ZhaiNearMissTests(unittest.TestCase):
                 self.assertTrue(asks_status_writer_howto(q), q)
                 self.assertTrue(asks_confirm_path(q), q)
                 self.assertFalse(asks_board_status(q), q)
-                reply = handle_event(
-                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-                    config=cfg,
-                    memory=memory,
-                )
+                reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
                 self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:100])
                 self.assertNotIn("現況板待確認項", reply.text)
                 self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
@@ -838,11 +720,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_board_status(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("現況板待確認項", reply.text)
 
     def test_confirm_button_not_product_api_dump(self) -> None:
@@ -851,11 +729,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(asks_confirm_path(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:100])
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
         self.assertNotIn("recommend-and-route", reply.text)
@@ -866,11 +740,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertFalse(asks_pack_version(q))
         memory = self._local_memory()
         cfg = self._cfg()
-        reply = handle_event(
-            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
-            config=cfg,
-            memory=memory,
-        )
+        reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
         self.assertIn("唔會自動升 pack_version", reply.text)
         self.assertFalse(reply.text.lstrip().startswith("而家精煉包係 "))
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)

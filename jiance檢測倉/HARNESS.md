@@ -66,9 +66,9 @@
 
 ### 3B. 真正產品 PR 用 GitHub 留言（已經上線）
 
-真正產品 PR（唔係齋討論）：審查主場係 **GitHub 留言**；Discord 只用嚟討論。Discord 打「確認」、貼反應、或喺討論講一句同意：只係討論，**唔係**官方記憶確認，亦**唔係**產品合併。論壇「官方討論」有三個用法標籤：查詢／齋討論、可行性初探、提交改動建議。開帖要揀其中一個。第一線仍然可以回覆已有討論。
+真正產品 PR（唔係齋討論）：審查主場係 **GitHub 留言**；Discord 只用嚟討論。Discord 打「確認」、貼反應、或喺討論講一句同意：只係討論，**唔係**官方記憶確認，亦**唔係**產品合併。論壇「官方討論」而家有兩個正式用法標籤：可行性初探、提交改動建議。開帖要揀其中一個。「查詢／齋討論」呢個用法已經退役；官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。第一線仍然可以回覆已有討論。
 
-**檢查失敗留言（已經上線）：** 產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑。只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時，喺嗰張產品 pull request 留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。問某次檢查點解失敗，喺「查詢／齋討論」貼上完整 GitHub Actions run URL，或者完整 pull request URL。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。
+**檢查失敗留言（已經上線）：** 產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑。只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時，喺嗰張產品 pull request 留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。
 
 **尚未上線、唔好寫成已經運行：** 自動 @、夜間品質審查、第一線重調。
 
@@ -179,7 +179,7 @@ Settings 核取方塊「Require branches to be up to date before merging」已�
 - GitHub 因為分支未更新而擋住合併時，唔好另開一張新 pull request。要喺**同一張** pull request 更新分支。
 - 如果冇文字衝突，更新通常會自動併入最新 `main`，然後 CI 再跑。CI 通過仍然唔會自動合併。公開倉庫設定 `allow_auto_merge` 係 false（2026-12-01 讀倉庫物件）。
 - 如果有文字衝突，同學自己解決，再等 CI，然後先撳 Merge。
-- 呢個係 GitHub 合併保護，唔係 CI 測試失敗。有人喺「查詢／齋討論」問到檢查係綠、但 pull request 合併唔到，而且原因係分支未跟上 `main`，就要解釋呢條路徑：喺同一張 pull request 更新分支。
+- 呢個係 GitHub 合併保護，唔係 CI 測試失敗。有人問到檢查係綠、但 pull request 合併唔到，而且原因係分支未跟上 `main`，就要解釋呢條路徑：喺同一張 pull request 更新分支。
 - 呢個設定唔守護官方 apply。`apply.yml` 自己喺開始、切流量之前、同開記錄 pull request 之前，檢查 checkout 係咪同時係 `github.sha` 同 `origin/main` 嘅尖端。見 [`MASTER_DESIGN.md`](MASTER_DESIGN.md) 第 9 節。
 
 官方記憶唯一 Git 來源係產品倉資料夾 `jiance檢測倉/`。見 DEC-001。指定確認人自己改檔同開自己嘅 pull request。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）或「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 pull request，或一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。精煉包日期戳寫入已上線。第一版只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期；日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 `pack_version`；唔改硬規則、`required_files` 或其他精煉包正文。機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；指定確認人合併之後先至算寫入。機械人仍然拒絕推 `main`、拒絕合併。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。硬規則仍然唔可以由機械人寫。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。「合 PR #N」仍然只可以由指定確認人使用，包括呢啲 PR。助手或第一線唔可以自行確認。同學唔可以開只改 `jiance檢測倉/` 嘅官方記憶 PR。

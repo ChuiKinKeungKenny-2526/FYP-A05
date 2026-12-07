@@ -173,9 +173,9 @@ Discord 打「合 PR #N」、「確認」、「呢個就係確認版」、OK 或
 3. 第一輪高風險檢查 OK（實際改動檔；第一道普通合併阻擋）
 4. AI 解釋（只可以喺高風險已過之後；簡單可以短 OK）
 
-之後先至可以合併。產品 `main` 合併掣而家強制 `ci`、`high-risk` 同 `ai-explain`。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。論壇「官方討論」有三個用法標籤：查詢／齋討論、可行性初探、提交改動建議。開帖要揀其中一個。
+之後先至可以合併。產品 `main` 合併掣而家強制 `ci`、`high-risk` 同 `ai-explain`。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。論壇「官方討論」而家有兩個正式用法標籤：可行性初探、提交改動建議。開帖要揀其中一個。「查詢／齋討論」呢個用法已經退役；官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。
 
-必需要求檢查名剛好係 `ci` 失敗時，產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑，喺嗰張產品 pull request 留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。問某次檢查點解失敗，喺「查詢／齋討論」貼上完整 GitHub Actions run URL，或者完整 pull request URL。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。
+必需要求檢查名剛好係 `ci` 失敗時，產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑，喺嗰張產品 pull request 留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。
 
 ## 官方 apply v2
 

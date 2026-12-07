@@ -10,8 +10,14 @@ from parking_review.interim_guidance import HEADER
 from parking_review.models import ForumEvent, OfficialMemory
 from parking_review.query_topics import quote_latest_section
 from parking_review.reply_refs import latest_section_body, parse_latest_table, resolve_latest_ref
-from parking_review.reviewer import handle_event
+from parking_review.citations import apply_index_policy
+from parking_review.reviewer import _handle_query, enforce_required_points, handle_event
 from parking_review.usages import Usage
+
+
+def _ask_query(event, config=None, memory=None):
+    reply = _handle_query(event, memory, config)
+    return apply_index_policy(enforce_required_points(reply, event, memory), event, memory)
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -96,7 +102,7 @@ class LatestRefTests(unittest.TestCase):
         cfg = Config(memory_source="local", llm_provider="stub")
 
         def ask(content: str):
-            return handle_event(
+            return _ask_query(
                 ForumEvent(usage=Usage.QUERY, content=content, author="同學"),
                 config=cfg,
                 memory=memory,
