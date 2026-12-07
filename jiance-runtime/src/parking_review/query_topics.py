@@ -163,6 +163,8 @@ def asks_confirm_path(text: str) -> bool:
             "要點樣先算",
             "點樣先算確認",
             "點先算正式確認",
+            "確認路徑",
+            "確認路徑 v",
         )
     ):
         return True
