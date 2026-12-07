@@ -49,6 +49,23 @@ class ZhaiNearMissTests(unittest.TestCase):
         self.assertTrue(is_text_confirm_attempt(text))
         self.assertTrue(is_commandish_confirm(text))
 
+    def test_合咗先_with_trailing_continue_fails_closed(self) -> None:
+        for text in (
+            "合咗先再繼續。",
+            "合咗先，再繼續",
+            "合了先再繼續",
+            "合89，再繼續",
+            "合 #90 再繼續",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(is_text_confirm_attempt(text), text)
+                self.assertTrue(is_commandish_confirm(text), text)
+
+    def test_process_sentence_with_合咗先_mid_not_commandish(self) -> None:
+        text = "確認人合咗先至可以入產品 main。"
+        self.assertFalse(is_commandish_confirm(text), text)
+        self.assertFalse(is_short_confirm_only(text), text)
+
     def test_align_mixed_doc_triggers_split(self) -> None:
         self.assertTrue(
             asks_align_online(
@@ -101,6 +118,28 @@ class ZhaiNearMissTests(unittest.TestCase):
             product_ref="main",
             jiance_ref="main",
         )
+
+    def test_align_split_skips_vertex_enrich(self) -> None:
+        reply = Reply(
+            text=(
+                "ALIGN／狀態欄寫入：已拍板文件（確認路徑／DEC-022）寫「狀態欄寫入已上線」；"
+                "而家呢個行程環境嘅 STATUS_ALIGN_POLLER_ENABLED 係「未設／關閉（預設關）」。"
+                "唔好把文件句直接講成而家服務一定開住；現況板 ALIGN 節列出嘅係「代碼已入、記憶未確認」項。"
+            ),
+            citation=Citation(pack_version="PACK-test", commit_sha="x"),
+        )
+        cfg = Config(llm_provider="vertex")
+        event = ForumEvent(usage=Usage.QUERY, content="ALIGN 狀態欄寫入係咪已經上線？", author="同學")
+        self.assertFalse(needs_vertex_enrich(reply, event, cfg))
+
+    def test_howto_line_skips_vertex_enrich(self) -> None:
+        reply = Reply(
+            text="產品點樣實作，請直接睇產品倉官方文件，唔好用舊對話改寫產品基線。",
+            citation=Citation(pack_version="PACK-test", commit_sha="x"),
+        )
+        cfg = Config(llm_provider="vertex")
+        event = ForumEvent(usage=Usage.QUERY, content="點樣實作語音提示？", author="同學")
+        self.assertFalse(needs_vertex_enrich(reply, event, cfg))
 
     def test_rule_floor_answers_skip_vertex_enrich(self) -> None:
         reply = Reply(
