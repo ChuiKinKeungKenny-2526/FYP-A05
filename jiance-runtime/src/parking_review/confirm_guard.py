@@ -23,8 +23,17 @@ CONFIRM_TEMP_GATE = (
 # Shape (line-start):  [stance / soft particle]*  ACTION  [trail]*
 # Recognize the shape; do not enumerate every full phrase classmates may paste.
 
-# Stance / soft-particle class (leading). Punctuation allowed between tokens.
-_STANCE_TOK = r"(?:好|OK|ok|Okay|okay|嗯|喔|嘅|呀|啊|喇|啦|那就|咁|就)"
+# Stance / soft-particle / short-ack class (leading). Punctuation allowed between tokens.
+# Soft bits (的／耶／喔／嘅…) are tokens of the same class, not full-phrase entries.
+# Short acks (收到／行／係／YES) stand where 好／嗯／OK would.
+_STANCE_TOK = (
+    r"(?:"
+    r"好|OK|ok|Okay|okay|YES|Yes|yes|"
+    r"嗯|喔|嘅|呀|啊|喇|啦|的|耶|"
+    r"那就|咁|就|"
+    r"收到|行|係"
+    r")"
+)
 _GAP = r"[\s,，、。.!！:：]*"
 _LEAD = rf"(?:{_STANCE_TOK}{_GAP})*"
 
@@ -45,6 +54,7 @@ _ACTION = (
     r"合(?:啦|喇|咗|了|先)|"
     r"lgtm\b|"
     r"merge\b|"
+    r"ship\s*it\b|"
     # 批准／准許／通過 要有合併或粒子，避免單字討論誤中（單字由 _SHORT 處理）
     r"(?:批准|准許|通過)(?:合併|先|啦|喇|咗|了)|"
     r"(?:同意|贊成)合併|"
@@ -52,7 +62,9 @@ _ACTION = (
     r"入\s*main\s*先|"
     # 合併＋粒子（唔要裸「合併兩個模式」）
     r"合併(?:先|啦|喇|咗|了)|"
-    r"就當(?:已)?確認|"
+    # 就當／當作 + 確認／拍板（唔要「當確認路徑」）
+    r"就當(?:已)?(?:確認|拍板)|"
+    r"當作已確認|"
     r"當已確認|"
     r"當確認(?=啦|喇|先|咗|了)|"
     r"當已拍板"
