@@ -18,8 +18,11 @@ from parking_review.query_topics import (
     asks_align_online,
     asks_confirm_path,
     asks_format_vs_official,
+    asks_high_risk_list,
     asks_reply_refs_role,
+    asks_suggestion_format,
 )
+from parking_review.required_points import asks_board_status
 from parking_review.reviewer import handle_event, needs_vertex_enrich
 from parking_review.usages import Usage
 
@@ -394,6 +397,105 @@ class ZhaiNearMissTests(unittest.TestCase):
         )
         self.assertFalse(reply.confirm_attempt_rejected)
         self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
+
+    def test_high_risk_categories_and_who_waits(self) -> None:
+        self.assertTrue(asks_high_risk_list("有邊幾類高風險？"))
+        self.assertFalse(asks_high_risk_list("高風險更新仲要等邊個？"))
+        self.assertTrue(asks_confirm_path("高風險更新仲要等邊個？"))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        cats = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="有邊幾類高風險？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("高風險（未確認前唔入產品 main）", cats.text)
+        self.assertFalse(cats.confirm_attempt_rejected)
+        who = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="高風險更新仲要等邊個？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertTrue(who.text.lstrip().startswith("確認路徑"), who.text[:80])
+        self.assertFalse(who.confirm_attempt_rejected)
+
+    def test_自己開_official_memory_pr_takes_confirm_path(self) -> None:
+        self.assertTrue(asks_confirm_path("同學可唔可以自己開官方記憶 PR？"))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="同學可唔可以自己開官方記憶 PR？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertFalse(reply.confirm_attempt_rejected)
+        self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:80])
+
+    def test_suggestion_and_feasibility_howto_routing(self) -> None:
+        self.assertTrue(asks_suggestion_format("點樣提交改動建議？"))
+        self.assertTrue(asks_suggestion_format("可行性初探要點寫？"))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        for q in ("點樣提交改動建議？", "可行性初探要點寫？"):
+            with self.subTest(q=q):
+                reply = handle_event(
+                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+                    config=cfg,
+                    memory=memory,
+                )
+                self.assertTrue(reply.text.lstrip().startswith("建議格式"), reply.text[:80])
+                self.assertFalse(reply.confirm_attempt_rejected)
+
+    def test_align_online_does_not_dump_empty_board(self) -> None:
+        q = "ALIGN 狀態欄寫入係咪已經上線？"
+        self.assertTrue(asks_align_online(q))
+        self.assertFalse(asks_board_status(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("唔好把文件句直接講成而家服務一定開住", reply.text)
+        self.assertNotIn("現況板待確認項", reply.text)
+        # Still skip enrich
+        self.assertFalse(
+            needs_vertex_enrich(
+                reply,
+                ForumEvent(usage=Usage.QUERY, content=q, author="同學", channel_kind="forum"),
+                Config(llm_provider="vertex"),
+            )
+        )
+
+    def test_settled_short_shells_skip_vertex_enrich(self) -> None:
+        cfg = Config(llm_provider="vertex")
+        cases = [
+            ("有邊幾類高風險？", "高風險（未確認前唔入產品 main）"),
+            ("會唔會自動 apply？", "唔會自動改。"),
+            ("機械人可唔可以確認官方記憶？", "唔可以。第一線"),
+            ("而家精煉包係邊個？", "而家精煉包係 "),
+            ("點樣提交改動建議？", "建議格式"),
+        ]
+        memory = self._local_memory()
+        local = self._cfg()
+        for q, prefix in cases:
+            with self.subTest(q=q):
+                reply = handle_event(
+                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+                    config=local,
+                    memory=memory,
+                )
+                self.assertTrue(reply.text.lstrip().startswith(prefix), reply.text[:80])
+                self.assertFalse(
+                    needs_vertex_enrich(
+                        reply,
+                        ForumEvent(usage=Usage.QUERY, content=q, author="同學", channel_kind="forum"),
+                        cfg,
+                    ),
+                    q,
+                )
+
 
 
 if __name__ == "__main__":

@@ -42,10 +42,29 @@ _DISCORD_RE = re.compile(
 
 def asks_board_status(text: str) -> bool:
     blob = text or ""
-    return any(
-        k in blob
-        for k in ("待確認", "現況板", "ALIGN", "Demo 暫用", "有冇待確認", "隊列")
+    if any(k in blob for k in ("待確認", "現況板", "Demo 暫用", "有冇待確認", "隊列")):
+        return True
+    if "ALIGN" not in blob:
+        return False
+    # ALIGN 上線／poller／文件vs而家 問句由 asks_align_online 處理，唔好當現況板庫存題再 dump。
+    online_keys = (
+        "係咪已經上線",
+        "係咪上線",
+        "有冇開",
+        "有沒有開",
+        "已經上線",
+        "已上線",
+        "而家係咪",
+        "poller",
+        "邊句先啱",
+        "有冇分別",
+        "文件寫法",
+        "STATUS_ALIGN",
+        "狀態欄寫入",
     )
+    if any(k in blob for k in online_keys):
+        return False
+    return True
 
 
 def asks_pack_version(text: str) -> bool:

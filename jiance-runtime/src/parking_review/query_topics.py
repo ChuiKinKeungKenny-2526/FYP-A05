@@ -181,7 +181,7 @@ def asks_confirm_path(text: str) -> bool:
         return True
     if re.search(r"可[唔不]可以合\s*(PR|呢張|官方記憶)", blob, re.I):
         return True
-    if re.search(r"可[唔不]可以開(?:一張)?(?:官方記憶|記憶)\s*PR", blob, re.I):
+    if re.search(r"可[唔不]可以(?:自己)?開(?:一張)?(?:官方記憶|記憶)\s*PR", blob, re.I):
         return True
     # Howto / who / 手續 about confirm-merge (broader than 可唔可以＋合).
     # Keep product discussion「可唔可以合埋／合理」out via earlier exclusions + 合埋 guard.
@@ -196,7 +196,9 @@ def asks_confirm_path(text: str) -> bool:
         r"要點(?:做|樣)?\s*合\s*PR|"
         r"點樣合\s*PR|"
         r"點樣先算(?:正式)?確認|"
-        r"邊個.*(?:確認|合併)"
+        r"邊個.*(?:確認|合併)|"
+        r"高風險(?:更新)?.*(?:等邊個|邊個確認|要等邊)|"
+        r"(?:等邊個|邊個確認).*(?:高風險)"
         r")",
         blob,
         re.I,
@@ -230,13 +232,19 @@ def asks_suggestion_format(text: str) -> bool:
             "建議點寫",
             "點樣寫建議",
             "點樣交建議",
+            "點樣提交改動建議",
+            "點樣提交建議",
+            "提交改動建議",
             "提交建議要寫",
             "改動建議要寫",
+            "改動建議點寫",
             "建議兩個來源",
+            "可行性初探要點寫",
+            "可行性初探點寫",
         )
     ):
         return True
-    return "建議" in blob and any(k in blob for k in ("格式", "要寫邊", "點寫", "欄位"))
+    return "建議" in blob and any(k in blob for k in ("格式", "要寫邊", "點寫", "欄位", "點樣提交", "提交"))
 
 
 def asks_interim_limits(text: str) -> bool:
@@ -288,7 +296,10 @@ def asks_bot_limits(text: str) -> bool:
     blob = text or ""
     if "寫入產品雲" in blob or "寫入產品雲端" in blob:
         return True
-    if ("審查機械人" in blob or "第一線" in blob) and "確認" in blob:
+    if ("審查機械人" in blob or "第一線" in blob or "機械人" in blob) and "確認" in blob:
+        # 「指定確認人…算唔算正式確認」is confirm-path, not bot-limits.
+        if any(k in blob for k in ("算唔算正式確認", "點樣先算", "確認路徑", "打「確認」算唔算")):
+            return False
         return True
     return "可唔可以確認官方記憶" in blob
 
@@ -297,8 +308,27 @@ def asks_high_risk_list(text: str) -> bool:
     blob = text or ""
     if "高風險" not in blob:
         return False
-    if any(k in blob for k in ("包括", "邊啲", "清單", "未確認前唔入", "高風險係", "高風險有咩", "高風險有邊")):
+    if any(
+        k in blob
+        for k in (
+            "包括",
+            "邊啲",
+            "邊幾類",
+            "有邊類",
+            "清單",
+            "未確認前唔入",
+            "高風險係",
+            "高風險有咩",
+            "高風險有邊",
+            "有邊幾類",
+            "有幾類",
+            "邊幾種",
+        )
+    ):
         return True
+    # 「高風險更新仲要等邊個」係確認路徑／等人題，唔係類別清單。
+    if re.search(r"(?:等邊個|邊個確認|要等邊)", blob):
+        return False
     short = blob.strip().rstrip("？?。!！")
     return short in {"高風險", "高風險係", "高風險呢"}
 
