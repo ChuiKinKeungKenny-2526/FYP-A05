@@ -256,16 +256,20 @@ def run_fact_reply_checks() -> list[str]:
 
     functions = ask("List all Current functions of the app (user)")
     check(
-        "英文功能清單：用家能力為主，句子完整，唔好退路",
+        "英文功能清單：用家短文摘錄，一個依據，唔好退路",
         (
             fallback not in functions.text
-            and "TripRuntime" in functions.text
+            and "行程狀態" in functions.text
+            and "行車狀態" not in functions.text
+            and "基本定位" not in functions.text
             and ("模式" in functions.text or "正常" in functions.text)
             and "POST /v1/" not in functions.text
             and "元件齊、路徑打通" not in functions.text
-            and cells_intact(functions.text)
-            and "README.md" in functions.text
-            and "docs/UNIFIED_BASELINE.md" in functions.text
+            and "docs/USER_FUNCTIONS.md" in functions.text
+            and functions.text.count("依據：") == 1
+            and "PACK.md @" not in functions.text
+            and "現況板" not in functions.text
+            and "docs/UNIFIED_BASELINE.md" not in functions.text
             and "main 尖" in functions.text
             and (not sha or sha[:8] in functions.text)
             and "第二份官方基線" in functions.text
@@ -296,8 +300,9 @@ def run_fact_reply_checks() -> list[str]:
             and "X-Load-Balancer-Client-IP" in api.text
             and "呢啲係文件紀錄，唔係今次核實嘅即時現況" in api.text
             and "README.md" in api.text
-            and "docs/UNIFIED_BASELINE.md" in api.text
             and "docs/OFFICIAL_STATUS.md" in api.text
+            and "docs/UNIFIED_BASELINE.md" not in api.text
+            and api.text.count("依據：") == 1
             and "github.com" not in body(api.text)
         ),
         api.text[:240],
@@ -362,7 +367,9 @@ def run_fact_reply_checks() -> list[str]:
             and "check_memory_schema" in confirm.text
             and "合 PR #N" in confirm.text
             and "永唔用「合」" in confirm.text
-            and "自己喺 GitHub 合併" not in confirm.text
+            and "自己喺 GitHub 合併" in confirm.text
+            and "唔可以自己開只改" in confirm.text
+            and "未能準確回答" not in confirm.text
             and "同學唔可以開官方記憶" not in confirm.text
             and "對評估助手" not in confirm.text
             and "未經今次核實" not in confirm.text
@@ -394,7 +401,12 @@ def run_fact_reply_checks() -> list[str]:
         howto.text[:200],
     )
 
-    prompt = _forum_enrich_user_prompt(functions, ForumEvent(usage=Usage.QUERY, content="List all Current functions of the app (user)"), memory)
+    prompt = _forum_enrich_user_prompt(
+        functions,
+        ForumEvent(usage=Usage.QUERY, content="List all Current functions of the app (user)"),
+        memory,
+        cfg,
+    )
     prompt_src = inspect.getsource(_forum_enrich_user_prompt)
     data_at = prompt.find("官方文件摘錄")
     sample_at = prompt.find("格式例子")
@@ -419,6 +431,11 @@ def run_fact_reply_checks() -> list[str]:
             and "POST /v1/example" in prompt
             and "甲項" in prompt
             and "List all Current functions" in prompt[ask_at:]
+            and "docs/USER_FUNCTIONS.md" in prompt
+            and "Flutter 負責畫面同行程狀態" in prompt
+            and "（當時狀態，唔係而家事實）" in prompt
+            and "唔好再抄一張表" in prompt
+            and "===== 檢測倉 jiance檢測倉/REPLY_REFS.md =====" in prompt
         ),
         prompt[sample_at:sample_at + 120],
     )

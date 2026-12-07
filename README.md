@@ -6,7 +6,7 @@ cloud infrastructure plus FastAPI backend.
 - App: Flutter UI and Android native services. See the App section below.
 - Cloud / API: Terraform and the FastAPI service in [`server/`](./server/). See the Cloud section below.
 
-呢個統一版本嘅起點說明，同有意保留嘅已知差距，見 [`docs/UNIFIED_BASELINE.md`](docs/UNIFIED_BASELINE.md)。官方現況同完整度見 [`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md)。官方 apply 後備同密鑰還原見 [`docs/OFFICIAL_HANDOFF.md`](docs/OFFICIAL_HANDOFF.md)。舊分支 `完整app` 同 `feature/scheduler` 只作歷史參考。
+呢個統一版本嘅起點說明，同有意保留嘅已知差距，見 [`docs/UNIFIED_BASELINE.md`](docs/UNIFIED_BASELINE.md)。官方現況同完整度見 [`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md)。而家用家見到同用到嘅功能，見 [`docs/USER_FUNCTIONS.md`](docs/USER_FUNCTIONS.md)。官方 apply 後備同密鑰還原見 [`docs/OFFICIAL_HANDOFF.md`](docs/OFFICIAL_HANDOFF.md)。舊分支 `完整app` 同 `feature/scheduler` 只作歷史參考。
 
 ---
 
@@ -72,6 +72,7 @@ debug APK：`flutter build apk --debug`。覆蓋安裝用 `adb install -r`，唔
 
 ## 文件
 
+- 用家功能：`docs/USER_FUNCTIONS.md`
 - 短交接：`docs/HANDOFF_SHORT.md`
 - 真模式交接：`docs/REAL_MODE_HANDOFF.md`
 - 程式地圖：`docs/CODE_MAP.md`

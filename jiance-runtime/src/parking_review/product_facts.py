@@ -527,43 +527,55 @@ def fact_sheet_answer(
     if not (want_user or want_api or want_usage or want_built):
         return [], []
 
+    wanted: list[str] = []
+    if want_user:
+        wanted.append("docs/USER_FUNCTIONS.md")
+    if want_api or want_built:
+        wanted.extend(PRODUCT_DOC_FILES)
     docs = ProductDocSnapshot()
-    if want_user or want_api or want_built:
-        docs = load_product_snapshot(config or Config.from_env(), PRODUCT_DOC_FILES)
+    if wanted:
+        docs = load_product_snapshot(
+            config or Config.from_env(), tuple(dict.fromkeys(wanted))
+        )
 
     blocks: list[str] = [DISCLAIMER]
     files: list[str] = []
     memory_tip = tip_label(getattr(memory, "ref", "") or "main", memory.commit_sha)
 
     if want_user:
-        rows = _user_rows(docs)
-        if rows:
-            blocks.append("使用者功能（文件摘錄）：")
-            blocks.extend(_table(rows))
+        article = (docs.files.get("docs/USER_FUNCTIONS.md") or "").strip()
+        if article:
+            blocks.append("使用者功能（官方文件摘錄）：")
+            blocks.append(article)
+            cite = _cite_loaded(docs, ("docs/USER_FUNCTIONS.md",))
+            if cite:
+                blocks.append(cite)
+            files.append("docs/USER_FUNCTIONS.md")
         else:
-            blocks.append(_missing_product_line())
-        cite = _cite_loaded(
-            docs, ("README.md", "docs/UNIFIED_BASELINE.md", "docs/OFFICIAL_STATUS.md")
-        )
-        if cite:
-            blocks.append(cite)
-        for path in ("README.md", "docs/UNIFIED_BASELINE.md", "docs/OFFICIAL_STATUS.md"):
-            if path not in files:
-                files.append(path)
+            blocks.append(
+                "未能準確回答。今次未讀到 docs/USER_FUNCTIONS.md，所以未摘使用者功能。唔好估。"
+            )
 
     if want_api:
         routes = _api_routes(docs.files.get("README.md") or "")
+        cited_api: list[str] = []
         if routes:
             blocks.append(f"產品倉 README.md「Backend API」寫低 {len(routes)} 個端點：")
             blocks.extend(_table([("README.md", route) for route in routes]))
-            blocks.extend(_plan_gap_lines(docs.files.get("docs/OFFICIAL_STATUS.md") or ""))
+            cited_api.append("README.md")
+            status_text = docs.files.get("docs/OFFICIAL_STATUS.md") or ""
+            gap = _plan_gap_lines(status_text)
+            blocks.extend(gap)
+            if any("crowd-report" in line or "眾包" in line for line in gap):
+                cited_api.append("docs/OFFICIAL_STATUS.md")
         else:
             blocks.append("今次讀到嘅 README.md 未見 /v1/ 端點清單。唔好當成檢測倉冇清單。")
-        cite = _cite_loaded(docs, ("README.md", "docs/UNIFIED_BASELINE.md", "docs/OFFICIAL_STATUS.md"))
+        cite = _cite_loaded(docs, tuple(cited_api))
         if cite:
             blocks.append(cite)
-        if "README.md" not in files:
-            files.append("README.md")
+        for path in cited_api:
+            if path not in files:
+                files.append(path)
 
     if want_usage:
         rows = _usage_rows(memory)
@@ -584,12 +596,18 @@ def fact_sheet_answer(
             blocks.append(DOC_RECORD)
         else:
             blocks.append(_missing_product_line())
-        blocks.append(f"依據：現況板 @ {memory_tip}。")
-        cite = _cite_loaded(docs, ("docs/OFFICIAL_STATUS.md",))
-        if cite:
-            blocks.append(cite)
-        for path in ("CURRENT_STATUS.md", "docs/OFFICIAL_STATUS.md"):
-            if path not in files:
-                files.append(path)
+        basis = [f"現況板 @ {memory_tip}"]
+        status_points = _points(docs.files.get("docs/OFFICIAL_STATUS.md") or "", "未整好", limit=12)
+        row_text = "\n".join(point for _kind, point in rows)
+        status_used = any(point in row_text for point in status_points)
+        if status_used:
+            basis.append(
+                f"docs/OFFICIAL_STATUS.md @ {tip_label(docs.ref, docs.commit_sha)}"
+            )
+        blocks.append("依據：" + "；".join(basis) + "。")
+        if "CURRENT_STATUS.md" not in files:
+            files.append("CURRENT_STATUS.md")
+        if status_used and "docs/OFFICIAL_STATUS.md" not in files:
+            files.append("docs/OFFICIAL_STATUS.md")
 
     return blocks, files

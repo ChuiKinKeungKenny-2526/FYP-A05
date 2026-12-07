@@ -26,7 +26,16 @@ from parking_review.config import Config, PRODUCT_CLOUD_PROJECT
 from parking_review.llm import get_llm, is_resource_exhausted
 from parking_review.prompts import FORMAT_EXAMPLES, SYSTEM_RULES
 from parking_review.excerpts import board_status_lines, find_file_hits, find_items, item_blurb
-from parking_review.product_facts import fact_sheet_answer
+from parking_review.official_pack import (
+    FUTURE_MARKERS,
+    classify_answer_limit,
+    guard_model_supplement,
+    limit_reply,
+    load_model_product_docs,
+    official_search_blob,
+    render_model_official_pack,
+)
+from parking_review.product_facts import asks_user_functions, fact_sheet_answer
 from parking_review.query_topics import (
     enrich_official_excerpts,
     official_rule_answers,
@@ -114,6 +123,7 @@ def _cite(
     refs: list[str] | None = None,
     pr_url: str = "",
     ci_url: str = "",
+    single_basis: bool = False,
 ) -> Citation:
     return make_citation(
         memory,
@@ -123,6 +133,7 @@ def _cite(
         refs=refs,
         pr_url=pr_url,
         ci_url=ci_url,
+        single_basis=single_basis,
     )
 
 
@@ -338,8 +349,11 @@ def _query_substance(
     *,
     fallback: bool,
     config: Config | None = None,
-) -> tuple[list[str], list[str], list[str], list[str]]:
-    """Official-rule and named-item lines for a 查詢. Does not invent live inventory."""
+) -> tuple[list[str], list[str], list[str], list[str], bool]:
+    """Official-rule and named-item lines for a 查詢. Does not invent live inventory.
+
+    The last flag is single_basis: one 依據, and no PACK.md / 現況板 footer.
+    """
     corpus = discussion_corpus(event)
     items = find_items(memory, corpus)
     files = find_file_hits(memory, corpus)
@@ -360,17 +374,33 @@ def _query_substance(
             if path not in files:
                 files.append(path)
     fact_lines, fact_files = fact_sheet_answer(memory, corpus, config)
+    fact_only = (
+        bool(fact_lines)
+        and not rule_lines
+        and not item_lines
+        and not asks_board_status(event.content)
+        and not asks_pack_version(event.content)
+    )
+    if fact_only:
+        return fact_lines, list(fact_files), [], [], True
     if fact_lines:
         lines = fact_lines + lines
         for path in fact_files:
             if path not in files:
                 files.append(path)
-    if fallback and not lines:
-        lines.append("喺而家呢版現況板未對到更貼題嘅答案。請直接睇現況板原文。")
+    if not lines:
+        blob = ""
+        if any(marker in corpus for marker in FUTURE_MARKERS):
+            blob = official_search_blob(memory, config)
+        kind = classify_answer_limit(corpus, blob)
+        if kind:
+            return [limit_reply(kind)], [], [], [], True
+        if fallback:
+            lines.append("喺而家呢版現況板未對到更貼題嘅答案。請直接睇現況板原文。")
     item_ids = list(dict.fromkeys([it.id for it in items] + rule_ids))
     if not files:
         files = ["CURRENT_STATUS.md"] if asks_board_status(event.content) else ["PACK.md"]
-    return lines, files, item_ids, rule_refs
+    return lines, files, item_ids, rule_refs, False
 
 
 def _reject_confirm(
@@ -397,7 +427,7 @@ def _reject_confirm(
         and reason in {"discord_text", "unofficial_source"}
         and not confirm_guard.is_short_confirm_only(event.content)
     ):
-        extra, extra_files, extra_ids, extra_refs = _query_substance(
+        extra, extra_files, extra_ids, extra_refs, _single = _query_substance(
             event, memory, fallback=False, config=config
         )
         if extra:
@@ -423,12 +453,18 @@ def _reject_confirm(
 
 
 def _handle_query(event: ForumEvent, memory: OfficialMemory, config: Config | None = None) -> Reply:
-    lines, files, item_ids, rule_refs = _query_substance(
+    lines, files, item_ids, rule_refs, single_basis = _query_substance(
         event, memory, fallback=True, config=config
     )
     return _reply(
         "\n".join(lines),
-        _cite(memory, files, item_ids, refs=rule_refs or None),
+        _cite(
+            memory,
+            files,
+            item_ids,
+            refs=rule_refs or None,
+            single_basis=single_basis,
+        ),
     )
 
 
@@ -813,18 +849,34 @@ def _is_confirmer_discussion(event: ForumEvent, reply: Reply) -> bool:
     )
 
 
-def _official_context_for_prompt(event: ForumEvent, memory: OfficialMemory) -> str:
-    """Private enrich context only. Never dump this list into the Discord reply."""
-    excerpts = enrich_official_excerpts(memory, discussion_corpus(event))
+def _official_context_for_prompt(
+    event: ForumEvent, memory: OfficialMemory, config: Config | None = None
+) -> str:
+    """Private enrich context only. Never dump this list into the Discord reply.
+
+    The model sees the original official files. Product-function questions do
+    not also get the thin item list.
+    """
+    pack = render_model_official_pack(memory, load_model_product_docs(config))
+    corpus = discussion_corpus(event)
+    excerpts = ""
+    if not asks_user_functions(corpus):
+        excerpts = enrich_official_excerpts(memory, corpus)
+    if pack and excerpts:
+        return pack + "\n\n" + excerpts
+    if pack:
+        return pack
     if excerpts:
         return excerpts
-    items = find_items(memory, discussion_corpus(event))
+    items = find_items(memory, corpus)
     if not items:
         return "（呢次未對到更貼題嘅官方項；仍以精煉包同現況板為準。）"
     return "\n".join(item_blurb(it) for it in items)
 
 
-def _confirmer_discussion_prompt(event: ForumEvent, memory: OfficialMemory) -> str:
+def _confirmer_discussion_prompt(
+    event: ForumEvent, memory: OfficialMemory, config: Config | None = None
+) -> str:
     sha = (memory.commit_sha or "")[:8] or "未知commit"
     user = (
         f"精煉包：{memory.pack_version}；檢測倉 commit：{sha}。\n"
@@ -842,7 +894,9 @@ def _confirmer_discussion_prompt(event: ForumEvent, memory: OfficialMemory) -> s
     history = format_history_for_prompt(event)
     if history:
         user += "\n" + history + "\n"
-    user += "\n可供判斷嘅官方記憶摘錄（唔好逐項列出）：\n" + _official_context_for_prompt(event, memory)
+    user += "\n可供判斷嘅官方記憶摘錄（唔好逐項列出）：\n" + _official_context_for_prompt(
+        event, memory, config
+    )
     return user
 
 
@@ -853,12 +907,13 @@ def _enrich_confirmer_discussion(
     cite = reply.citation if reply.citation and reply.citation.compact else _cite(memory, [], compact=True)
     extra = ""
     err = ""
+    exhausted = False
     try:
         llm = _vertex_client(config)
         extra = sanitize_classmate_text(
             llm.generate(
                 system=SYSTEM_RULES,
-                user=_confirmer_discussion_prompt(event, memory),
+                user=_confirmer_discussion_prompt(event, memory, config),
                 deep=True,
                 thinking_level="high",
             ),
@@ -872,6 +927,11 @@ def _enrich_confirmer_discussion(
         extra = ""
         err = type(exc).__name__
         exhausted = is_resource_exhausted(exc)
+    else:
+        guarded = guard_model_supplement(reply.text, extra)
+        if extra and not guarded:
+            return reply
+        extra = guarded
     if not extra:
         body = DISCUSSION_FALLBACK
         if exhausted:
@@ -906,7 +966,9 @@ def _enrich_confirmer_discussion(
 
 
 
-def _confirm_ready_enrich_prompt(event: ForumEvent, memory: OfficialMemory, reply: Reply) -> str:
+def _confirm_ready_enrich_prompt(
+    event: ForumEvent, memory: OfficialMemory, reply: Reply, config: Config | None = None
+) -> str:
     """Veto check only. The programmatic 確認稿 text is already complete."""
     sha = (memory.commit_sha or "")[:8] or "未知commit"
     user = (
@@ -923,7 +985,9 @@ def _confirm_ready_enrich_prompt(event: ForumEvent, memory: OfficialMemory, repl
     history = format_history_for_prompt(event)
     if history:
         user += "\n" + history + "\n"
-    user += "\n可供判斷嘅官方記憶摘錄（唔好逐項列出）：\n" + _official_context_for_prompt(event, memory)
+    user += "\n可供判斷嘅官方記憶摘錄（唔好逐項列出）：\n" + _official_context_for_prompt(
+        event, memory, config
+    )
     return user
 
 
@@ -940,7 +1004,7 @@ def _enrich_confirm_ready(
         extra = sanitize_classmate_text(
             llm.generate(
                 system=SYSTEM_RULES,
-                user=_confirm_ready_enrich_prompt(event, memory, reply),
+                user=_confirm_ready_enrich_prompt(event, memory, reply, config),
                 deep=True,
                 thinking_level="high",
             ),
@@ -1010,20 +1074,31 @@ def _forum_upgrade_ritual(reply: Reply, event: ForumEvent) -> Reply | None:
     return None
 
 
-def _forum_enrich_user_prompt(reply: Reply, event: ForumEvent, memory: OfficialMemory) -> str:
+def _forum_enrich_user_prompt(
+    reply: Reply,
+    event: ForumEvent,
+    memory: OfficialMemory,
+    config: Config | None = None,
+) -> str:
     """Data, then format samples, then the real question, then the hard limits.
 
     Few-shot samples sit after the official excerpts so the model does not
-    treat the fake names as the documents it just read.
+    treat the fake names as the documents it just read. The model sees the
+    original files, not only a thin table. Product-function questions do not
+    also get that thin item list.
     """
     cites = "、".join(reply.citation.files) if reply.citation and reply.citation.files else "（見程式已引用檔）"
     pending = bool(reply.enter_pending)
-    excerpts = enrich_official_excerpts(memory, discussion_corpus(event))
+    corpus = discussion_corpus(event)
+    pack = render_model_official_pack(memory, load_model_product_docs(config))
+    excerpts = "" if asks_user_functions(corpus) else enrich_official_excerpts(memory, corpus)
     data = (
         f"精煉包：{memory.pack_version}；官方記憶 commit：{memory.commit_sha}；主要依據：{cites}。\n"
         f"用法：{getattr(event.usage, 'value', event.usage) or '未標'}。\n\n"
-        "官方文件摘錄（資料；只可根據呢段同程式回覆作答）：\n"
-        f"程式已按官方檔組成嘅回覆（必須保留確認閘、主權限制同引用，唔好推翻）：\n{reply.text}\n"
+        "官方文件摘錄（資料；原文如下，只可根據呢段同程式回覆作答）：\n"
+        f"{pack}\n"
+        "程式已按官方檔組成嘅回覆（寫完就係答，必須保留確認閘、主權限制同引用，唔好推翻，唔好再抄一張表）：\n"
+        f"{reply.text}\n"
     )
     if excerpts:
         data += "\n" + excerpts + "\n"
@@ -1033,7 +1108,11 @@ def _forum_enrich_user_prompt(reply: Reply, event: ForumEvent, memory: OfficialM
         question += "\n" + history_block + "\n"
     tail = (
         "最後要守：用中文回答。"
-        "表格或清單都得，並註明短索引依據。"
+        "程式摘要：表格或清單都得。模型補充唔好再抄一張表，亦唔好改官方用詞"
+        "（唔好把「行程狀態」改成「行車狀態」，唔好發明「基本定位」）。"
+        "只用一個依據；無摘過的檔唔好列。"
+        "若程式已經寫「未能準確回答」，唔好估，唔好補方案。"
+        "手續題要跟已拍板正文，唔好用「未能準確回答」打發。"
         "格式例子只示範寫法，假名唔好當成而家嘅清單，亦唔好抄去代替上面嘅官方文件摘錄。"
         "「喺而家呢版現況板未對到更貼題嘅答案。請直接睇現況板原文。」只係未對到題時嘅退路，唔係硬規則。"
         "若程式已經寫咗摘要，唔好改口只叫人睇現況板，亦唔好話檢測倉冇清單。"
@@ -1130,12 +1209,13 @@ def _maybe_model_enrich(
         extra = sanitize_classmate_text(
             llm.generate(
                 system=SYSTEM_RULES,
-                user=_forum_enrich_user_prompt(reply, event, memory),
+                user=_forum_enrich_user_prompt(reply, event, memory, config),
                 deep=route.deep,
                 thinking_level=route.thinking_level,
             ),
             config,
         ).strip()
+        extra = guard_model_supplement(reply.text, extra)
     except Exception as exc:
         log.warning(
             "forum enrich failed (%s); keeping programmatic reply",
