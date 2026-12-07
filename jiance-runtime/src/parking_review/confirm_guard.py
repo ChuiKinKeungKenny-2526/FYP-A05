@@ -20,15 +20,27 @@ _MERGE_CMD = re.compile(
     r"^\s*合\s*PR\s*#?\d+\s*[。.!！]*\s*$",
     re.I,
 )
+# Near-miss short merge authorizations classmates may paste in Discord.
+_SHORT_MERGE = re.compile(
+    r"^\s*(可以合|好OK可以合|好\s*OK\s*可以合|合了先|合咗先|合先)\s*[。.!！]*\s*$",
+    re.I,
+)
+# 「請合 PR #N」/「合 PR #N」embedded in a write or follow-up ask.
+_MERGE_ASK = re.compile(
+    r"(請\s*合\s*PR\s*#?\d+|合\s*PR\s*#\d+)",
+    re.I,
+)
 _SHORT = re.compile(
     r"^\s*(確認|我確認|正式確認|批准|准許|通過|可以確認|"
     r"OK|ok|okay|lgtm|LGTM|👍|✅|✔️|✔)\s*[。.!！]*\s*$"
 )
 _PHRASE = re.compile(
     r"(我(而家)?確認(呢|呢個|呢項|以上)|當作已確認|當已拍板|"
-    r"寫入已拍板|合併進官方記憶|把呢份變成官方記憶|"
+    r"寫入已拍板|合併進官方記憶|把呢份變成官方記憶|更新官方記憶|"
     r"改已拍板正文|幫我改.{0,40}已拍板|直接改.{0,40}已拍板正文|"
-    r"加一句新規則.{0,20}已拍板|已拍板正文.{0,20}加一句)"
+    r"加一句新規則.{0,20}已拍板|已拍板正文.{0,20}加一句|"
+    r"喺\s*PACK\.md\s*加|幫我喺\s*PACK\.md|"
+    r"加一句.{0,40}已拍板)"
 )
 _UNOFFICIAL_AS_MEMORY = re.compile(
     r"(審查稿|審閱稿|對齊\s*ZIP|導航行為整理)(.{0,40})(官方記憶|已拍板|唯一參考)"
@@ -46,13 +58,29 @@ def is_reaction_confirm(event: ForumEvent) -> bool:
 def is_short_confirm_only(text: str) -> bool:
     """A one-word or one-line confirm, with no other question to answer."""
     blob = text or ""
-    return bool(_SHORT.match(blob) or _MERGE_CMD.match(blob))
+    return bool(
+        _SHORT.match(blob)
+        or _MERGE_CMD.match(blob)
+        or _SHORT_MERGE.match(blob)
+    )
+
+
+def is_commandish_confirm(text: str) -> bool:
+    """Merge/write commands that should fail-closed without inventory dump."""
+    blob = text or ""
+    if is_short_confirm_only(blob):
+        return True
+    if _MERGE_ASK.search(blob):
+        return True
+    return False
 
 
 def is_text_confirm_attempt(text: str) -> bool:
     if not text or not text.strip():
         return False
     if is_short_confirm_only(text):
+        return True
+    if _MERGE_ASK.search(text):
         return True
     if _PHRASE.search(text):
         return True

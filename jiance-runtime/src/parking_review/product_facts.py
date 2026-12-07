@@ -52,7 +52,18 @@ _PENDING_MARKS = ("尚未建成", "尚未上線", "未建成", "未整好")
 def _explicit_user_inventory(text: str) -> bool:
     blob = text or ""
     lower = blob.lower()
-    if any(k in blob for k in ("使用者功能", "用戶功能", "功能清單", "現有功能", "現有嘅功能")):
+    if any(
+        k in blob
+        for k in (
+            "使用者功能",
+            "用戶功能",
+            "用家功能",
+            "功能清單",
+            "功能總表",
+            "現有功能",
+            "現有嘅功能",
+        )
+    ):
         return True
     return bool(
         re.search(r"\bfunctions?\b", lower)
@@ -83,7 +94,8 @@ def asks_user_functions(text: str) -> bool:
     if _explicit_user_inventory(blob):
         return True
     if "功能" in blob and any(
-        k in blob for k in ("邊啲", "哪些", "有咩", "列出", "而家", "目前", "清單", "幾多")
+        k in blob
+        for k in ("邊啲", "哪些", "有咩", "有冇", "列出", "而家", "目前", "清單", "總表", "幾多")
     ):
         return True
     return False

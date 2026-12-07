@@ -488,3 +488,22 @@ def enrich_official_excerpts(memory: OfficialMemory, corpus: str, limit: int = 4
     if vacancy_block:
         chunks.append(vacancy_block)
     return "\n\n".join(chunks)
+
+def asks_align_online(text: str) -> bool:
+    """True when asking whether ALIGN / status-board writer is already live."""
+    blob = text or ""
+    if "ALIGN" not in blob and "狀態欄寫入" not in blob and "狀態欄" not in blob:
+        return False
+    return any(
+        k in blob
+        for k in (
+            "係咪已經上線",
+            "係咪上線",
+            "有冇開",
+            "有沒有開",
+            "已經上線",
+            "而家係咪",
+            "poller",
+        )
+    )
+
