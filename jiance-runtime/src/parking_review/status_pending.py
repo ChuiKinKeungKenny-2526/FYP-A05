@@ -319,14 +319,14 @@ def guarded_github_request(method: str, url: str, payload: dict[str, Any] | None
         base = str((payload or {}).get("base") or "")
         assert_writable_branch(head)
         if branch_name(base) != "main":
-            raise StatusPendingRefused("檢測倉 pull request 只可以對住 main 開，但唔合併")
+            raise StatusPendingRefused("只改 jiance檢測倉/ 嘅產品倉 pull request 只可以對住 main 開，但唔合併")
         return
     if re.search(r"/pulls/\d+$", path) and verb == "PATCH":
         # 只更新說明。唔改 head、唔合併。
         if payload:
             for key in ("head", "base", "state", "merge"):
                 if key in payload:
-                    raise StatusPendingRefused("拒絕改檢測倉 pull request 嘅合併狀態")
+                    raise StatusPendingRefused("拒絕改呢張只改 jiance檢測倉/ 嘅產品倉 pull request 嘅合併狀態")
         return
     raise StatusPendingRefused("拒絕檢測倉寫入範圍以外嘅請求")
 
@@ -496,7 +496,7 @@ def _sync(
             except (TypeError, ValueError):
                 pr_number = 0
             if pr_number <= 0:
-                raise StatusPendingError("檢測倉 pull request 缺少編號")
+                raise StatusPendingError("只改 jiance檢測倉/ 嘅產品倉 pull request 缺少編號")
         else:
             read_ref = "main"
             pr_number = 0
@@ -931,19 +931,19 @@ def _open_pr(repo: str, branch: str, body: str, token: str, transport: Transport
         transport,
     )
     if not isinstance(payload, dict):
-        raise StatusPendingError("開唔到檢測倉 pull request")
+        raise StatusPendingError("開唔到只改 jiance檢測倉/ 嘅產品倉 pull request")
     try:
         number = int(payload.get("number") or 0)
     except (TypeError, ValueError):
         number = 0
     if number <= 0:
-        raise StatusPendingError("檢測倉 pull request 缺少編號")
+        raise StatusPendingError("只改 jiance檢測倉/ 嘅產品倉 pull request 缺少編號")
     return number
 
 
 def _patch_pr_body(repo: str, number: int, body: str, token: str, transport: Transport | None) -> None:
     if number <= 0:
-        raise StatusPendingError("檢測倉 pull request 編號無效")
+        raise StatusPendingError("只改 jiance檢測倉/ 嘅產品倉 pull request 編號無效")
     url = f"https://api.github.com/repos/{repo}/pulls/{number}"
     _json_request("PATCH", url, {"body": body, "title": PR_TITLE}, token, transport)
 

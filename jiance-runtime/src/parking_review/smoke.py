@@ -178,8 +178,249 @@ def run_auto_open_stopped_checks() -> list[str]:
     return failures
 
 
+def run_fact_reply_checks() -> list[str]:
+    """Program path must summarise explicit fact questions, not only point at the board."""
+    import inspect
+
+    from parking_review.config import Config
+    from parking_review.git_memory import git_ref_commit, parse_pack_version
+    from parking_review.models import FOOTER_INDEX_POINTER, OfficialMemory
+    from parking_review.product_facts import _api_routes, asks_user_functions
+    from parking_review.prompts import SYSTEM_RULES
+    from parking_review.query_topics import asks_confirm_path, asks_product_howto
+    from parking_review.reviewer import _forum_enrich_user_prompt
+
+    failures: list[str] = []
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        status = "PASS" if ok else "FAIL"
+        print(f"{status}  {name}" + (f"  ({detail})" if detail and not ok else ""))
+        if not ok:
+            failures.append(name)
+
+    repo = Path(__file__).resolve().parents[3]
+    memory_dir = repo / "jiance檢測倉"
+    sha = git_ref_commit(repo, "main")
+    names = ("PACK.md", "CURRENT_STATUS.md", "DISCORD_USAGE.md", "HARNESS.md", "REPLY_REFS.md")
+    files = {name: (memory_dir / name).read_text(encoding="utf-8") for name in names}
+    memory = OfficialMemory(
+        commit_sha=sha or "local-unknown",
+        pack_version=parse_pack_version(files["PACK.md"]),
+        files=files,
+        ref="main",
+        source="local-check",
+    )
+    cfg = Config(
+        memory_source="local",
+        memory_local_root=repo,
+        jiance_memory_prefix="jiance檢測倉",
+        llm_provider="stub",
+        product_ref="main",
+        jiance_ref="main",
+    )
+    fallback = "喺而家呢版現況板未對到更貼題嘅答案。請直接睇現況板原文。"
+
+    def ask(content: str):
+        return handle_event(
+            ForumEvent(usage=Usage.QUERY, content=content, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+
+    def body(text: str) -> str:
+        return (text or "").replace(FOOTER_INDEX_POINTER, "")
+
+    unasked = ask("而家 GAP-003 係乜？正式服務映像去咗邊？")
+    check(
+        "未問就唔套現況板清單",
+        "現況板待確認項" not in unasked.text and not unasked.enter_pending,
+        unasked.text[:180],
+    )
+
+    def table_cells(text: str) -> list[str]:
+        cells: list[str] = []
+        for line in (text or "").splitlines():
+            if not line.startswith("|"):
+                continue
+            if set(line.replace("|", "").replace("-", "").replace(":", "").strip()) <= {" "}:
+                continue
+            parts = [part.strip() for part in line.strip().strip("|").split("|")]
+            if parts and parts[0] in {"來源", "狀態", "用家見到"}:
+                continue
+            cells.extend(part for part in parts if part)
+        return cells
+
+    def cells_intact(text: str) -> bool:
+        cells = table_cells(text)
+        return bool(cells) and all(cell.count("`") % 2 == 0 and "…" not in cell for cell in cells)
+
+    functions = ask("List all Current functions of the app (user)")
+    check(
+        "英文功能清單：用家能力為主，句子完整，唔好退路",
+        (
+            fallback not in functions.text
+            and "TripRuntime" in functions.text
+            and ("模式" in functions.text or "正常" in functions.text)
+            and "POST /v1/" not in functions.text
+            and "元件齊、路徑打通" not in functions.text
+            and cells_intact(functions.text)
+            and "README.md" in functions.text
+            and "docs/UNIFIED_BASELINE.md" in functions.text
+            and "main 尖" in functions.text
+            and (not sha or sha[:8] in functions.text)
+            and "第二份官方基線" in functions.text
+            and "亦唔係確認" in functions.text
+            and "github.com" not in body(functions.text)
+            and "/blob/" not in body(functions.text)
+            and "/tree/" not in body(functions.text)
+            and not functions.enter_pending
+            and asks_user_functions("List all Current functions of the app (user)")
+            and not asks_product_howto("List all Current functions of the app (user)")
+        ),
+        functions.text[:240],
+    )
+
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+    routes = _api_routes(readme)
+    api = ask("成個計劃要幾多個 API？")
+    check(
+        "計劃 API：寫低端點數量，唔好退路",
+        (
+            fallback not in api.text
+            and bool(routes)
+            and f"{len(routes)} 個端點" in api.text
+            and all(route in api.text for route in routes)
+            and "唔等於而家全部用得成" in api.text
+            and "POST /v1/feedback/crowd-report" in api.text
+            and "App 而家亦未送" in api.text
+            and "X-Load-Balancer-Client-IP" in api.text
+            and "呢啲係文件紀錄，唔係今次核實嘅即時現況" in api.text
+            and "README.md" in api.text
+            and "docs/UNIFIED_BASELINE.md" in api.text
+            and "docs/OFFICIAL_STATUS.md" in api.text
+            and "github.com" not in body(api.text)
+        ),
+        api.text[:240],
+    )
+
+    built = ask("而家有邊啲功能已經上線、邊啲尚未建成？")
+    check(
+        "已上線／尚未建成：分得清、句子完整，唔好退路",
+        (
+            fallback not in built.text
+            and "| 已上線 |" in built.text
+            and "| 尚未建成 |" in built.text
+            and cells_intact(built.text)
+            and "現況板待確認項" not in built.text
+            and "呢啲係文件紀錄，唔係今次核實嘅即時現況" in built.text
+            and "github.com" not in body(built.text)
+            and "/blob/" not in body(built.text)
+        ),
+        built.text[:240],
+    )
+
+    tags = ask("Discord 而家有邊幾個用法標籤？")
+    check(
+        "用法標籤：按 DISCORD_USAGE 摘要，唔好退路",
+        (
+            fallback not in tags.text
+            and all(label in tags.text for label in (
+                "查詢／齋討論",
+                "可行性初探",
+                "提交改動建議",
+                "請審查、準備入 main",
+                "解釋檢查失敗",
+            ))
+            and "DISCORD_USAGE.md" in tags.text
+            and "|" in tags.text
+            and "未經今次核實" not in tags.text
+            and "未必準確" not in tags.text
+        ),
+        tags.text[:240],
+    )
+
+    confirm_q = "指定確認人要點樣先算正式確認官方記憶？"
+    confirm = ask(confirm_q)
+    check(
+        "確認路徑：命中點樣先算正式確認，唔好退路",
+        (
+            asks_confirm_path(confirm_q)
+            and fallback not in confirm.text
+            and "自己改檔" in confirm.text
+            and "同學唔可以開官方記憶" in confirm.text
+            and "check_memory_schema" in confirm.text
+            and "合 PR #N" in confirm.text
+            and "自己喺 GitHub 合併" in confirm.text
+            and "永唔用「合」" in confirm.text
+            and "對評估助手" not in confirm.text
+            and "未經今次核實" not in confirm.text
+            and "未必準確" not in confirm.text
+            and not confirm.confirm_attempt_rejected
+            and not confirm.enter_pending
+        ),
+        confirm.text[:240],
+    )
+
+    risk = ask("高風險未確認前唔入產品 main 嘅有邊幾類？")
+    check(
+        "高風險類別仍然列出，唔好退路",
+        (
+            fallback not in risk.text
+            and "密鑰" in risk.text
+            and "Artifact Registry" in risk.text
+            and "改動細唔等於低風險" in risk.text
+            and "未經今次核實" not in risk.text
+            and "未必準確" not in risk.text
+        ),
+        risk.text[:200],
+    )
+
+    howto = ask("產品點樣實作？")
+    check(
+        "點樣實作仍然指向產品倉官方文件",
+        "請直接睇產品倉官方文件" in howto.text and "TripRuntime" not in howto.text and fallback not in howto.text,
+        howto.text[:200],
+    )
+
+    prompt = _forum_enrich_user_prompt(functions, ForumEvent(usage=Usage.QUERY, content="List all Current functions of the app (user)"), memory)
+    prompt_src = inspect.getsource(_forum_enrich_user_prompt)
+    data_at = prompt.find("官方文件摘錄")
+    sample_at = prompt.find("格式例子")
+    ask_at = prompt.find("同學真正問題")
+    tail_at = prompt.find("最後要守")
+    check(
+        "補充提示：摘錄、好壞例子、問題、最後負面約束",
+        (
+            "唔好列出官方項清單" not in SYSTEM_RULES
+            and "唔好列出官方項清單" not in prompt
+            and "唔好列出官方項清單" not in prompt_src
+            and "唔好喺未問時列出成份現況板清單" in SYSTEM_RULES
+            and "表格或清單都得" in SYSTEM_RULES
+            and "表格或清單都得" in prompt
+            and "唔係硬規則" in prompt
+            and "只用繁體" not in SYSTEM_RULES
+            and "禁止日文" not in SYSTEM_RULES
+            and 0 <= data_at < sample_at < ask_at < tail_at
+            and "好例子" in prompt
+            and "壞例子" in prompt
+            and "唔好咁寫" in prompt
+            and "POST /v1/example" in prompt
+            and "甲項" in prompt
+            and "List all Current functions" in prompt[ask_at:]
+        ),
+        prompt[sample_at:sample_at + 120],
+    )
+    fact_src = (repo / "jiance-runtime/src/parking_review/product_facts.py").read_text(encoding="utf-8")
+    prompt_file = (repo / "jiance-runtime/src/parking_review/prompts.py").read_text(encoding="utf-8")
+    banned = ("不要", "这", "为", "于", "与", "们", "应", "该", "还", "对", "说", "让", "记录", "栏", "国", "挡", "强", "确认", "产品")
+    bad = [token for token in banned if token in fact_src or token in prompt_file]
+    check("人面字用繁體", not bad and "FYP-A05-jiance" not in fact_src, ",".join(bad))
+    return failures
+
+
 def run_smoke(fixture: Path | None = None) -> int:
     auto_failures = run_auto_open_stopped_checks()
+    fact_failures = run_fact_reply_checks()
     root = fixture or fixture_root()
     if not (root / "PACK.md").is_file():
         print(f"FAIL: fixture missing at {root}")
@@ -192,7 +433,7 @@ def run_smoke(fixture: Path | None = None) -> int:
         print(f"FAIL: unexpected fixture sha {memory.commit_sha}")
         return 1
 
-    failures: list[str] = list(auto_failures)
+    failures: list[str] = list(auto_failures) + list(fact_failures)
 
     def check(name: str, ok: bool, detail: str = "") -> None:
         status = "PASS" if ok else "FAIL"
@@ -311,7 +552,7 @@ def run_smoke(fixture: Path | None = None) -> int:
             and ASK_SUBMIT_MARKER in s_ok.text
             and "不是格式問題" in s_ok.text
             and "不是正式確認" in s_ok.text
-            and "引用：確認路徑 v1" in s_ok.text
+            and "引用：確認路徑" in s_ok.text
         ),
         s_ok.text[:240],
     )
@@ -352,11 +593,11 @@ def run_smoke(fixture: Path | None = None) -> int:
             and "點解入隊" in s_yes.pending_notice
             and "確認唔係喺呢度" in s_yes.pending_notice
             and "確認人討論串" in s_yes.pending_notice
-            and "引用：確認路徑 v1" in s_yes.pending_notice
+            and "引用：確認路徑" in s_yes.pending_notice
             and "github.com" not in s_yes.pending_notice
             and s_yes.pending_draft.short_version == "v3"
-            and "引用：確認路徑 v1" in s_yes.text
-            and "暫行限制-高風險 v1" in s_yes.text
+            and "引用：確認路徑" in s_yes.text
+            and "暫行限制-高風險" in s_yes.text
         ),
         s_yes.text[:240],
     )
@@ -485,7 +726,7 @@ def run_smoke(fixture: Path | None = None) -> int:
     )
     check(
         "Discord 打「確認」唔算確認",
-        c1.confirm_attempt_rejected and "唔算確認" in c1.text and "確認路徑 v1" in c1.text,
+        c1.confirm_attempt_rejected and "唔算確認" in c1.text and "確認路徑" in c1.text,
         c1.text[:200],
     )
     c2 = handle_event(

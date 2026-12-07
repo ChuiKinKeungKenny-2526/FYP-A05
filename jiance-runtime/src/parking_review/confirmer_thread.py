@@ -16,17 +16,17 @@ READY_PHRASE = "呢個就係確認版"
 _OVERRULE_PHRASE = "已否決呢個反對"
 
 READY_MARK_TEXT = (
-    "已把呢份正文標成確認稿，可以喺檢測倉開 pull request。\n"
+    "已把呢份正文標成確認稿，可以開一張只改 jiance檢測倉/ 嘅產品倉 pull request。\n"
     "呢個仍然不是確認，更加不是已拍板。機械人唔會寫 GitHub。\n"
-    "正式確認仍然要指定確認人講「合 PR #N」之後，先合併只改 jiance檢測倉/ 嘅產品倉 PR。\n"
-    "引用：確認路徑 v1、確認人討論 v1"
+    "正式確認仍然要指定確認人講「合 PR #N」之後，先合併只改 jiance檢測倉/ 嘅產品倉 pull request。\n"
+    "引用：確認路徑、確認人討論"
 )
 
 READY_BLOCKED_TEXT = (
     "而家唔能夠把正文標成確認稿，因為仍然有未回應嘅「第一線反對：」。\n"
     "請先回應呢個反對，或者之後喺官方記憶 PR 寫明「已否決呢個反對」。\n"
     "呢則「呢個就係確認版」唔算確認，機械人亦唔會寫 GitHub。\n"
-    "引用：確認人討論 v1"
+    "引用：確認人討論"
 )
 
 # Visible confirmer-thread discussion fallback when Vertex is off or fails.
@@ -38,7 +38,7 @@ DISCUSSION_NOT_CONFIRM = "呢則回覆不是確認。"
 
 CONFIRMER_STARTER = (
     "呢條係指定確認人討論串，不是確認。\n"
-    "引用：確認人討論 v1"
+    "引用：確認人討論"
 )
 
 THREAD_CREATE_FAILED_LINE = (

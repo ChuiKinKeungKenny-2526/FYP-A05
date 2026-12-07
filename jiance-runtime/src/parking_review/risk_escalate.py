@@ -86,7 +86,7 @@ def format_escalated_to_confirmer(
     lines.append("已收到你再答嘅「是」，已通知指定確認人。請等指定確認人確認。")
     lines.append(YES_NOT_CONFIRM)
     lines.append(
-        "正式確認仍然要走檢測倉 pull request，並由指定確認人對評估助手講「合 PR #N」。"
+        "正式確認仍然要走只改 jiance檢測倉/ 嘅產品倉 pull request，並由指定確認人講「合 PR #N」。"
         "喺 Discord 打「確認」或「是」都不是正式確認。"
     )
     if forced_high_risk and high_risk_wait:
