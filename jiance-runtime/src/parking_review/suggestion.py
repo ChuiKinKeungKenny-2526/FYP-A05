@@ -7,15 +7,6 @@ import re
 from parking_review.fingerprint import fingerprint, parse_short_version
 from parking_review.models import Suggestion
 
-FIELD_HELP = (
-    "建議請用固定格式，至少包括：\n"
-    "1. 失敗咗乜／想改乜\n"
-    "2. 影響邊度\n"
-    "3. 屬邊種用法\n"
-    "4. 連到相關帖或 PR\n"
-    "5. 建議版本（短版本號，例如 v3）"
-)
-
 _LABELS = {
     "want": re.compile(
         r"(?:失敗咗乜／想改乜|失敗咗乜|想改乜|想改|改動內容|建議內容)\s*[：:]\s*(.+)",

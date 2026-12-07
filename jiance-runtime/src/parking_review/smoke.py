@@ -304,6 +304,11 @@ def run_fact_reply_checks() -> list[str]:
     )
 
     built = ask("而家有邊啲功能已經上線、邊啲尚未建成？")
+    built_rows = [
+        line
+        for line in built.text.splitlines()
+        if line.startswith("| 已上線 |") or line.startswith("| 尚未建成 |")
+    ]
     check(
         "已上線／尚未建成：分得清、句子完整，唔好退路",
         (
@@ -315,6 +320,12 @@ def run_fact_reply_checks() -> list[str]:
             and "呢啲係文件紀錄，唔係今次核實嘅即時現況" in built.text
             and "github.com" not in body(built.text)
             and "/blob/" not in body(built.text)
+            and "下列除" not in built.text
+            and sum("IDEA-003" in line for line in built_rows) == 1
+            and sum(line.startswith("| 已上線 |") and "IDEA-001" in line for line in built_rows) == 1
+            and "已經在用" in next(line for line in built_rows if "IDEA-001" in line)
+            and sum(line.startswith("| 已上線 |") and "IDEA-005" in line for line in built_rows) == 1
+            and any(line.startswith("| 尚未建成 |") and "Cloud Armor" in line for line in built_rows)
         ),
         built.text[:240],
     )
@@ -347,11 +358,12 @@ def run_fact_reply_checks() -> list[str]:
             asks_confirm_path(confirm_q)
             and fallback not in confirm.text
             and "自己改檔" in confirm.text
-            and "同學唔可以開官方記憶" in confirm.text
+            and "只可以通知確認人" in confirm.text
             and "check_memory_schema" in confirm.text
             and "合 PR #N" in confirm.text
-            and "自己喺 GitHub 合併" in confirm.text
             and "永唔用「合」" in confirm.text
+            and "自己喺 GitHub 合併" not in confirm.text
+            and "同學唔可以開官方記憶" not in confirm.text
             and "對評估助手" not in confirm.text
             and "未經今次核實" not in confirm.text
             and "未必準確" not in confirm.text

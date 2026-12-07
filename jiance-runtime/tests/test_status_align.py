@@ -984,16 +984,20 @@ class OfficialSchemaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="jiance-schema-align-") as tmp:
             root = self._memory_copy(tmp)
             original = (root / "CURRENT_STATUS.md").read_text(encoding="utf-8")
-            self.assertIn("寫入仍然尚未上線", original)
+            live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+            self.assertIn(live, original)
+            self.assertIn("精煉包日期戳寫入已上線", original)
+            self.assertNotIn("寫入仍然尚未上線", original)
             self.assertIn("## 代碼已入、記憶未確認", original)
             patched = sa.apply_align_patch(
                 original,
                 _change(60, ("lib/app.dart",), title="已正式上雲"),
             )
             self.assertTrue(sa.sections_outside_align_equal(original, patched))
-            self.assertEqual(patched.count("寫入仍然尚未上線"), original.count("寫入仍然尚未上線"))
+            self.assertEqual(patched.count(live), original.count(live))
+            self.assertEqual(patched.count("精煉包日期戳寫入已上線"), original.count("精煉包日期戳寫入已上線"))
             self.assertEqual(patched.count("已正式上雲"), original.count("已正式上雲"))
-            self.assertEqual(_align_whats(patched), [sa.ALIGN_WHAT])
+            self.assertEqual(_align_whats(patched), _align_whats(original) + [sa.ALIGN_WHAT])
             pending = sa._h2_chunks(patched)["待確認"]
             self.assertEqual(pending, sa._h2_chunks(original)["待確認"])
             self.assertNotIn("id: ALIGN-", pending)

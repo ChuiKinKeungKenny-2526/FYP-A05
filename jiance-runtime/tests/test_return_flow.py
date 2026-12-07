@@ -679,8 +679,14 @@ class OfficialSchemaTests(unittest.TestCase):
             self.assertTrue(ok, message)
             self.assertEqual((root / "CODEOWNERS").read_bytes(), owners_before)
             self.assertEqual((root / "HARNESS.md").read_bytes(), harness_before)
-            self.assertIn(rf.NOT_LIVE_SENTENCE, (root / "CURRENT_STATUS.md").read_text(encoding="utf-8"))
-            self.assertIn(rf.NOT_LIVE_SENTENCE, (root / "PACK.md").read_text(encoding="utf-8"))
+            live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+            status_after = (root / "CURRENT_STATUS.md").read_text(encoding="utf-8")
+            pack_after = (root / "PACK.md").read_text(encoding="utf-8")
+            self.assertIn(live, status_after)
+            self.assertIn(live, pack_after)
+            self.assertIn('issued_on: "2026-12-07"', pack_after)
+            self.assertNotIn(rf.NOT_LIVE_SENTENCE, status_after)
+            self.assertNotIn(rf.NOT_LIVE_SENTENCE, pack_after)
             self.assertEqual(ps._hard_rules(original_pack), ps._hard_rules((root / "PACK.md").read_text(encoding="utf-8")))
             self.assertEqual(ps._stamp_dates(original_pack), ps._stamp_dates((root / "PACK.md").read_text(encoding="utf-8")))
 
@@ -869,8 +875,16 @@ class SurfaceTests(unittest.TestCase):
         self.assertIn("maybe_handle_collect", inspect.getsource(discord_adapter.handle_discord_message))
         self.assertIn("on_interaction", inspect.getsource(discord_adapter.run_bot))
         self.assertNotIn("start_return_flow_poller", inspect.getsource(discord_adapter.run_bot))
-        self.assertIn("仍然尚未建成", source)
-        self.assertIn("尚未建成", section)
+        official = Path(__file__).resolve().parents[2] / "jiance檢測倉"
+        pack = (official / "PACK.md").read_text(encoding="utf-8")
+        status = (official / "CURRENT_STATUS.md").read_text(encoding="utf-8")
+        live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+        self.assertIn(live, pack)
+        self.assertIn(live, status)
+        self.assertIn('issued_on: "2026-12-07"', pack)
+        self.assertIn("**現行版本：PACK-v1.5**（2026-12-07）", pack)
+        self.assertNotIn(rf.NOT_LIVE_SENTENCE, pack)
+        self.assertNotIn(rf.NOT_LIVE_SENTENCE, status)
 
 
 if __name__ == "__main__":
