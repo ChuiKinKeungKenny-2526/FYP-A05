@@ -2,26 +2,36 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import inspect
 import json
+import os
 import re
 import shutil
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlparse
 
 import yaml
 
 from parking_review import discord_adapter
 from parking_review import llm
+from parking_review import pack_stamp as ps
 from parking_review import prompts
+from parking_review import return_flow as rf
 from parking_review import reviewer
 from parking_review import status_align as sa
 from parking_review import status_pending as sp
-from parking_review.config import DEFAULT_JIANCE_REPO
+from parking_review.config import (
+    DEFAULT_JIANCE_REPO,
+    STATUS_ALIGN_POLLER_ENV,
+    Config,
+    read_status_align_poller_enabled,
+)
 
 
 FIXTURE = """# 現況板
@@ -510,8 +520,13 @@ class AlignSyncTests(unittest.TestCase):
             self.assertNotIn("apply_align_patch", source)
         self.assertNotIn("status_align", inspect.getsource(discord_adapter.handle_discord_message))
         self.assertNotIn("run_status_align_cycle", inspect.getsource(discord_adapter.handle_discord_message))
-        self.assertIn("run_status_align_cycle", inspect.getsource(discord_adapter._status_align_poll_loop))
+        loop_source = inspect.getsource(discord_adapter._status_align_poll_loop)
+        starter_source = inspect.getsource(discord_adapter.start_status_align_poller)
+        self.assertIn("run_status_align_cycle", loop_source)
+        self.assertLess(loop_source.index("status_align_poller_enabled"), loop_source.index("run_status_align_cycle"))
         self.assertIn("start_status_align_poller", inspect.getsource(discord_adapter.run_bot))
+        self.assertLess(starter_source.index("status_align_poller_enabled"), starter_source.index("create_task"))
+        self.assertFalse(Config().status_align_poller_enabled)
         align_source = inspect.getsource(sa)
         self.assertNotIn('secret_from_env("GITHUB_TOKEN")', align_source)
         self.assertNotIn('secret_from_env("GITHUB_ISSUES_TOKEN")', align_source)
@@ -1009,6 +1024,186 @@ class OfficialSchemaTests(unittest.TestCase):
             self.assertEqual((root / "PACK.md").read_bytes(), pack_before)
             self.assertEqual((root / "HARNESS.md").read_bytes(), harness_before)
             self.assertIn("尚未上線", (root / "HARNESS.md").read_text(encoding="utf-8"))
+
+
+class AlignPollerDefaultOffTests(unittest.TestCase):
+    def _restore_env(self, name: str, saved: str | None) -> None:
+        if saved is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = saved
+
+    def test_switch_is_off_unless_explicitly_enabled(self) -> None:
+        self.assertFalse(Config().status_align_poller_enabled)
+        saved = os.environ.get(STATUS_ALIGN_POLLER_ENV)
+        os.environ.pop(STATUS_ALIGN_POLLER_ENV, None)
+        try:
+            self.assertFalse(read_status_align_poller_enabled())
+            self.assertFalse(Config.from_env().status_align_poller_enabled)
+            for raw in ("", "0", "false", "no", "off", "maybe", "enabled"):
+                os.environ[STATUS_ALIGN_POLLER_ENV] = raw
+                self.assertFalse(read_status_align_poller_enabled(), raw)
+                self.assertFalse(Config.from_env().status_align_poller_enabled, raw)
+            for raw in ("1", "true", "TRUE", "on", "yes", "Yes"):
+                os.environ[STATUS_ALIGN_POLLER_ENV] = raw
+                self.assertTrue(read_status_align_poller_enabled(), raw)
+                self.assertTrue(Config.from_env().status_align_poller_enabled, raw)
+        finally:
+            self._restore_env(STATUS_ALIGN_POLLER_ENV, saved)
+
+    def test_default_start_does_not_schedule_the_cycle(self) -> None:
+        calls: list[object] = []
+        original = discord_adapter.run_status_align_cycle
+        discord_adapter.run_status_align_cycle = lambda *args, **kwargs: calls.append(1) or []
+        try:
+            bot = SimpleNamespace()
+            discord_adapter.start_status_align_poller(bot, Config())
+            discord_adapter.start_status_align_poller(bot, Config())
+            self.assertFalse(getattr(bot, "_status_align_poller_started", False))
+            self.assertTrue(getattr(bot, "_status_align_poller_stopped_logged", False))
+            self.assertEqual(calls, [])
+
+            async def _loop() -> None:
+                await discord_adapter._status_align_poll_loop(SimpleNamespace(), Config())
+
+            asyncio.run(_loop())
+            self.assertEqual(calls, [])
+        finally:
+            discord_adapter.run_status_align_cycle = original
+
+    def test_explicit_enable_starts_one_cycle_then_stops(self) -> None:
+        calls: list[Config] = []
+
+        async def _run() -> None:
+            async def ready() -> None:
+                return None
+
+            bot = SimpleNamespace(wait_until_ready=ready, closed=False)
+            bot.is_closed = lambda: bot.closed
+
+            def cycle(config: Config) -> list[object]:
+                calls.append(config)
+                bot.closed = True
+                return []
+
+            original_cycle = discord_adapter.run_status_align_cycle
+            discord_adapter.run_status_align_cycle = cycle
+            task: asyncio.Task[None] | None = None
+            try:
+                discord_adapter.start_status_align_poller(
+                    bot,
+                    Config(status_align_poller_enabled=True),
+                )
+                pending = [item for item in asyncio.all_tasks() if item.get_name() == "status-align-board"]
+                self.assertEqual(len(pending), 1)
+                task = pending[0]
+                self.assertTrue(getattr(bot, "_status_align_poller_started", False))
+                for _ in range(50):
+                    if calls:
+                        break
+                    await asyncio.sleep(0.01)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            finally:
+                discord_adapter.run_status_align_cycle = original_cycle
+                if task is not None and not task.done():
+                    task.cancel()
+
+        asyncio.run(_run())
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].status_align_poller_enabled)
+
+    def test_shared_status_token_writers_still_read_the_token(self) -> None:
+        token = "shared-status-token-still-read"
+        saved = os.environ.get("GITHUB_STATUS_TOKEN")
+        os.environ["GITHUB_STATUS_TOKEN"] = token
+        try:
+            self.assertEqual(sp.status_token(), token)
+            self.assertEqual(ps.status_token(), token)
+            self.assertEqual(rf.status_token(), token)
+            self.assertEqual(sa.status_token(), token)
+            pending_source = inspect.getsource(sp.status_token)
+            self.assertIn('secret_from_env("GITHUB_STATUS_TOKEN")', pending_source)
+            self.assertNotIn('secret_from_env("GITHUB_TOKEN")', pending_source)
+            self.assertNotIn('secret_from_env("GITHUB_ISSUES_TOKEN")', pending_source)
+            for reader in (ps.status_token, rf.status_token, sa.status_token):
+                source = inspect.getsource(reader)
+                self.assertIn("sp.status_token()", source)
+                self.assertIn("GITHUB_STATUS_TOKEN", source)
+                self.assertNotIn('secret_from_env("GITHUB_TOKEN")', source)
+                self.assertNotIn('secret_from_env("GITHUB_ISSUES_TOKEN")', source)
+
+            fetched: list[str] = []
+
+            def fetch(url: str) -> dict[str, object]:
+                fetched.append(url)
+                return {}
+
+            stamped = ps.run_pack_stamp_cycle(
+                Config(status_align_poller_enabled=False),
+                fetch=fetch,
+            )
+            self.assertTrue(fetched)
+            self.assertTrue(stamped)
+            self.assertNotIn("GITHUB_STATUS_TOKEN 未設定", stamped[0].reason)
+
+            pending = sp.sync_recorded_pending(
+                SimpleNamespace(enter_pending=False),
+                config=Config(status_align_poller_enabled=False),
+            )
+            self.assertEqual(pending.reason, "未有新嘅待確認項目")
+            self.assertNotIn("GITHUB_STATUS_TOKEN 未設定", pending.reason)
+
+            seen: list[str] = []
+
+            def transport(
+                method: str,
+                url: str,
+                payload: dict[str, object] | None,
+                secret: str,
+            ) -> tuple[int, bytes]:
+                _ = (method, url, payload)
+                seen.append(secret)
+                return 500, b""
+
+            flowed = rf.sync_return_flow(
+                rf.ButtonPress(
+                    action="confirm",
+                    disposition="",
+                    item_id="PEND-001",
+                    fingerprint="",
+                    body_digest="",
+                ),
+                actor=rf.Actor(discord_user_id="42", surface=rf.SURFACE_ADVISOR),
+                config=Config(
+                    discord_confirmer_user_id="42",
+                    status_align_poller_enabled=False,
+                ),
+                caller=rf.BUTTON_CALLER,
+                confirmer_user_id="42",
+                transport=transport,
+            )
+            self.assertEqual(seen, [token])
+            self.assertNotIn("GITHUB_STATUS_TOKEN 未設定", flowed.reason)
+            self.assertNotIn(token, flowed.reason)
+        finally:
+            self._restore_env("GITHUB_STATUS_TOKEN", saved)
+
+        bot_source = inspect.getsource(discord_adapter.run_bot)
+        self.assertIn("start_pack_stamp_poller(bot, config)", bot_source)
+        self.assertNotIn(
+            "status_align_poller_enabled",
+            inspect.getsource(discord_adapter.start_pack_stamp_poller),
+        )
+        self.assertIn(
+            "schedule_status_pending",
+            inspect.getsource(discord_adapter._schedule_status_if_recorded),
+        )
+        self.assertIn(
+            "sync_return_flow",
+            inspect.getsource(discord_adapter.handle_return_component),
+        )
 
 
 class SimplifiedChineseTests(unittest.TestCase):

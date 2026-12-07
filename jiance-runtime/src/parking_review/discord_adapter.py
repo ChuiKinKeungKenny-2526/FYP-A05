@@ -1766,8 +1766,21 @@ def start_official_confirm_poller(bot: Any, config: Config) -> None:
     )
 
 
+def _status_align_poller_enabled(config: Config | None) -> bool:
+    """自動開「代碼已入、記憶未確認」pull request 嘅開關。預設關閉。"""
+    return bool(getattr(config, "status_align_poller_enabled", False))
+
+
 def start_status_align_poller(bot: Any, config: Config) -> None:
-    """程式定時睇已合併產品 PR。模型唔可以呼叫呢條路。"""
+    """程式定時睇已合併產品 PR。預設關閉，唔會自動開 pull request。模型唔可以呼叫呢條路。"""
+    if not _status_align_poller_enabled(config):
+        if not getattr(bot, "_status_align_poller_stopped_logged", False):
+            bot._status_align_poller_stopped_logged = True
+            log.info(
+                "代碼已入寫入排程已經停咗：預設唔自動開「代碼已入、記憶未確認」pull request"
+                "（STATUS_ALIGN_POLLER_ENABLED 未開啟；未合併，唔係確認）"
+            )
+        return
     if getattr(bot, "_status_align_poller_started", False):
         return
     bot._status_align_poller_started = True
@@ -1782,6 +1795,9 @@ def start_status_align_poller(bot: Any, config: Config) -> None:
 
 
 async def _status_align_poll_loop(bot: Any, config: Config) -> None:
+    if not _status_align_poller_enabled(config):
+        log.info("代碼已入寫入週期未跑：自動排程已經停咗（未合併，唔係確認）")
+        return
     waiter = getattr(bot, "wait_until_ready", None)
     if callable(waiter):
         try:

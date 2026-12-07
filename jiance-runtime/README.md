@@ -48,7 +48,9 @@ python3 -m parking_review smoke
 
 ## 現況板代碼已入窄路（狀態欄 v1）
 
-狀態欄就係現況板已有標題「## 代碼已入、記憶未確認」。程式見到產品 pull request 合併入 `main`，而且嗰張唔係只改 `jiance檢測倉/` 嘅官方記憶 PR、官方記憶仍然未對齊，就可以用同一支 `GITHUB_STATUS_TOKEN` 只改呢一節，項目只可以係 `ALIGN-###`。
+狀態欄就係現況板已有標題「## 代碼已入、記憶未確認」。自動排程預設已經停咗，Discord 就緒之後唔會自動開呢類 pull request。寫入器仍然留喺程式入面。只有環境變數 `STATUS_ALIGN_POLLER_ENABLED` 設成 `1`、`true`、`on` 或 `yes` 先至會再排程。未設定、空白或其他值都係關閉。呢個開關唔會停讀 `GITHUB_STATUS_TOKEN`。待確認窄路、完整回流、精煉包日期戳仍然用同一支權杖。
+
+開啟之後，程式先會喺見到產品 pull request 合併入 `main`，而且嗰張唔係只改 `jiance檢測倉/` 嘅官方記憶 PR、官方記憶仍然未對齊時，用同一支 `GITHUB_STATUS_TOKEN` 只改呢一節，項目只可以係 `ALIGN-###`。
 
 - v1 嘅 `what` 固定為「只入咗 main、未上雲」。機械人唔會寫成已正式上雲。
 - 只記寫入器第一次出現喺產品 `main` 之後先合併嘅產品 pull request。登陸以 `jiance-runtime/src/parking_review/status_align.py` 喺 `main` 最早一次合併入 main 嘅 pull request 為準：用佢嘅 `merged_at` 做截止，並按編號略過呢張登陸 PR。`merged_at` 早於或等於截止時間嘅都略過。查唔到所屬 pull request 就當未見登陸，嗰個週期完全唔寫。14 日回望只補登陸之後嘅空窗，唔回望登陸之前嘅歷史。
