@@ -641,6 +641,16 @@ def official_rule_answers(memory: OfficialMemory, corpus: str) -> tuple[list[str
         if item_id not in item_ids:
             item_ids.append(item_id)
 
+    if asks_retired_tag_status(corpus) or asks_retired_forum_howto(corpus):
+        lines.append(
+            RETIRED_TAGS_STATUS_LINE
+            if asks_retired_tag_status(corpus)
+            else RETIRED_FORUM_SHELL
+        )
+        _add_file("DISCORD_USAGE.md")
+        _add_file("PACK.md")
+        return lines, files, item_ids, refs
+
     if asks_confirm_path(corpus):
         lines.append(quote_latest_section(memory, REF_CONFIRM_PATH))
         _add_file("REPLY_REFS.md")
@@ -857,13 +867,15 @@ CHECK_NEXT_STEP = (
 )
 REVIEW_ON_GITHUB = (
     "產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。"
-    "Discord「官方討論」用嚟討論。開帖揀一個用法標籤："
-    "可行性初探、提交改動建議。"
+    "審查意見同檢查結果留喺該張 pull request。"
 )
-PICK_USAGE = (
-    "請喺論壇開帖時揀一個用法標籤：可行性初探、提交改動建議。"
-    "收集／確認唔屬同學用法。"
+OFFICIAL_MEMORY_POINTER = (
+    "官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），"
+    "亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。"
+    "產品改動請開對住產品 main 嘅 pull request；"
+    "審查意見同檢查結果留喺該張 pull request。"
 )
+PICK_USAGE = OFFICIAL_MEMORY_POINTER
 
 _CHECK_FAIL_RE = re.compile(
     r"(?:檢查|CI|workflow|Actions|測試).{0,24}(?:失敗|唔過|過唔到|跑唔過|紅|failed|failure)"
@@ -894,6 +906,16 @@ def mentions_retired_query(text: str) -> bool:
     return "齋討論" in blob and ("標籤" in blob or "用法" in blob)
 
 
+def mentions_retired_feasibility(text: str) -> bool:
+    """True when the message names the retired 可行性初探 tag."""
+    return "可行性初探" in (text or "")
+
+
+def mentions_retired_suggestion_tag(text: str) -> bool:
+    """True when the message names the retired 提交改動建議 tag."""
+    return "提交改動建議" in (text or "")
+
+
 OFFICIAL_MEMORY_FOLDER_URL = (
     "https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉"
 )
@@ -901,16 +923,37 @@ OFFICIAL_MEMORY_FOLDER_URL = (
 # Body has no raw github.com URL: apply_index_policy strips non-footer GitHub links.
 RETIRED_QUERY_SHELL = (
     "「查詢／齋討論」呢個用法已經退役。"
-    "官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。"
-    "公開資料夾見依據／索引。而家開帖只揀：可行性初探、提交改動建議。"
+    + OFFICIAL_MEMORY_POINTER
+)
+
+RETIRED_FORUM_SHELL = (
+    "論壇用法標籤已經退役。"
+    + OFFICIAL_MEMORY_POINTER
 )
 
 RETIRED_TAGS_STATUS_LINE = (
-    "「查詢／齋討論」、「請審查、準備入 main」同「解釋檢查失敗」已唔係同學正式用法標籤。"
-    "而家開帖只揀：可行性初探、提交改動建議。"
-    "官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。"
-    "產品 PR 審查寫喺該張 pull request 的 GitHub 留言。"
+    "「查詢／齋討論」、「可行性初探」、「提交改動建議」、"
+    "「請審查、準備入 main」同「解釋檢查失敗」已經退役。"
+    + OFFICIAL_MEMORY_POINTER
 )
+
+
+def asks_retired_forum_howto(text: str) -> bool:
+    """True when asking how to use a retired forum tag."""
+    blob = text or ""
+    named = (
+        mentions_retired_feasibility(blob)
+        or mentions_retired_suggestion_tag(blob)
+        or mentions_retired_query(blob)
+        or mentions_retired_review(blob)
+        or mentions_retired_explain(blob)
+    )
+    if not named:
+        return False
+    return any(
+        k in blob
+        for k in ("點寫", "點樣", "開帖", "點開", "用法", "標籤", "要點", "點提交")
+    )
 
 
 def asks_retired_tag_status(text: str) -> bool:
@@ -920,6 +963,8 @@ def asks_retired_tag_status(text: str) -> bool:
         mentions_retired_explain(blob)
         or mentions_retired_review(blob)
         or mentions_retired_query(blob)
+        or mentions_retired_feasibility(blob)
+        or mentions_retired_suggestion_tag(blob)
     ):
         return False
     return any(

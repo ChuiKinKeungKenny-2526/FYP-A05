@@ -437,7 +437,9 @@ class ZhaiNearMissTests(unittest.TestCase):
         for q in ("點樣提交改動建議？", "可行性初探要點寫？"):
             with self.subTest(q=q):
                 reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
-                self.assertTrue(reply.text.lstrip().startswith("建議格式"), reply.text[:80])
+                self.assertIn("已經退役", reply.text)
+                self.assertIn("PACK.md", reply.text)
+                self.assertNotIn("建議格式", reply.text.split("依據", 1)[0])
                 self.assertFalse(reply.confirm_attempt_rejected)
 
     def test_align_online_does_not_dump_empty_board(self) -> None:
@@ -465,7 +467,7 @@ class ZhaiNearMissTests(unittest.TestCase):
             ("會唔會自動 apply？", "唔會自動改。"),
             ("機械人可唔可以確認官方記憶？", "唔可以。第一線"),
             ("而家精煉包係邊個？", "而家精煉包係 "),
-            ("點樣提交改動建議？", "建議格式"),
+            ("點樣提交改動建議？", "論壇用法標籤已經退役。"),
         ]
         memory = self._local_memory()
         local = self._cfg()
@@ -497,7 +499,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         memory = self._local_memory()
         cfg = self._cfg()
         reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
-        self.assertIn("已唔係同學正式用法標籤", reply.text)
+        self.assertIn("已經退役", reply.text)
         self.assertIn("查詢／齋討論", reply.text)
         self.assertNotIn("用法標籤（檢測倉", reply.text)
         self.assertFalse(
@@ -661,7 +663,8 @@ class ZhaiNearMissTests(unittest.TestCase):
         memory = self._local_memory()
         cfg = self._cfg()
         reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
-        self.assertIn("揀一個用法標籤", reply.text)
+        self.assertIn("已經退役", reply.text)
+        self.assertIn("PACK.md", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
 
     def test_where_product_review_not_status_dump(self) -> None:

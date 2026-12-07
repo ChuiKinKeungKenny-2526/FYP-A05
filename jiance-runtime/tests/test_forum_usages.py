@@ -68,21 +68,32 @@ class ForumUsageTests(unittest.TestCase):
 
     def test_labels_come_from_official_numbered_list(self) -> None:
         labels = usage_labels_from_memory(self._memory())
-        self.assertEqual(labels, ["可行性初探", "提交改動建議"])
-        self.assertEqual(tuple(ALL_USAGES), (Usage.FEASIBILITY, Usage.SUGGESTION))
+        self.assertEqual(labels, [])
+        self.assertEqual(tuple(ALL_USAGES), ())
         self.assertEqual(
             tuple(RETIRED_USAGES),
-            (Usage.QUERY, Usage.REVIEW_PR, Usage.EXPLAIN_CI),
+            (
+                Usage.QUERY,
+                Usage.FEASIBILITY,
+                Usage.SUGGESTION,
+                Usage.REVIEW_PR,
+                Usage.EXPLAIN_CI,
+            ),
         )
         self.assertIs(parse_usage("查詢／齋討論"), Usage.QUERY)
+        self.assertIs(parse_usage("可行性初探"), Usage.FEASIBILITY)
+        self.assertIs(parse_usage("提交改動建議"), Usage.SUGGESTION)
         self.assertIs(parse_usage("解釋檢查失敗"), Usage.EXPLAIN_CI)
         self.assertNotIn(Usage.QUERY, ALL_USAGES)
+        self.assertNotIn(Usage.FEASIBILITY, ALL_USAGES)
+        self.assertNotIn(Usage.SUGGESTION, ALL_USAGES)
         self.assertNotIn(Usage.EXPLAIN_CI, ALL_USAGES)
 
     def test_which_tags_via_feasibility_or_memory(self) -> None:
         labels = usage_labels_from_memory(self._memory())
-        self.assertEqual(labels, ["可行性初探", "提交改動建議"])
+        self.assertEqual(labels, [])
         self.assertNotIn("查詢／齋討論", labels)
+        self.assertNotIn("可行性初探", labels)
 
     def test_retired_query_tag_shell_no_dump(self) -> None:
         memory = self._memory()
@@ -94,8 +105,8 @@ class ForumUsageTests(unittest.TestCase):
         self.assertIn("已經退役", reply.text)
         self.assertIn("PACK.md", reply.text)
         self.assertIn("jiance檢測倉", reply.text)
-        self.assertIn("可行性初探", reply.text)
-        self.assertIn("提交改動建議", reply.text)
+        self.assertIn("CURRENT_STATUS.md", reply.text)
+        self.assertNotIn("而家開帖只揀", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
         self.assertNotIn("現況板待確認項", reply.text)
         self.assertTrue(reply_is_closed_programmatic_shell(reply))
@@ -120,9 +131,11 @@ class ForumUsageTests(unittest.TestCase):
             config=self._cfg(),
             memory=self._memory(),
         )
-        self.assertIn("已唔係同學正式用法標籤", reply.text)
+        self.assertIn("已經退役", reply.text)
         self.assertIn("可行性初探", reply.text)
         self.assertIn("提交改動建議", reply.text)
+        self.assertIn("PACK.md", reply.text)
+        self.assertNotIn("而家開帖只揀", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
         self.assertTrue(reply_is_closed_programmatic_shell(reply))
         self.assertFalse(
@@ -133,16 +146,18 @@ class ForumUsageTests(unittest.TestCase):
             )
         )
 
-    def test_feasibility_and_suggestion_not_false_retired(self) -> None:
+    def test_feasibility_and_suggestion_are_retired_shells(self) -> None:
         memory = self._memory()
         feas = handle_event(
             ForumEvent(usage=Usage.FEASIBILITY, content="可唔可以改口播文案？", author="同學"),
             config=self._cfg(),
             memory=memory,
         )
-        self.assertIn("今次唔入待確認", feas.text)
-        self.assertNotIn("已經退役", feas.text)
-        self.assertNotIn(RETIRED_QUERY_SHELL[:12], feas.text)
+        self.assertIn("已經退役", feas.text)
+        self.assertIn("PACK.md", feas.text)
+        self.assertIn("jiance檢測倉", feas.text)
+        self.assertNotIn("今次唔入待確認", feas.text)
+        self.assertFalse(feas.enter_pending)
         sug = handle_event(
             ForumEvent(
                 usage=Usage.SUGGESTION,
@@ -152,8 +167,10 @@ class ForumUsageTests(unittest.TestCase):
             config=self._cfg(),
             memory=memory,
         )
-        self.assertNotIn("已經退役", sug.text)
-        self.assertNotIn("已唔係同學正式用法標籤", sug.text)
+        self.assertIn("已經退役", sug.text)
+        self.assertIn("PACK.md", sug.text)
+        self.assertNotIn("待確認", sug.text)
+        self.assertFalse(sug.enter_pending)
 
     def test_retired_tag_question_redirects(self) -> None:
         memory = self._memory()
@@ -272,7 +289,8 @@ class ForumUsageTests(unittest.TestCase):
             config=local,
             memory=memory,
         )
-        self.assertIn("今次唔入待確認", feasibility.text)
+        self.assertIn("已經退役", feasibility.text)
+        self.assertIn("PACK.md", feasibility.text)
         self.assertFalse(
             needs_vertex_enrich(
                 feasibility,

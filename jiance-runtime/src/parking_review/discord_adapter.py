@@ -76,7 +76,7 @@ from parking_review.supplement_retry import (
     should_send_inspect_followup,
 )
 from parking_review.thread_history import THREAD_HISTORY_CAP, cap_history
-from parking_review.usages import Usage, parse_usage
+from parking_review.usages import CLASSMATE_USAGES, Usage, parse_usage
 from parking_review.models import ForumEvent, ThreadMessage
 
 log = logging.getLogger(__name__)
@@ -1559,9 +1559,10 @@ async def collect_pending_discussions(
             str(getattr(t, "name", t) or "")
             for t in (getattr(thread, "applied_tags", None) or [])
         )
-        usage_tags = [t for t in tags if parse_usage(t) == Usage.SUGGESTION]
+        current = set(CLASSMATE_USAGES)
+        usage_tags = [t for t in tags if parse_usage(t) in current]
         if not usage_tags and tags:
-            # Untagged threads are skipped; official posts should have a usage tag.
+            # Retired forum tags are not collected. Collect/confirm stays a confirmer action.
             return
         if tags and not usage_tags:
             return

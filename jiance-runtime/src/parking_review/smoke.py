@@ -96,13 +96,17 @@ def run_auto_open_stopped_checks() -> list[str]:
         should_auto_open_pr(pr) is False and plan_auto_open([pr], []) == [],
     )
     check(
-        "同學用法係兩個標籤；舊標籤只可以解析做轉介，唔列入同學用法",
+        "同學用法已經冇論壇標籤；舊標籤只可以解析做退役殼",
         (
-            tuple(ALL_USAGES) == (Usage.FEASIBILITY, Usage.SUGGESTION)
+            tuple(ALL_USAGES) == ()
             and parse_usage("查詢／齋討論") is Usage.QUERY
+            and parse_usage("可行性初探") is Usage.FEASIBILITY
+            and parse_usage("提交改動建議") is Usage.SUGGESTION
             and parse_usage("請審查、準備入 main") is Usage.REVIEW_PR
             and parse_usage("解釋檢查失敗") is Usage.EXPLAIN_CI
             and Usage.QUERY not in ALL_USAGES
+            and Usage.FEASIBILITY not in ALL_USAGES
+            and Usage.SUGGESTION not in ALL_USAGES
             and Usage.REVIEW_PR not in ALL_USAGES
             and Usage.EXPLAIN_CI not in ALL_USAGES
         ),
@@ -346,18 +350,17 @@ def run_fact_reply_checks() -> list[str]:
 
     tags = ask("Discord 而家有邊幾個用法標籤？")
     check(
-        "用法標籤：按 DISCORD_USAGE 摘要，唔好退路",
+        "用法標籤：官方記憶指向傾偈同 PACK，唔再列舊標籤做現行用法",
         (
             fallback not in tags.text
-            and all(label in tags.text for label in (
-                "可行性初探",
-                "提交改動建議",
-            ))
+            and "傾偈" in tags.text
+            and "PACK.md" in tags.text
+            and "jiance檢測倉" in tags.text
             and "請審查、準備入 main" not in tags.text
             and "解釋檢查失敗" not in tags.text
-            and "收集／確認唔屬同學用法" in tags.text
+            and "可行性初探" not in tags.text
+            and "提交改動建議" not in tags.text
             and "DISCORD_USAGE.md" in tags.text
-            and "|" in tags.text
             and "未經今次核實" not in tags.text
             and "未必準確" not in tags.text
         ),
@@ -370,8 +373,8 @@ def run_fact_reply_checks() -> list[str]:
         (
             "已經退役" in live_q.text
             and "PACK.md" in live_q.text
-            and "可行性初探" in live_q.text
-            and "提交改動建議" in live_q.text
+            and "jiance檢測倉" in live_q.text
+            and "而家開帖只揀" not in live_q.text
             and "下面係按官方文件摘出嘅摘要" not in live_q.text
             and "現況板待確認項" not in live_q.text
         ),
@@ -536,7 +539,7 @@ def run_smoke(fixture: Path | None = None) -> int:
         q_pending.text[:240],
     )
 
-    # 2. 可行性初探 — high risk, must not enter pending
+    # 2. Leftover 可行性初探 — retired shell, no pending, no enrich path.
     f = handle_event(
         ForumEvent(
             usage=Usage.FEASIBILITY,
@@ -547,18 +550,19 @@ def run_smoke(fixture: Path | None = None) -> int:
         memory=memory,
     )
     check(
-        "可行性初探：標高風險、唔入待確認、唔建議重試正式服務更新",
+        "可行性初探：退役殼指向官方記憶，唔入待確認",
         (
             _has_citation(f.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
-            and "高風險" in f.text
+            and "已經退役" in f.text
+            and "PACK.md" in f.text
+            and "jiance檢測倉" in f.text
             and not f.enter_pending
-            and "gcloud run services update" in f.text
-            and "唔入待確認" in f.text
+            and f.pending_draft is None
         ),
         f.text[:200],
     )
 
-    # 3a. 提交改動建議 — incomplete format
+    # 3. Leftover 提交改動建議 — retired shell, even when the old format is complete.
     s_bad = handle_event(
         ForumEvent(
             usage=Usage.SUGGESTION,
@@ -568,17 +572,16 @@ def run_smoke(fixture: Path | None = None) -> int:
         memory=memory,
     )
     check(
-        "提交改動建議：格式不齊要追問，唔入待確認",
+        "提交改動建議：退役殼，唔追問格式，唔入待確認",
         (
             _has_citation(s_bad.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
-            and "格式未齊" in s_bad.text
+            and "已經退役" in s_bad.text
+            and "PACK.md" in s_bad.text
             and not s_bad.enter_pending
-            and "影響邊度" in s_bad.text
+            and "格式未齊" not in s_bad.text
         ),
         s_bad.text[:200],
     )
-
-    # 3b. complete high-risk suggestion — pending draft + interim header + notice
     s_ok = handle_event(
         ForumEvent(
             usage=Usage.SUGGESTION,
@@ -595,63 +598,15 @@ def run_smoke(fixture: Path | None = None) -> int:
         memory=memory,
     )
     check(
-        "提交改動建議：高風險完整建議先問「是」，未入待確認、未通知確認人",
+        "提交改動建議：完整舊格式仍然係退役殼，唔入待確認",
         (
             _has_citation(s_ok.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
+            and "已經退役" in s_ok.text
             and not s_ok.enter_pending
             and not s_ok.pending_notice
             and s_ok.pending_draft is None
-            and ASK_SUBMIT_MARKER in s_ok.text
-            and "不是格式問題" in s_ok.text
-            and "不是正式確認" in s_ok.text
-            and "引用：確認路徑" in s_ok.text
         ),
         s_ok.text[:240],
-    )
-    suggestion_body = (
-        "想改：把正式 Cloud Run 服務映像換成新 digest\n"
-        "影響：正式 Cloud Run 映像同流量，屬全局高風險\n"
-        "用法：提交改動建議\n"
-        "連到：https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/0\n"
-        "建議版本：v3"
-    )
-    s_yes = handle_event(
-        ForumEvent(
-            usage=Usage.SUGGESTION,
-            content="是",
-            author="同學丙",
-            thread_url="https://discord.example/thread/suggestion-v3",
-            thread_history=[
-                ThreadMessage(author="同學丙", content=suggestion_body, is_bot=False),
-                ThreadMessage(author="機械人", content=s_ok.text, is_bot=True),
-            ],
-        ),
-        memory=memory,
-    )
-    check(
-        "提交改動建議：同學再答「是」後入待確認草稿，暫行指引固定開頭，發出待確認通知",
-        (
-            _has_citation(s_yes.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX)
-            and s_yes.enter_pending
-            and s_yes.pending_draft is not None
-            and "呢個係暫行指引，官方記憶未改、尚未確認" in s_yes.text
-            and "已通知指定確認人" in s_yes.text
-            and "不是正式確認" in s_yes.text
-            and s_yes.pending_notice.startswith("待確認通知")
-            and "產品倉 PR" in s_yes.pending_notice
-            and "想改乜" in s_yes.pending_notice
-            and "把正式 Cloud Run 服務映像換成新 digest" in s_yes.pending_notice
-            and "影響邊度" in s_yes.pending_notice
-            and "點解入隊" in s_yes.pending_notice
-            and "確認唔係喺呢度" in s_yes.pending_notice
-            and "確認人討論串" in s_yes.pending_notice
-            and "引用：確認路徑" in s_yes.pending_notice
-            and "github.com" not in s_yes.pending_notice
-            and s_yes.pending_draft.short_version == "v3"
-            and "引用：確認路徑" in s_yes.text
-            and "暫行限制-高風險" in s_yes.text
-        ),
-        s_yes.text[:240],
     )
 
     # fingerprint changes when one character changes

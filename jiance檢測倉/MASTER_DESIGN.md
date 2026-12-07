@@ -30,7 +30,7 @@
 | 角色 | 責任 | 限制 |
 |---|---|---|
 | 同學同佢哋嘅編程 AI | 查詢、可行性、向指定確認人講建議、喺分支改產品碼、開**產品** PR | 唔能寫入已拍板；唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 PR；未確認唔當官方 |
-| 雲端第一線 AI（Project B） | 審查對住產品 `main` 嘅 PR（合併閘同長評警報）、整理「建議紀錄」、篩選係咪影響全局；官方問題以 GitHub 官方記憶為準 | **已經運行**：Cloud Run 服務 `parking-review-bot`，專案 `fyp-a05-jiance-review`（地區 `asia-east2`）。讀產品倉 `jiance檢測倉/` 同產品倉官方文件。唔可以確認，唔可以寫已拍板正文，亦唔寫入產品 App 雲端。建議紀錄只係紀錄。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。論壇「官方討論」而家有兩個正式用法標籤：可行性初探、提交改動建議。開帖要揀其中一個。「查詢／齋討論」呢個用法已經退役；官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑；只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時，喺嗰張產品 pull request 留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。自動 @、夜間品質審查、第一線重調都未上線。現況板「待確認」窄路已經上線：只開或更新只改 `jiance檢測倉/` 嘅產品倉 pull request，只改「待確認」節（`PEND-###`）。狀態欄自動寫入功能已有，而家預設關；開着時只開或更新只改同一檔「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 pull request。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。精煉包日期戳寫入已上線。第一版只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期；日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 `pack_version`；唔改硬規則、`required_files` 或其他精煉包正文。機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；指定確認人合併之後先至算寫入。機械人仍然拒絕推 `main`、拒絕合併。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。硬規則仍然唔可以由機械人寫。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。第一線仍然唔可以合併。見 DEC-022。第一線唔可以自行合併或確認 |
+| 雲端第一線 AI（Project B） | 審查對住產品 `main` 嘅 PR（合併閘同長評警報）、整理「建議紀錄」、篩選係咪影響全局；官方問題以 GitHub 官方記憶為準 | **已經運行**：Cloud Run 服務 `parking-review-bot`，專案 `fyp-a05-jiance-review`（地區 `asia-east2`）。讀產品倉 `jiance檢測倉/` 同產品倉官方文件。唔可以確認，唔可以寫已拍板正文，亦唔寫入產品 App 雲端。建議紀錄只係紀錄。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。Discord 用嚟傾偈同交換意見。官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。產品改動開對住產品 main 嘅 pull request。審查意見同檢查結果留喺該張 pull request 嘅 GitHub 留言同 Actions。產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑；只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時，喺嗰張產品 pull request 留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。自動 @、夜間品質審查、第一線重調都未上線。現況板「待確認」窄路已經上線：只開或更新只改 `jiance檢測倉/` 嘅產品倉 pull request，只改「待確認」節（`PEND-###`）。狀態欄自動寫入功能已有，而家預設關；開着時只開或更新只改同一檔「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 pull request。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。精煉包日期戳寫入已上線。第一版只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期；日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 `pack_version`；唔改硬規則、`required_files` 或其他精煉包正文。機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；指定確認人合併之後先至算寫入。機械人仍然拒絕推 `main`、拒絕合併。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。硬規則仍然唔可以由機械人寫。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。第一線仍然唔可以合併。見 DEC-022。第一線唔可以自行合併或確認 |
 | 設計顧問 | 只係顧問，幫指定確認人一項項討論待確認項目 | 同學唔會同佢傾。**唔係必要閘口** |
 | 指定確認人 | 自己改官方記憶檔，開一張只改 `jiance檢測倉/` 嘅產品倉 PR；審閱建議後自己決定點改；將來可用「收集」處理隊列 | 無自動批准、無批量確認。「合 PR #N」仍然只可以由指定確認人使用，包括第一線開出嚟、只改現況板「待確認」或「代碼已入、記憶未確認」，或只改 `jiance檢測倉/PACK.md` 日期戳嘅 PR。產品功能 PR 唔好隨便改 `jiance檢測倉/`，亦永唔用「合」 |
 
@@ -59,12 +59,13 @@
 
 同學用嘅分類清單以 [`PACK.md`](PACK.md) 硬規則第 1 條為準，唔喺呢度另寫一套。短提醒：攝取／排程、密鑰、Artifact Registry `hkparking`、正式 Cloud Run 映像／流量／修訂、破壞 API 或已拍板架構、密鑰抹除類。
 
-- **普通高風險：** 同學自己改正改動後，PR 走返前門就可以合併，唔涉及指定確認人。
-- **最高風險：** AI 已判斷並阻擋；若仍想合併，通知指定確認人；確認人自己用新版本合併並通知同學；同學原 PR 唔合併。普通高風險由同學自修後再過前門，唔涉及指定確認人。封閉名單仍然空，唔好新設。
+- **需要長評同普通短評：** `ai-explain` 檢查成功。「需要長評」嘅第一行同檢查摘要寫「需要長評（唔擋合併）」。模型或整體失敗會自動再試一次。
+- **普通高風險：** `ai-explain` 檢查失敗，要經確認人。同學把確認人指向該張 pull request。該張 pull request 就係紀錄。若阻擋代表官方規則要改，通知確認人更新官方記憶。
+- **最高風險：** `ai-explain` 檢查失敗。同學把確認人指向該張 pull request。該張 pull request 就係紀錄。封閉名單仍然空。
 
 細 diff 都可以係高風險。影響面掃描之後，對齊而且非高風險嘅細 PR，用短評「可以入」，唔使長文。掃到高風險，先出長評，並用較深層模型。
 
-**真正產品 PR 用 GitHub 留言（已經上線）：** 真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。Discord「確認」或反應唔係產品合併。論壇「官方討論」而家有兩個正式用法標籤：可行性初探、提交改動建議。開帖要揀其中一個。「查詢／齋討論」呢個用法已經退役；官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。第一線仍然可以回覆已有討論。唔審每一個直接推去工作分支嘅 commit。
+**真正產品 PR 用 GitHub 留言（已經上線）：** 真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。Discord「確認」或反應唔係產品合併。Discord 用嚟傾偈同交換意見。官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。產品改動開對住產品 main 嘅 pull request。審查意見同檢查結果留喺該張 pull request 嘅 GitHub 留言同 Actions。唔審每一個直接推去工作分支嘅 commit。
 
 **檢查失敗留言（已經上線；產品倉 Actions）：** `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑。只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時，喺嗰張產品 pull request 留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。
 
@@ -72,14 +73,15 @@
 
 歡迎細、可增量嘅 PR。產品倉 pull request 檢查已經喺產品 `main`（見第 9 節同產品倉 `docs/CICD_DESIGN.md`）。推送仍然唔會自動 apply。
 
-## 6. 同學兩個正式用法標籤
+## 6. 官方問題同 Discord
 
-同學日常用法而家有兩個正式標籤，開帖要揀其中一個。「丟精煉包」係開場建議，見 [`PACK.md`](PACK.md)，唔係第三個論壇標籤。指定確認人嘅收集／確認唔屬同學用法。真正產品 PR 的審查寫喺該張 pull request 的 GitHub 留言；Discord 用嚟討論。「查詢／齋討論」呢個用法已經退役；官方問題請直接睇 GitHub 產品倉官方記憶（[`jiance檢測倉/`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉)，尤其 [`PACK.md`](PACK.md)），亦可以用自己嘅 AI 讀呢啲檔。
+官方問題請直接睇 GitHub 產品倉官方記憶（[`jiance檢測倉/`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉)，尤其 [`PACK.md`](PACK.md)），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 [`CURRENT_STATUS.md`](CURRENT_STATUS.md)。
 
-1. 可行性初探：粗略想改，未提交、未推代碼，先問可唔可以、會唔會動全局。今次唔入待確認。
-2. 提交改動建議：已整理好建議，交入篩選。唔影響全局：喺原討論回完就結束。會影響或篩唔清：先通知指定確認人，或由第一線寫「建議紀錄」。若要入現況板待確認：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request；仍然要由指定確認人合併，先至算寫入現況板。狀態欄自動寫入功能已有，而家預設關；開着時只開或更新只改同一檔「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 pull request。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。精煉包日期戳寫入已上線。第一版只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期；日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 `pack_version`；唔改硬規則、`required_files` 或其他精煉包正文。機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；指定確認人合併之後先至算寫入。機械人仍然拒絕推 `main`、拒絕合併。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。硬規則仍然唔可以由機械人寫。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。第一線唔可以自行合併或確認。見 DEC-022。
+Discord 用嚟傾偈同交換意見。產品改動開對住產品 `main` 嘅 pull request。審查意見同檢查結果留喺該張 pull request 的 GitHub 留言同 Actions。
 
-同一單改動由傾、評估、交建議、到貼 PR，都留喺同一討論跟住做，必要時改標籤。只有換成另一件唔同嘅事，先開新討論。若有人另開咗，審查方應連返舊討論，唔好變成兩段失散紀錄。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。檢查全部通過、但因為分支未跟上 `main` 而合併被擋，要喺同一張 pull request 更新分支。
+收集／確認係確認人動作。官方記憶 pull request 只改 `jiance檢測倉/`，由指定確認人自己開、自己合併。
+
+檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。檢查全部通過、但因為分支未跟上 `main` 而合併被擋，要喺同一張 pull request 更新分支。
 
 ## 7. 確認、版本指紋、回流
 
@@ -102,7 +104,7 @@
 
 回覆開頭必須寫明：「呢個係暫行指引，官方記憶未改、尚未確認」，並連到現況板嗰項。
 
-應附一段可直接丟俾同學編程 AI 嘅「只准做呢幾項」清單。可以先做嘅，限於可回溯、唔改官方記憶、亦唔觸及高風險嘅部份：例如喺分支實作、補測試、標明而且唔觸及正式雲端嘅 Demo。要等確認先做嘅：當已拍板、改攝取／密鑰／Artifact Registry／正式 Cloud Run、最高風險合併、以及會改已拍板官方記憶嘅部份。普通高風險：未過前門唔好合併。
+應附一段可直接丟俾同學編程 AI 嘅「只准做呢幾項」清單。可以先做嘅，限於可回溯、唔改官方記憶、亦唔觸及高風險嘅部份：例如喺分支實作、補測試、標明而且唔觸及正式雲端嘅 Demo。要等確認先做嘅：當已拍板、改攝取／密鑰／Artifact Registry／正式 Cloud Run、最高風險合併、以及會改已拍板官方記憶嘅部份。普通高風險同最高風險：`ai-explain` 檢查失敗，把確認人指向該張 pull request。
 
 若普通同高風險綁死拆不開，**默認只准喺分支準備，唔好話先入產品 `main`**。分唔清同樣默認只准分支。
 
@@ -144,7 +146,7 @@ Demo 暫用必須寫「用到幾時」。過期之後，收集時要再出現，
 - 產品倉 CI 路徑（按改動範圍檢查、只讀 `terraform plan`、唔 apply）已經喺產品 `main`。設計同而家嘅範圍見產品倉 `docs/CICD_DESIGN.md`。呢個資料夾唔複製該 workflow。
 - 產品倉 `main` 其餘保護同 GitHub Environment `gcp-apply` 以產品倉 `docs/OFFICIAL_STATUS.md` 為準。呢個資料夾唔改產品倉保護。「Require branches to be up to date before merging」見 [`HARNESS.md`](HARNESS.md) 第 9 節：指定確認人於 2026-12-01 親眼確認 Settings 核取方塊已經開啟。呢個資料夾冇用 API 核對 `strict`。`docs/OFFICIAL_STATUS.md` 喺 `57bc162` 仍有一句 2026-11-29 紀錄寫 `strict` 係 false；審查時跟 HARNESS 第 9 節，唔好用嗰句話分支可以落後 `main` 仍合併。
 - 官方記憶必須經產品倉 pull request 入 `main`。產品倉 `main` 必需要求狀態檢查係 `ci`、`high-risk`、`ai-explain`，`enforce_admins` 係 true。`require_code_owner_reviews` 仍然係 false。見 [`HARNESS.md`](HARNESS.md) 第 7 節同 [`CODEOWNERS`](CODEOWNERS)。
-- 獨立審查專案 `fyp-a05-jiance-review`（地區 `asia-east2`，帳單已連結）已經開立。第一線 Cloud Run 服務 `parking-review-bot` 正在運行，讀產品倉 `jiance檢測倉/` 同產品倉官方文件。佢唔可以確認，唔可以寫已拍板正文，亦冇寫入產品 App 專案嘅權限。Discord 伺服器「泊車副駕 官方」已經存在；論壇「官方討論」而家有兩個正式用法標籤，第一線可以回覆呢兩個用法。「查詢／齋討論」呢個用法已經退役。#檢查通知同只有確認人可睇嘅 #待確認通知已經存在並在用。
+- 獨立審查專案 `fyp-a05-jiance-review`（地區 `asia-east2`，帳單已連結）已經開立。第一線 Cloud Run 服務 `parking-review-bot` 正在運行，讀產品倉 `jiance檢測倉/` 同產品倉官方文件。佢唔可以確認，唔可以寫已拍板正文，亦冇寫入產品 App 專案嘅權限。Discord 伺服器「泊車副駕 官方」已經存在，用嚟傾偈同交換意見。官方問題讀 `jiance檢測倉/`（尤其 PACK.md）。而家狀態跟 CURRENT_STATUS.md。#檢查通知同只有確認人可睇嘅 #待確認通知已經存在並在用。
 
 **仍然係已知差距或未確認（唔好當成已經完結）：**
 
@@ -175,10 +177,9 @@ python3 scripts/check_memory_schema.py
 
 以下方向已拍板，但列出嘅部份尚未建成。詳情見現況板「理想／未做」同相關決策紀錄。
 
-- 同學尚未獲通知開始使用。見 [`DISCORD_USAGE.md`](DISCORD_USAGE.md)。
-- 產品合併前門、GitHub 留言、現況板窄路同 apply 方便做法（詳見現況板 `IDEA-004`）：（1）產品 `main` 合併掣已經強制 `ci`、`high-risk` 同 `ai-explain`；（2）真正產品 PR 的審查主場已經係 GitHub 留言；Discord 只用嚟討論。論壇「官方討論」而家有兩個正式用法標籤：可行性初探、提交改動建議。開帖要揀其中一個。「查詢／齋討論」呢個用法已經退役；官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md）。（3）監測／第一線機械人寫入現況板「待確認」（`PEND-###`）的窄路已經上線：只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文；狀態欄定名為現況板「代碼已入、記憶未確認」（只限 `ALIGN-###`）。狀態欄自動寫入功能已有，而家預設關。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。精煉包日期戳寫入已上線。第一版只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期；日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 `pack_version`；唔改硬規則、`required_files` 或其他精煉包正文。機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；指定確認人合併之後先至算寫入。機械人仍然拒絕推 `main`、拒絕合併。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。硬規則仍然唔可以由機械人寫。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。觸發同跳過條件見 DEC-022。（4）`bash scripts/dispatch-official-apply.sh` 仍然要先打準 `APPLY` 先會 dispatch；已列名嘅 `gcp-apply` User reviewer 用已登入 `gh` 可以只自動批准呢一次剛 dispatch 的 run；若自動批准失敗或登入唔在名單，仍然要人手批准。GUI `confirm` 仍然要打準 `APPLY`。本地 `terraform apply` 唔係官方。Dispatch 本身唔係 terraform apply。
+- 產品合併前門、GitHub 留言、現況板窄路同 apply 方便做法（詳見現況板 `IDEA-004`）：（1）產品 `main` 合併掣已經強制 `ci`、`high-risk` 同 `ai-explain`；（2）真正產品 PR 的審查主場已經係 GitHub 留言；Discord 只用嚟討論。Discord 用嚟傾偈同交換意見。官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。產品改動開對住產品 main 嘅 pull request。審查意見同檢查結果留喺該張 pull request 嘅 GitHub 留言同 Actions。（3）監測／第一線機械人寫入現況板「待確認」（`PEND-###`）的窄路已經上線：只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文；狀態欄定名為現況板「代碼已入、記憶未確認」（只限 `ALIGN-###`）。狀態欄自動寫入功能已有，而家預設關。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。精煉包日期戳寫入已上線。第一版只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期；日期用指定確認人合併官方記憶 PR 當日嘅香港日期；唔會自動升 `pack_version`；唔改硬規則、`required_files` 或其他精煉包正文。機械人只開或更新一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；指定確認人合併之後先至算寫入。機械人仍然拒絕推 `main`、拒絕合併。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。硬規則仍然唔可以由機械人寫。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。觸發同跳過條件見 DEC-022。（4）`bash scripts/dispatch-official-apply.sh` 仍然要先打準 `APPLY` 先會 dispatch；已列名嘅 `gcp-apply` User reviewer 用已登入 `gh` 可以只自動批准呢一次剛 dispatch 的 run；若自動批准失敗或登入唔在名單，仍然要人手批准。GUI `confirm` 仍然要打準 `APPLY`。本地 `terraform apply` 唔係官方。Dispatch 本身唔係 terraform apply。
 
-Discord 伺服器「泊車副駕 官方」已經存在。論壇「官方討論」而家有兩個正式用法標籤（可行性初探、提交改動建議），第一線可以回覆呢兩個用法。「查詢／齋討論」呢個用法已經退役。#檢查通知同只有確認人可睇嘅 #待確認通知已經存在並在用，唔再列做未實作。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑；只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。自動 @、夜間品質審查、第一線重調未上線，唔好寫成已經運行，亦唔好當成已經拍板嘅下一期。獨立審查專案（Project B）`fyp-a05-jiance-review`（地區 `asia-east2`，帳單已連結）同第一線 Cloud Run 服務 `parking-review-bot` 已經運行，見第 3 節同第 9 節。唔再列做未實作。硬限制不變：唔可以確認，唔可以寫已拍板正文，唔寫入產品 App 雲端。
+Discord 伺服器「泊車副駕 官方」已經存在。Discord 用嚟傾偈同交換意見。官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。#檢查通知同只有確認人可睇嘅 #待確認通知已經存在並在用，唔再列做未實作。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑；只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。自動 @、夜間品質審查、第一線重調未上線，唔好寫成已經運行，亦唔好當成已經拍板嘅下一期。獨立審查專案（Project B）`fyp-a05-jiance-review`（地區 `asia-east2`，帳單已連結）同第一線 Cloud Run 服務 `parking-review-bot` 已經運行，見第 3 節同第 9 節。唔再列做未實作。硬限制不變：唔可以確認，唔可以寫已拍板正文，唔寫入產品 App 雲端。
 
 產品倉 CI／官方 apply 路徑，同產品倉 `main` 必需要求狀態檢查 `ci`、`high-risk`、`ai-explain`，已經落地，見第 9 節。唔再列做未實作。
 

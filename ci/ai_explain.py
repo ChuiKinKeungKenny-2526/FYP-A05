@@ -51,6 +51,9 @@ HEADINGS = {
     DECISION_MAXIMUM: "最高風險",
     DECISION_LONG: "需要長評",
 }
+# Loud non-blocking line. The check still has to exist before merge;
+# this conclusion is success so it does not block the merge button.
+LONG_CLEAR_LINE = "需要長評（唔擋合併）"
 NOT_REVIEWED = "未審查，因為 high-risk 未通過"
 MAXIMUM_RISK_LINE = "呢張原 pull request 唔可以合併。確認人會合併一個新版本。"
 REVIEW_UNAVAILABLE = "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
@@ -738,6 +741,12 @@ def _strip_fence(text: str) -> str:
     return stripped
 
 
+def comment_heading(decision: str) -> str:
+    if decision == DECISION_LONG:
+        return LONG_CLEAR_LINE
+    return HEADINGS[decision]
+
+
 def long_comment(decision: str, argon_text: str) -> str:
     text = _strip_fence(argon_text)
     if not text:
@@ -746,7 +755,7 @@ def long_comment(decision: str, argon_text: str) -> str:
         text = text[:ARGON_CAP] + "\n[截斷]\n"
     if decision == DECISION_MAXIMUM and MAXIMUM_RISK_LINE not in text:
         text = MAXIMUM_RISK_LINE + "\n\n" + text
-    heading = HEADINGS[decision]
+    heading = comment_heading(decision)
     if not text.startswith(heading):
         text = heading + "\n\n" + text
     return MARKER + "\n" + text + "\n"
@@ -768,11 +777,32 @@ def judge(resolved: Resolved, change_set: ChangeSet, model: Any) -> Outcome:
     if not isinstance(argon_raw, str):
         _fail_model_call("回覆格式唔啱")
     comment = attach_visibility_note(long_comment(decision, argon_raw), change_set.visibility_note)
+    if decision == DECISION_LONG:
+        title = LONG_CLEAR_LINE
+        summary = LONG_CLEAR_LINE + "\n\nhead " + resolved.head_sha
+        return Outcome("success", title, summary, comment, True, tuple(models))
     title = HEADINGS[decision]
     summary = title + "\n\nhead " + resolved.head_sha
     if decision == DECISION_MAXIMUM:
         summary = title + "\n\n" + MAXIMUM_RISK_LINE + "\n\nhead " + resolved.head_sha
+    # 普通高風險 and 最高風險 fail the check. Only 普通高風險 is the
+    # confirmer path named in the 2026-12-08 standard; 最高風險 stays a
+    # failing check because the comment still says this pull request is blocked.
     return Outcome("failure", title, summary, comment, True, tuple(models))
+
+
+def judge_with_model_retry(resolved: Resolved, change_set: ChangeSet, model: Any) -> Outcome:
+    """One automatic retry when the model call or the whole review fails closed.
+
+    A finished comment is not retried. After a retry, 需要長評 and ordinary
+    comments are success; 普通高風險 and 最高風險 still fail.
+    """
+    try:
+        return judge(resolved, change_set, model)
+    except FailClosed as exc:
+        if exc.message != REVIEW_UNAVAILABLE:
+            raise
+        return judge(resolved, change_set, model)
 
 
 def not_reviewed_outcome(head_sha: str) -> Outcome:
@@ -1892,7 +1922,7 @@ def run_review(state: dict[str, Any], api: Any, model: Any, *, details_url: str 
     try:
         resolved = resolved_from_state(state)
         change_set = change_set_from_state(state)
-        outcome = judge(resolved, change_set, model)
+        outcome = judge_with_model_retry(resolved, change_set, model)
         sys.stdout.write("ai-explain decision-models=%s conclusion=%s\n" % (",".join(outcome.models), outcome.conclusion))
         apply_comment(api, resolved.number, outcome.comment, create=outcome.create_comment)
         publish_check(
@@ -2758,7 +2788,66 @@ def _self_test() -> int:
         }
     )
     outcome = judge(resolved, miss, model)
-    check("needs long review calls argon and fails", outcome.conclusion == "failure" and outcome.models[-1] == MODEL_ARGON)
+    check(
+        "needs long review calls argon and succeeds without blocking merge",
+        outcome.conclusion == "success"
+        and outcome.models[-1] == MODEL_ARGON
+        and outcome.title == LONG_CLEAR_LINE
+        and outcome.summary.startswith(LONG_CLEAR_LINE)
+        and outcome.comment.startswith(MARKER + "\n" + LONG_CLEAR_LINE + "\n"),
+    )
+
+    class FlakyModel:
+        def __init__(self, fail_times: int, hydrogen: str, argon: str = "長評正文"):
+            self.fail_times = fail_times
+            self.hydrogen = hydrogen
+            self.argon = argon
+            self.calls: list[str] = []
+
+        def generate(self, model: str, prompt: str) -> str:
+            self.calls.append(model)
+            if len(self.calls) <= self.fail_times:
+                raise FailClosed(REVIEW_UNAVAILABLE)
+            if model == MODEL_HYDROGEN:
+                return self.hydrogen
+            if model == MODEL_ARGON:
+                return self.argon
+            raise FailClosed(REVIEW_UNAVAILABLE)
+
+    flaky_long = FlakyModel(1, '{"decision":"needs_long_review","short_comment":""}')
+    retried_long = judge_with_model_retry(resolved, miss, flaky_long)
+    check(
+        "model failure retries once and a long review then succeeds",
+        retried_long.conclusion == "success"
+        and retried_long.title == LONG_CLEAR_LINE
+        and flaky_long.calls == [MODEL_HYDROGEN, MODEL_HYDROGEN, MODEL_ARGON],
+    )
+    flaky_allow = FlakyModel(1, '{"decision":"allow","short_comment":"可以入"}')
+    retried_allow = judge_with_model_retry(resolved, miss, flaky_allow)
+    check(
+        "model failure retries once and an ordinary comment succeeds",
+        retried_allow.conclusion == "success"
+        and retried_allow.title == "可以入"
+        and flaky_allow.calls == [MODEL_HYDROGEN, MODEL_HYDROGEN],
+    )
+    flaky_risk = FlakyModel(1, '{"decision":"ordinary_high_risk","short_comment":""}', "普通高風險說明。")
+    retried_risk = judge_with_model_retry(resolved, miss, flaky_risk)
+    check(
+        "after retry ordinary high risk still fails the check",
+        retried_risk.conclusion == "failure"
+        and "普通高風險" in retried_risk.comment
+        and LONG_CLEAR_LINE not in retried_risk.title,
+    )
+    flaky_dead = FlakyModel(4, '{"decision":"allow","short_comment":"可以入"}')
+    dead = False
+    try:
+        judge_with_model_retry(resolved, miss, flaky_dead)
+    except FailClosed as exc:
+        dead = exc.message == REVIEW_UNAVAILABLE
+    check(
+        "a second model failure stays closed",
+        dead and flaky_dead.calls == [MODEL_HYDROGEN, MODEL_HYDROGEN],
+    )
     model = ScriptedModel({MODEL_HYDROGEN: "唔係 JSON"})
     parse_failed = False
     try:
@@ -3119,7 +3208,9 @@ def _self_test() -> int:
     )
     check(
         "each model starts on global and walks eu only after its own 429",
-        review_outcome.conclusion == "failure"
+        review_outcome.conclusion == "success"
+        and LONG_CLEAR_LINE in review_outcome.comment
+        and LONG_CLEAR_LINE in review_outcome.summary
         and review_outcome.models == (MODEL_HYDROGEN, MODEL_ARGON)
         and len(review_calls) == 3
         and MODEL_HYDROGEN in review_calls[0]
@@ -3281,7 +3372,7 @@ def _self_test() -> int:
         hidden_public: list[str],
         hidden_log: list[str],
         usage: bool = False,
-        reason_count: int = 2,
+        reason_count: int = 3,
     ) -> None:
         result = exercise(transport)
         secrets = [
@@ -3343,7 +3434,7 @@ def _self_test() -> int:
         )
         reason_lines = [line for line in log_lines if not line.startswith("ai-explain: 模型呼叫 usageMetadata")]
         usage_lines = [line for line in log_lines if line.startswith("ai-explain: 模型呼叫 usageMetadata")]
-        ok = ok and len(reason_lines) == reason_count and len(usage_lines) == (2 if usage else 0)
+        ok = ok and len(reason_lines) == reason_count and len(usage_lines) == (3 if usage else 0)
         if not ok:
             print("debug", name)
             print("gen_err", result["gen_err"])
@@ -3436,7 +3527,7 @@ def _self_test() -> int:
         ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "Quota"],
         ["fyp-a05-jiance-standby", "aiplatform.us.rep", "locations/us"],
-        reason_count=4,
+        reason_count=6,
     )
     expect_failure(
         "judge log reports whatever HTTP status came back",
@@ -3458,7 +3549,7 @@ def _self_test() -> int:
         ["HTTP 429", "RESOURCE_EXHAUSTED", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "echo"],
         ["echo", "fyp-a05-jiance-standby"],
-        reason_count=4,
+        reason_count=6,
     )
     expect_failure(
         "a long vertex message is truncated in the log",
@@ -3466,7 +3557,7 @@ def _self_test() -> int:
         ["Quota", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "Quota", "TAILMARKER"],
         ["TAILMARKER"],
-        reason_count=4,
+        reason_count=6,
     )
     expect_failure(
         "list-wrapped vertex error still logs the short status",
@@ -3487,7 +3578,7 @@ def _self_test() -> int:
         ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded", "位置=global", "位置=eu"],
         ["429", "RESOURCE_EXHAUSTED", "Quota"],
         ["fyp-a05-jiance-standby"],
-        reason_count=4,
+        reason_count=6,
     )
     expect_failure(
         "safety finishReason is logged and stays out of the public text",
@@ -3730,7 +3821,7 @@ def _self_test() -> int:
             ["HTTP 429", "RESOURCE_EXHAUSTED", "Quota exceeded", "位置=global", "位置=eu"],
             ["429", "RESOURCE_EXHAUSTED", "Quota", "short_comment"],
             ["short_comment", "fyp-a05-jiance-standby", "aiplatform.us.rep"],
-            reason_count=4,
+            reason_count=6,
         )
         urllib.request.urlopen = open_net  # type: ignore[assignment]
         expect_failure(
@@ -3982,7 +4073,7 @@ def _self_test() -> int:
     check(
         "unparsed review fails closed",
         code == 1
-        and bad_model.calls == [MODEL_HYDROGEN]
+        and bad_model.calls == [MODEL_HYDROGEN, MODEL_HYDROGEN]
         and auth_api.checks[-1]["conclusion"] == "failure"
         and auth_api.checks[-1]["status"] == "completed"
         and auth_api.checks[-1]["output"]["summary"].startswith(REVIEW_UNAVAILABLE)
