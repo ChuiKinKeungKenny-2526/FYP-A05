@@ -43,6 +43,12 @@ _MERGE_NUM_START = re.compile(
     r"^\s*合\s*(PR\s*)?#?\d+\b",
     re.I,
 )
+# Line starts with OK可以合／好OK可以合／可以合, even with trailing「再繼續／再傾」.
+# (?!理) avoids「可以合理…」普通討論假陽性；「可以合併…」仍會命中並失敗閉合。
+_OK_MERGE_START = re.compile(
+    r"^\s*(?:(?:好\s*)?OK\s*可以合|可以合(?!理))",
+    re.I,
+)
 # 「請合 PR #N」/「合 PR #N」/「可以合 #N」embedded in a write or follow-up ask.
 _MERGE_ASK = re.compile(
     r"(請\s*合\s*PR\s*#?\d+|合\s*PR\s*#\d+|可以合\s*(PR\s*)?#\d+)",
@@ -89,7 +95,7 @@ def is_commandish_confirm(text: str) -> bool:
     blob = text or ""
     if is_short_confirm_only(blob):
         return True
-    if _MERGE_FIRST.match(blob) or _MERGE_NUM_START.match(blob):
+    if _MERGE_FIRST.match(blob) or _MERGE_NUM_START.match(blob) or _OK_MERGE_START.match(blob):
         return True
     if _MERGE_ASK.search(blob):
         return True
@@ -105,7 +111,7 @@ def is_text_confirm_attempt(text: str) -> bool:
         return False
     if is_short_confirm_only(text):
         return True
-    if _MERGE_FIRST.match(text) or _MERGE_NUM_START.match(text):
+    if _MERGE_FIRST.match(text) or _MERGE_NUM_START.match(text) or _OK_MERGE_START.match(text):
         return True
     if _MERGE_ASK.search(text):
         return True
