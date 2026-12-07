@@ -502,8 +502,32 @@ def asks_align_online(text: str) -> bool:
             "有冇開",
             "有沒有開",
             "已經上線",
+            "已上線",
             "而家係咪",
             "poller",
+            "邊句先啱",
+            "有冇分別",
+            "文件寫法",
+        )
+    )
+
+
+def asks_format_vs_official(text: str) -> bool:
+    """True when asking whether format examples outrank official docs."""
+    blob = text or ""
+    if "格式例子" not in blob and "格式範例" not in blob:
+        return False
+    return any(
+        k in blob
+        for k in (
+            "官方",
+            "USER_FUNCTIONS",
+            "邊份先",
+            "先係官方",
+            "優先",
+            "第二",
+            "功能總表",
+            "功能表",
         )
     )
 

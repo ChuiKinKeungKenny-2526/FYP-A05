@@ -38,6 +38,7 @@ from parking_review.official_pack import (
 from parking_review.product_facts import asks_user_functions, fact_sheet_answer
 from parking_review.query_topics import (
     asks_align_online,
+    asks_format_vs_official,
     enrich_official_excerpts,
     official_rule_answers,
     query_item_lines,
@@ -375,6 +376,12 @@ def _query_substance(
             f"而家呢個行程環境嘅 STATUS_ALIGN_POLLER_ENABLED 係「{poller_label}」。"
             "唔好把文件句直接講成而家服務一定開住；現況板 ALIGN 節列出嘅係「代碼已入、記憶未確認」項。"
         )
+    if asks_format_vs_official(event.content):
+        lines.append(
+            "決定次序：先睇官方文件（包括 docs/USER_FUNCTIONS.md、docs/OFFICIAL_STATUS.md、"
+            "README、現況板），再睇程式化摘要；格式例子只係輔助寫法，唔係第二份官方基準，"
+            "亦唔好另開格式總表。REPLY_REFS.md「最新版」表只係目錄。"
+        )
     item_lines = query_item_lines(memory, corpus)
     if item_lines:
         lines.extend(item_lines)
@@ -389,10 +396,13 @@ def _query_substance(
     fact_lines, fact_files = fact_sheet_answer(memory, corpus, config)
     fact_only = (
         bool(fact_lines)
+        and not lines
         and not rule_lines
         and not item_lines
         and not asks_board_status(event.content)
         and not asks_pack_version(event.content)
+        and not asks_align_online(event.content)
+        and not asks_format_vs_official(event.content)
     )
     if fact_only:
         return fact_lines, list(fact_files), [], [], True

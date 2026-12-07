@@ -21,13 +21,20 @@ _MERGE_CMD = re.compile(
     re.I,
 )
 # Near-miss short merge authorizations classmates may paste in Discord.
+# Allow optional「OK／好OK」prefix and optional「#N／PR #N」suffix.
 _SHORT_MERGE = re.compile(
-    r"^\s*(可以合|好OK可以合|好\s*OK\s*可以合|合了先|合咗先|合先)\s*[。.!！]*\s*$",
+    r"^\s*("
+    r"(好\s*)?OK\s*可以合|"
+    r"可以合|"
+    r"好OK可以合|"
+    r"好\s*OK\s*可以合|"
+    r"合了先|合咗先|合先"
+    r")(\s*(PR\s*)?#?\d+)?\s*[。.!！]*\s*$",
     re.I,
 )
-# 「請合 PR #N」/「合 PR #N」embedded in a write or follow-up ask.
+# 「請合 PR #N」/「合 PR #N」/「可以合 #N」embedded in a write or follow-up ask.
 _MERGE_ASK = re.compile(
-    r"(請\s*合\s*PR\s*#?\d+|合\s*PR\s*#\d+)",
+    r"(請\s*合\s*PR\s*#?\d+|合\s*PR\s*#\d+|可以合\s*(PR\s*)?#\d+)",
     re.I,
 )
 _SHORT = re.compile(
