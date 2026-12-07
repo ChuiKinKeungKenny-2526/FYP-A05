@@ -229,7 +229,7 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_align_mixed_doc_triggers_split(self) -> None:
         self.assertTrue(
             asks_align_online(
-                "現況板寫 ALIGN 代碼已入記憶未確認，但確認路徑又寫狀態欄寫入已上線，邊句先啱？"
+                "現況板寫 ALIGN 代碼已入記憶未確認，但確認路徑又寫狀態欄自動寫入功能已有而家預設關，邊句先啱？"
             )
         )
 
@@ -282,9 +282,9 @@ class ZhaiNearMissTests(unittest.TestCase):
     def test_align_split_skips_vertex_enrich(self) -> None:
         reply = Reply(
             text=(
-                "ALIGN／狀態欄寫入：已拍板文件（確認路徑／DEC-022）寫「狀態欄寫入已上線」；"
+                "ALIGN／狀態欄寫入：狀態欄自動寫入功能已有，而家預設關；"
                 "而家呢個行程環境嘅 STATUS_ALIGN_POLLER_ENABLED 係「未設／關閉（預設關）」。"
-                "唔好把文件句直接講成而家服務一定開住；現況板 ALIGN 節列出嘅係「代碼已入、記憶未確認」項。"
+                "文件同而家要分開睇；現況板 ALIGN 節列出嘅係「代碼已入、記憶未確認」項。"
             ),
             citation=Citation(pack_version="PACK-test", commit_sha="x"),
         )
@@ -473,7 +473,7 @@ class ZhaiNearMissTests(unittest.TestCase):
             config=cfg,
             memory=memory,
         )
-        self.assertIn("唔好把文件句直接講成而家服務一定開住", reply.text)
+        self.assertIn("文件同而家要分開睇", reply.text)
         self.assertNotIn("現況板待確認項", reply.text)
         # Still skip enrich
         self.assertFalse(
