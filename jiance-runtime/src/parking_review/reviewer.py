@@ -190,6 +190,16 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
     # 官方文件摘要殼（功能庫存／預設摘錄）已帶依據；程式殼已可用，唔好用 429 通知弄成似未完成。
     if "下面係按官方文件摘出嘅摘要，唔係第二份官方基線，亦唔係確認。" in blob and "依據：" in blob:
         return False
+    # 已拍板短固定句／建議格式／高風險清單／精煉包／現況板清單：程式答已完整。
+    stripped = blob.lstrip()
+    if stripped.startswith("唔會自動改。") or stripped.startswith("唔可以。第一線"):
+        return False
+    if stripped.startswith("高風險（未確認前唔入產品 main）"):
+        return False
+    if stripped.startswith("而家精煉包係 ") or stripped.startswith("現況板待確認項："):
+        return False
+    if stripped.startswith("建議格式") or stripped.startswith("暫行限制"):
+        return False
     if event.channel_kind not in {"forum", "confirmer_thread"}:
         return False
     if (cfg.llm_provider or "stub").lower() != "vertex":
@@ -388,7 +398,17 @@ def _query_substance(
     if asks_pack_version(event.content):
         lines.append(f"而家精煉包係 {memory.pack_version}。")
     if asks_board_status(event.content):
-        lines.extend(board_status_lines(memory))
+        # ALIGN 上線／poller 問句由 asks_align_online 答「文件 vs 而家」；
+        # 除非同學同時問現況板／待確認／隊列／Demo，否則唔好再 dump 空板清單。
+        if asks_align_online(event.content):
+            board_intent = any(
+                k in (event.content or "")
+                for k in ("現況板", "待確認", "隊列", "Demo 暫用", "有冇待確認", "寫咗啲乜")
+            )
+            if board_intent:
+                lines.extend(board_status_lines(memory))
+        else:
+            lines.extend(board_status_lines(memory))
     if asks_align_online(event.content):
         poller_on = False
         if config is not None:
