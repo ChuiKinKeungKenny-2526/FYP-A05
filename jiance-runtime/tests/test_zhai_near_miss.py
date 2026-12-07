@@ -10,6 +10,7 @@ from parking_review.confirm_guard import (
     is_commandish_confirm,
     is_short_confirm_only,
     is_text_confirm_attempt,
+    matches_structural_auth,
 )
 from parking_review.models import Citation, ForumEvent, OfficialMemory, Reply
 from parking_review.product_facts import asks_user_functions
@@ -111,6 +112,35 @@ class ZhaiNearMissTests(unittest.TestCase):
                 self.assertTrue(is_text_confirm_attempt(text), text)
                 self.assertTrue(is_commandish_confirm(text), text)
 
+    def test_structural_auth_new_shapes_fails_closed(self) -> None:
+        """Shapes the old full-phrase lists would miss; stance* + action + trail*."""
+        for text in (
+            "好啊OK可以合",
+            "嗯喔，可以合",
+            "咁就合先",
+            "好，合啦",
+            "那就合併先",
+            "OK啦批准先",
+            "嗯那就合啦",
+            "好OK合併先",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(matches_structural_auth(text), text)
+                self.assertTrue(is_text_confirm_attempt(text), text)
+                self.assertTrue(is_commandish_confirm(text), text)
+
+    def test_procedure_question_not_authorization(self) -> None:
+        for text in (
+            "咁可唔可以合？",
+            "可唔可以合",
+            "可唔可以合併？",
+            "可唔可以自己合？",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(is_text_confirm_attempt(text), text)
+                self.assertFalse(is_commandish_confirm(text), text)
+                self.assertFalse(matches_structural_auth(text), text)
+
     def test_可唔可以合_asks_confirm_path_not_inventory_only(self) -> None:
         self.assertTrue(asks_confirm_path("咁可唔可以合？"))
         self.assertTrue(asks_confirm_path("可唔可以合"))
@@ -125,12 +155,14 @@ class ZhaiNearMissTests(unittest.TestCase):
             "確認人合咗先至可以入產品 main。",
             "合埋兩個模組先傾",
             "咁合埋兩個模組先傾",
+            "合併兩個模式先傾",
             "咁可唔可以合？",
             "當確認路徑點寫？",
             "點樣先算正式確認？",
         ):
             with self.subTest(text=text):
                 self.assertFalse(is_commandish_confirm(text), text)
+                self.assertFalse(is_text_confirm_attempt(text), text)
 
     def test_可以合理_discussion_not_commandish(self) -> None:
         text = "可以合理地安排兩個模式。"

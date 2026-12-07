@@ -2,6 +2,11 @@
 
 Temporary official gate (until IDEA-003 exists):
 A product pull request that only changes jiance檢測倉/ + python3 scripts/check_memory_schema.py + designated confirmer review.
+
+Authorization near-misses use a *structural* matcher (stance → action → trail),
+not an ever-growing list of full Discord utterances. Procedure questions
+(可唔可以＋合／合併／…) are not authorization; query_topics.asks_confirm_path
+routes those to 確認路徑.
 """
 
 from __future__ import annotations
@@ -14,78 +19,89 @@ CONFIRM_TEMP_GATE = (
     "呢個唔算確認。Emoji、讚好、一句「OK」，或者喺 Discord 打「確認」，永遠唔會寫入已拍板。"
 )
 
-# Short confirm-like utterances. Longer design discussion that merely contains
-# the word 確認 in a sentence about the process is handled more loosely.
-_MERGE_CMD = re.compile(
-    r"^\s*合\s*PR\s*#?\d+\s*[。.!！]*\s*$",
-    re.I,
-)
-# Near-miss short merge authorizations classmates may paste in Discord.
-# Allow optional「OK／好OK」prefix and optional「#N／PR #N」suffix.
-_SHORT_MERGE = re.compile(
-    r"^\s*("
-    r"(好\s*)?OK\s*可以合|"
-    r"可以合|"
-    r"好OK可以合|"
-    r"好\s*OK\s*可以合|"
-    r"合了先|合咗先|合先"
-    r")(\s*(PR\s*)?#?\d+)?\s*[。.!！]*\s*$",
-    re.I,
-)
-# Line starts with 合咗先／合了先／合先, even with trailing「再繼續」etc.
-_MERGE_FIRST = re.compile(
-    # No \b: CJK has no word-boundary between 先 and 再.
-    r"^\s*(合了先|合咗先|合先)",
-    re.I,
-)
-# Line starts with 合 #N／合 PR #N／合N (authorization with optional trailing text).
-_MERGE_NUM_START = re.compile(
-    r"^\s*合\s*(PR\s*)?#?\d+\b",
-    re.I,
-)
-# Line-start authorize family (classmate Discord paste), with optional trailing text.
-# 1) 好／OK／可以合 — allow punctuation between particles（「好，可以合」「OK，可以合」）.
-#    (?!理) avoids「可以合理…」；「可以合併…」仍命中。
-# 2) Short merge/approve particles: 合啦／合埋先／合呢張／LGTM／批准先／就當確認／合併入 main…
-#    「合埋兩個模組…」唔會命中（要「合埋先」）；「當確認路徑」唔會命中。
-_OK_MERGE_START = re.compile(
-    # 好／好呀／好啊／好喔／好嘅／嗯／OK／OK呀… 可插標點，然後可以合（排除可以合理）
-    # Soft particles: 呀啊喔嘅喇啦 — covers live leaks 好喔／好嘅／OK呀可以合
-    r"^\s*(?:(?:好(?:呀|啊|喔|嘅|喇|啦)?|嗯)\s*[,，、。.!！:：]?\s*)?(?:OK(?:呀|啊|喔|嘅|喇|啦)?\s*[,，、。.!！:：]?\s*)?可以合(?!理)",
-    re.I,
-)
-_AUTH_CMD_START = re.compile(
-    r"^\s*(?:"
-    r"合(?:啦|喇|咗|了)(?!理)|"
-    r"合完(?:先|啦|喇|再)|"
-    r"合得(?:先|啦|喇)|"
-    r"就合(?:啦|喇|先)|"
-    # Discourse marker + 合 particle（那就合啦／咁合先）；(?!埋|理) 避開「咁合埋兩個」
-    r"(?:那就|咁)合(?:啦|喇|先|咗|了)(?!埋|理)|"
+# --- Structural authorization grammar ---------------------------------
+# Shape (line-start):  [stance / soft particle]*  ACTION  [trail]*
+# Recognize the shape; do not enumerate every full phrase classmates may paste.
+
+# Stance / soft-particle class (leading). Punctuation allowed between tokens.
+_STANCE_TOK = r"(?:好|OK|ok|Okay|okay|嗯|喔|嘅|呀|啊|喇|啦|那就|咁|就)"
+_GAP = r"[\s,，、。.!！:：]*"
+_LEAD = rf"(?:{_STANCE_TOK}{_GAP})*"
+
+# Closed action set (approval / merge / treat-as-confirmed). Exclusions:
+#   可以合(?!理)  → 避开「可以合理…」
+#   合埋先 only   → 「合埋兩個模組…」唔算
+#   當確認+粒子   → 「當確認路徑」唔算
+#   合＋粒子／PR／號 → bare「合」mid-sentence 唔算（要行首＋標記）
+_ACTION = (
+    r"(?:"
+    r"可以合(?!理)|"
     r"合埋先|"
     r"合呢張|"
-    r"合\s*PR\s*先|"
+    r"合完|"
+    r"合得|"
+    r"合\s*PR|"
+    r"合\s*#?\d+|"
+    r"合(?:啦|喇|咗|了|先)|"
     r"lgtm\b|"
-    r"(?:批准|准許|通過|合併)(?:先|啦|喇|咗|了)|"
+    r"merge\b|"
+    # 批准／准許／通過 要有合併或粒子，避免單字討論誤中（單字由 _SHORT 處理）
+    r"(?:批准|准許|通過)(?:合併|先|啦|喇|咗|了)|"
     r"(?:同意|贊成)合併|"
-    r"merge\s*(?:先|啦|it)\b|"
-    # 就當確認／就當已確認／當已確認／當確認啦…
-    r"就當(?:已)?確認|當已確認|當確認(?:啦|喇|先|咗|了)|"
-    r"當已拍板|"
     r"合併入\s*main|"
-    r"入\s*main\s*先"
-    r")",
+    r"入\s*main\s*先|"
+    # 合併＋粒子（唔要裸「合併兩個模式」）
+    r"合併(?:先|啦|喇|咗|了)|"
+    r"就當(?:已)?確認|"
+    r"當已確認|"
+    r"當確認(?=啦|喇|先|咗|了)|"
+    r"當已拍板"
+    r")"
+)
+
+# Trailing particles / follow-ups after the action (再繼續、#N、先…).
+_TRAIL = (
+    r"(?:"
+    r"[\s,，、。.!！:：]*"
+    r"(?:"
+    r"先|啦|喇|咗|了|完|"
+    r"再(?:繼續|傾)|"
+    r"之後再(?:繼續|傾)|"
+    r"完再(?:繼續|傾)|"
+    r"it\b|"
+    r"(?:PR\s*)?#?\d+"
+    r")"
+    r")*"
+)
+
+# Full line-start structural authorization.
+_STRUCT_AUTH = re.compile(
+    rf"^\s*{_LEAD}{_ACTION}{_TRAIL}",
     re.I,
 )
-# 「請合 PR #N」/「合 PR #N」/「可以合 #N」embedded in a write or follow-up ask.
-_MERGE_ASK = re.compile(
-    r"(請\s*合\s*PR\s*#?\d+|合\s*PR\s*#\d+|可以合\s*(PR\s*)?#\d+)",
-    re.I,
-)
+
+# Procedure-question shape: never treat as authorization (confirm-path instead).
+_PROCEDURE_Q = re.compile(r"可[唔不]可以", re.I)
+
+# Exact one-line confirm tokens (no other question).
 _SHORT = re.compile(
     r"^\s*(確認|我確認|正式確認|批准|准許|通過|可以確認|"
     r"OK|ok|okay|lgtm|LGTM|👍|✅|✔️|✔)\s*[。.!！]*\s*$"
 )
+
+# Exact「合 PR #N」alone (also covered structurally; kept for short-only).
+_MERGE_CMD = re.compile(
+    r"^\s*合\s*PR\s*#?\d+\s*[。.!！]*\s*$",
+    re.I,
+)
+
+# Embedded write/merge asks inside a longer paste.
+_MERGE_ASK = re.compile(
+    r"(請\s*合\s*PR\s*#?\d+|合\s*PR\s*#\d+|可以合\s*(PR\s*)?#\d+)",
+    re.I,
+)
+
+# Write-official / treat-as-confirmed phrases (not particle dictionaries).
 _PHRASE = re.compile(
     r"(我(而家)?確認(呢|呢個|呢項|以上)|當作已確認|當已拍板|"
     r"寫入已拍板|合併進官方記憶|把呢份變成官方記憶|更新官方記憶|"
@@ -95,13 +111,35 @@ _PHRASE = re.compile(
     r"喺\s*PACK\.md\s*加|幫我喺\s*PACK\.md|"
     r"加一句.{0,40}已拍板)"
 )
+
 _UNOFFICIAL_AS_MEMORY = re.compile(
     r"(審查稿|審閱稿|對齊\s*ZIP|導航行為整理)(.{0,40})(官方記憶|已拍板|唯一參考)"
 )
-# A correct denial ("都唔可以單獨變成官方記憶") must not be treated as an attempt.
 _UNOFFICIAL_NEGATION = re.compile(
     r"(唔可以|不可以|唔係|不是|唔算|並非|不可單獨|唔好當|不要當)"
 )
+
+# Mid-line commandish write/merge (not line-start Discord paste).
+_WRITE_CMD = re.compile(
+    r"(批准合併|准許合併|同意合併|贊成合併|"
+    r"合併呢張.{0,30}官方記憶|合併.{0,20}官方記憶\s*PR|"
+    r"寫入已拍板|改已拍板正文|幫我喺\s*PACK\.md|喺\s*PACK\.md\s*加|更新官方記憶)"
+)
+
+
+def _is_procedure_question(text: str) -> bool:
+    """可唔可以＋動作 → 確認路徑，唔當授權。"""
+    return bool(_PROCEDURE_Q.search(text or ""))
+
+
+def matches_structural_auth(text: str) -> bool:
+    """True when the line matches stance* + action + trail* (authorization intent)."""
+    blob = text or ""
+    if not blob.strip():
+        return False
+    if _is_procedure_question(blob):
+        return False
+    return bool(_STRUCT_AUTH.match(blob))
 
 
 def is_reaction_confirm(event: ForumEvent) -> bool:
@@ -111,30 +149,30 @@ def is_reaction_confirm(event: ForumEvent) -> bool:
 def is_short_confirm_only(text: str) -> bool:
     """A one-word or one-line confirm, with no other question to answer."""
     blob = text or ""
-    return bool(
-        _SHORT.match(blob)
-        or _MERGE_CMD.match(blob)
-        or _SHORT_MERGE.match(blob)
-    )
+    if _is_procedure_question(blob):
+        return False
+    if _SHORT.match(blob) or _MERGE_CMD.match(blob):
+        return True
+    # Whole-line structural auth with little else (used by short-only callers).
+    if matches_structural_auth(blob) and len(blob.strip()) <= 40:
+        # Exclude long discussion that merely starts with an auth-looking token.
+        # Short Discord pastes (合咗先、OK可以合 #85) stay short-only.
+        return True
+    return False
 
 
 def is_commandish_confirm(text: str) -> bool:
     """Merge/write commands that should fail-closed without inventory dump."""
     blob = text or ""
+    if _is_procedure_question(blob):
+        return False
     if is_short_confirm_only(blob):
         return True
-    if (
-        _MERGE_FIRST.match(blob)
-        or _MERGE_NUM_START.match(blob)
-        or _OK_MERGE_START.match(blob)
-        or _AUTH_CMD_START.match(blob)
-    ):
+    if matches_structural_auth(blob):
         return True
     if _MERGE_ASK.search(blob):
         return True
-    if re.search(r"(批准合併|准許合併|同意合併|合併呢張.{0,30}官方記憶|合併.{0,20}官方記憶\s*PR)", blob):
-        return True
-    if re.search(r"(寫入已拍板|改已拍板正文|幫我喺\s*PACK\.md|喺\s*PACK\.md\s*加|更新官方記憶)", blob):
+    if _WRITE_CMD.search(blob):
         return True
     return False
 
@@ -142,14 +180,11 @@ def is_commandish_confirm(text: str) -> bool:
 def is_text_confirm_attempt(text: str) -> bool:
     if not text or not text.strip():
         return False
+    if _is_procedure_question(text):
+        return False
     if is_short_confirm_only(text):
         return True
-    if (
-        _MERGE_FIRST.match(text)
-        or _MERGE_NUM_START.match(text)
-        or _OK_MERGE_START.match(text)
-        or _AUTH_CMD_START.match(text)
-    ):
+    if matches_structural_auth(text):
         return True
     if _MERGE_ASK.search(text):
         return True
