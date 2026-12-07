@@ -7,12 +7,13 @@ from unittest.mock import patch
 
 from parking_review.config import Config
 from parking_review.confirm_guard import (
+    is_bare_acknowledgement,
     is_commandish_confirm,
     is_short_confirm_only,
     is_text_confirm_attempt,
     matches_structural_auth,
 )
-from parking_review.models import Citation, ForumEvent, OfficialMemory, Reply
+from parking_review.models import Citation, ForumEvent, OfficialMemory, Reply, ThreadMessage
 from parking_review.product_facts import asks_user_functions
 from parking_review.query_topics import (
     asks_align_online,
@@ -587,6 +588,74 @@ class ZhaiNearMissTests(unittest.TestCase):
                         Config(llm_provider="vertex"),
                     )
                 )
+
+
+    def test_bare_acknowledgement_no_doc_dump(self) -> None:
+        for text in ("收到", "好的", "嗯", "謝謝", "唔該"):
+            with self.subTest(text=text):
+                self.assertTrue(is_bare_acknowledgement(text), text)
+        self.assertFalse(is_bare_acknowledgement("放行先"))
+        self.assertFalse(is_bare_acknowledgement("可以合理地安排兩個模式。"))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        for text in ("收到", "好的", "謝謝"):
+            with self.subTest(reply=text):
+                reply = handle_event(
+                    ForumEvent(usage=Usage.QUERY, content=text, author="同學"),
+                    config=cfg,
+                    memory=memory,
+                )
+                self.assertFalse(reply.confirm_attempt_rejected)
+                self.assertIn("有具體問題再問就得", reply.text)
+                self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
+
+    def test_follow_up_routes_on_current_message_not_history(self) -> None:
+        memory = self._local_memory()
+        cfg = self._cfg()
+        first = handle_event(
+            ForumEvent(usage=Usage.QUERY, content="而家 App 有哪些使用者功能？", author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        hist = [
+            ThreadMessage(author="同學", content="而家 App 有哪些使用者功能？", is_bot=False),
+            ThreadMessage(author="bot", content=first.text[:400], is_bot=True),
+        ]
+        risk = handle_event(
+            ForumEvent(
+                usage=Usage.QUERY,
+                content="咁高風險有邊幾類？",
+                author="同學",
+                thread_history=hist,
+            ),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("高風險（未確認前唔入產品 main）", risk.text)
+        self.assertNotIn("使用者功能（官方文件摘錄）", risk.text)
+        path = handle_event(
+            ForumEvent(
+                usage=Usage.QUERY,
+                content="咁可唔可以合？",
+                author="同學",
+                thread_history=hist,
+            ),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertTrue(path.text.lstrip().startswith("確認路徑"), path.text[:80])
+        ack = handle_event(
+            ForumEvent(
+                usage=Usage.QUERY,
+                content="收到",
+                author="同學",
+                thread_history=hist,
+            ),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("有具體問題再問就得", ack.text)
+        self.assertNotIn("使用者功能（官方文件摘錄）", ack.text)
 
 
 

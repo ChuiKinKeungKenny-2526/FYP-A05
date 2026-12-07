@@ -132,6 +132,8 @@ HIGH_RISK_WAIT = (
     "而家只可以喺分支準備。"
 )
 
+BARE_ACK_LINE = "收到。有具體問題再問就得。"
+
 
 def _cite(
     memory: OfficialMemory,
@@ -417,9 +419,12 @@ def _query_substance(
 
     The last flag is single_basis: one 依據, and no PACK.md / 現況板 footer.
     """
+    # Topic routing uses the current message only. Thread history must not
+    # steal the door (e.g. prior USER_FUNCTIONS answer making「咁高風險…」dump 功能表).
+    ask = event.content or ""
     corpus = discussion_corpus(event)
     items = find_items(memory, corpus)
-    files = find_file_hits(memory, corpus)
+    files = find_file_hits(memory, ask) or find_file_hits(memory, corpus)
     lines: list[str] = []
     if asks_pack_version(event.content):
         lines.append(f"而家精煉包係 {memory.pack_version}。")
@@ -470,13 +475,13 @@ def _query_substance(
         lines.extend(item_lines)
         if "CURRENT_STATUS.md" not in files:
             files.append("CURRENT_STATUS.md")
-    rule_lines, rule_files, rule_ids, rule_refs = official_rule_answers(memory, corpus)
+    rule_lines, rule_files, rule_ids, rule_refs = official_rule_answers(memory, ask)
     if rule_lines:
         lines.extend(rule_lines)
         for path in rule_files:
             if path not in files:
                 files.append(path)
-    fact_lines, fact_files = fact_sheet_answer(memory, corpus, config)
+    fact_lines, fact_files = fact_sheet_answer(memory, ask, config)
     fact_only = (
         bool(fact_lines)
         and not lines
@@ -496,17 +501,21 @@ def _query_substance(
             if path not in files:
                 files.append(path)
     if not lines:
+        # Bare ack/thanks with no real question: do not dump official excerpts.
+        if confirm_guard.is_bare_acknowledgement(ask):
+            return [BARE_ACK_LINE], ["DISCORD_USAGE.md"], [], [], True
         blob = ""
-        if any(marker in corpus for marker in FUTURE_MARKERS):
+        if any(marker in ask for marker in FUTURE_MARKERS):
             blob = official_search_blob(memory, config)
-        kind = classify_answer_limit(corpus, blob)
+        kind = classify_answer_limit(ask, blob)
         if kind:
             return [limit_reply(kind)], [], [], [], True
         # Ordinary 查詢：專門路由未命中時，預設用官方／產品文件作答（帶依據），
         # 唔好只因為關鍵字未對就「未對到」。確認／合／寫入已拍板必須已在上游拒絕。
+        # Search the current message only — history must not reopen the prior topic.
         if fallback:
             default_lines, default_files = default_official_doc_answer(
-                memory, corpus, config
+                memory, ask, config
             )
             if default_lines:
                 return default_lines, list(default_files), [], [], True
@@ -596,6 +605,7 @@ def reply_is_closed_programmatic_shell(reply: Reply) -> bool:
         "已唔係同學正式用法標籤",
         "唔係。Discord 傾偈同機械人回覆都唔係官方記憶",
         "用 Firestore 做第二個官方真相，已被駁回",
+        "有具體問題再問就得",
     )
     return any(marker in blob for marker in markers)
 
@@ -629,26 +639,27 @@ def _check_explanation_lines(event: ForumEvent) -> list[str]:
 
 def _forum_check_lines(event: ForumEvent) -> list[str]:
     """Branch-behind, check failure, or a question that still names a retired tag."""
-    corpus = discussion_corpus(event)
+    # Route on the current message; CI/PR links may already be filled from history.
+    ask = event.content or ""
     lines: list[str] = []
-    if asks_retired_tag_status(corpus):
+    if asks_retired_tag_status(ask):
         lines.append(RETIRED_TAGS_STATUS_LINE)
         return _dedupe_lines(lines)
-    if asks_branch_not_current(corpus):
+    if asks_branch_not_current(ask):
         lines.append(BRANCH_NOT_CURRENT)
-    elif asks_check_failure(corpus) or (
+    elif asks_check_failure(ask) or (
         event.usage == Usage.EXPLAIN_CI and bool(event.ci_url or event.pr_url)
     ):
         if event.ci_url or event.pr_url:
             lines.extend(_check_explanation_lines(event))
         else:
             lines.append(NEED_FULL_CHECK_URL)
-    if mentions_retired_review(corpus) or event.usage == Usage.REVIEW_PR:
+    if mentions_retired_review(ask) or event.usage == Usage.REVIEW_PR:
         lines.append(REVIEW_ON_GITHUB)
     elif (
-        (mentions_retired_explain(corpus) or event.usage == Usage.EXPLAIN_CI)
-        and not asks_check_failure(corpus)
-        and not asks_branch_not_current(corpus)
+        (mentions_retired_explain(ask) or event.usage == Usage.EXPLAIN_CI)
+        and not asks_check_failure(ask)
+        and not asks_branch_not_current(ask)
         and not (event.ci_url or event.pr_url)
     ):
         lines.append(NEED_FULL_CHECK_URL)
@@ -672,10 +683,10 @@ def _only_check_topic(corpus: str) -> bool:
 
 
 def _handle_query(event: ForumEvent, memory: OfficialMemory, config: Config | None = None) -> Reply:
-    corpus = discussion_corpus(event)
+    ask = event.content or ""
     special = _forum_check_lines(event)
     cite_files = ["HARNESS.md", "DISCORD_USAGE.md"]
-    if special and _only_check_topic(corpus):
+    if special and _only_check_topic(ask):
         return _reply("\n".join(special), _cite(memory, cite_files))
     lines, files, item_ids, rule_refs, single_basis = _query_substance(
         event, memory, fallback=True, config=config
@@ -1022,7 +1033,7 @@ def _official_context_for_prompt(
     pack = render_model_official_pack(memory, load_model_product_docs(config))
     corpus = discussion_corpus(event)
     excerpts = ""
-    if not asks_user_functions(corpus):
+    if not asks_user_functions(event.content or ""):
         excerpts = enrich_official_excerpts(memory, corpus)
     if pack and excerpts:
         return pack + "\n\n" + excerpts
