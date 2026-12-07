@@ -19,6 +19,7 @@ from parking_review.query_topics import (
     asks_align_online,
     asks_board_vs_confirmed,
     asks_bot_limits,
+    asks_confirm_button,
     asks_confirm_path,
     asks_format_vs_official,
     asks_high_risk_list,
@@ -26,7 +27,9 @@ from parking_review.query_topics import (
     asks_not_online_features,
     asks_open_forum_post,
     asks_pack_stamp_howto,
+    asks_pack_version_policy,
     asks_reply_refs_role,
+    asks_status_writer_howto,
     asks_retired_tag_status,
     asks_suggestion_format,
     asks_uncertain_reply_policy,
@@ -35,7 +38,7 @@ from parking_review.query_topics import (
     is_check_link_offering,
 )
 from parking_review.product_facts import asks_api_inventory
-from parking_review.required_points import asks_board_status
+from parking_review.required_points import asks_board_status, asks_pack_version
 from parking_review.reviewer import handle_event, needs_vertex_enrich
 from parking_review.usages import Usage
 
@@ -806,6 +809,71 @@ class ZhaiNearMissTests(unittest.TestCase):
         )
         self.assertIn("唔好另開格式總表", fmt.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", fmt.text)
+
+
+    def test_status_writer_howto_not_board_inventory(self) -> None:
+        cases = (
+            "待確認寫入點做？",
+            "ALIGN 寫入 Narrow path 點樣開 PR？",
+        )
+        memory = self._local_memory()
+        cfg = self._cfg()
+        for q in cases:
+            with self.subTest(q=q):
+                self.assertTrue(asks_status_writer_howto(q), q)
+                self.assertTrue(asks_confirm_path(q), q)
+                self.assertFalse(asks_board_status(q), q)
+                reply = handle_event(
+                    ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+                    config=cfg,
+                    memory=memory,
+                )
+                self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:100])
+                self.assertNotIn("現況板待確認項", reply.text)
+                self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
+
+    def test_board_inventory_still_lists_when_asked(self) -> None:
+        q = "而家有冇待確認項？"
+        self.assertFalse(asks_status_writer_howto(q))
+        self.assertTrue(asks_board_status(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("現況板待確認項", reply.text)
+
+    def test_confirm_button_not_product_api_dump(self) -> None:
+        q = "確認掣係做乜？"
+        self.assertTrue(asks_confirm_button(q))
+        self.assertTrue(asks_confirm_path(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertTrue(reply.text.lstrip().startswith("確認路徑"), reply.text[:100])
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
+        self.assertNotIn("recommend-and-route", reply.text)
+
+    def test_pack_version_bump_policy_not_version_only(self) -> None:
+        q = "可唔可以自己升 PACK 版本？"
+        self.assertTrue(asks_pack_version_policy(q))
+        self.assertFalse(asks_pack_version(q))
+        memory = self._local_memory()
+        cfg = self._cfg()
+        reply = handle_event(
+            ForumEvent(usage=Usage.QUERY, content=q, author="同學"),
+            config=cfg,
+            memory=memory,
+        )
+        self.assertIn("唔會自動升 pack_version", reply.text)
+        self.assertFalse(reply.text.lstrip().startswith("而家精煉包係 "))
+        self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
 
 
 
