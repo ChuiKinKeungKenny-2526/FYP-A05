@@ -123,6 +123,16 @@ class ZhaiNearMissTests(unittest.TestCase):
             "OK啦批准先",
             "嗯那就合啦",
             "好OK合併先",
+            "好的可以合",
+            "好耶可以合",
+            "YES可以合",
+            "收到，可以合",
+            "行，合先",
+            "係，合併先",
+            "ship it",
+            "就當拍板",
+            "當作已確認",
+            "合併先再繼續",
         ):
             with self.subTest(text=text):
                 self.assertTrue(matches_structural_auth(text), text)
@@ -167,6 +177,8 @@ class ZhaiNearMissTests(unittest.TestCase):
             "合埋兩個模組先傾",
             "咁合埋兩個模組先傾",
             "合併兩個模式先傾",
+            "行程點安排？",
+            "係咪合埋兩個模式？",
             "咁可唔可以合？",
             "當確認路徑點寫？",
             "點樣先算正式確認？",
