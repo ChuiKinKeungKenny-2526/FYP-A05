@@ -177,6 +177,12 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
     # 短固定句（格式例子／REPLY_REFS）已附官方摘錄地板時，程式答已完整。
     if "官方／產品文件摘錄（輔助說明上面決定次序" in (reply.text or ""):
         return False
+    # ALIGN 文件／而家分層已係完整程式結論；再 enrich 遇 429 只會加「稍後再出」。
+    if "唔好把文件句直接講成而家服務一定開住" in (reply.text or ""):
+        return False
+    # 「點樣實作」固定指路句已完整。
+    if "產品點樣實作，請直接睇產品倉官方文件" in (reply.text or ""):
+        return False
     if event.channel_kind not in {"forum", "confirmer_thread"}:
         return False
     if (cfg.llm_provider or "stub").lower() != "vertex":
@@ -1257,6 +1263,10 @@ def _maybe_model_enrich(
     if "未能準確回答" in (reply.text or ""):
         return reply
     if "官方／產品文件摘錄（輔助說明上面決定次序" in (reply.text or ""):
+        return reply
+    if "唔好把文件句直接講成而家服務一定開住" in (reply.text or ""):
+        return reply
+    if "產品點樣實作，請直接睇產品倉官方文件" in (reply.text or ""):
         return reply
 
     original_enter = bool(reply.enter_pending)

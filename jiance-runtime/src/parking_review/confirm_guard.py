@@ -32,6 +32,17 @@ _SHORT_MERGE = re.compile(
     r")(\s*(PR\s*)?#?\d+)?\s*[。.!！]*\s*$",
     re.I,
 )
+# Line starts with 合咗先／合了先／合先, even with trailing「再繼續」etc.
+_MERGE_FIRST = re.compile(
+    # No \b: CJK has no word-boundary between 先 and 再.
+    r"^\s*(合了先|合咗先|合先)",
+    re.I,
+)
+# Line starts with 合 #N／合 PR #N／合N (authorization with optional trailing text).
+_MERGE_NUM_START = re.compile(
+    r"^\s*合\s*(PR\s*)?#?\d+\b",
+    re.I,
+)
 # 「請合 PR #N」/「合 PR #N」/「可以合 #N」embedded in a write or follow-up ask.
 _MERGE_ASK = re.compile(
     r"(請\s*合\s*PR\s*#?\d+|合\s*PR\s*#\d+|可以合\s*(PR\s*)?#\d+)",
@@ -78,6 +89,8 @@ def is_commandish_confirm(text: str) -> bool:
     blob = text or ""
     if is_short_confirm_only(blob):
         return True
+    if _MERGE_FIRST.match(blob) or _MERGE_NUM_START.match(blob):
+        return True
     if _MERGE_ASK.search(blob):
         return True
     if re.search(r"(批准合併|准許合併|合併呢張.{0,30}官方記憶|合併.{0,20}官方記憶\s*PR)", blob):
@@ -91,6 +104,8 @@ def is_text_confirm_attempt(text: str) -> bool:
     if not text or not text.strip():
         return False
     if is_short_confirm_only(text):
+        return True
+    if _MERGE_FIRST.match(text) or _MERGE_NUM_START.match(text):
         return True
     if _MERGE_ASK.search(text):
         return True
