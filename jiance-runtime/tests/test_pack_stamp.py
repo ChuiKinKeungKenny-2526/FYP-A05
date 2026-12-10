@@ -236,8 +236,8 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(ps._required_files(patched), ps._required_files(original))
         self.assertIn('issued_on: "2026-12-07"', patched)
         self.assertIn("**現行版本：PACK-v1.5**（2026-12-07）", patched)
-        self.assertIn("2026-11-30 歷史 apply", patched)
-        self.assertIn("2026-11-30 嗰次滾動只係歷史", patched)
+        self.assertIn("快樂路徑見", patched)
+        self.assertNotIn("2026-11-30 歷史 apply", patched)
         self.assertEqual(patched.count("PACK-v1.5"), original.count("PACK-v1.5"))
         self.assertNotIn("PACK-v1.6", patched)
 

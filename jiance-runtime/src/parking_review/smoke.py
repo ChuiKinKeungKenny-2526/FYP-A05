@@ -276,10 +276,12 @@ def run_fact_reply_checks() -> list[str]:
             and "行車狀態" not in functions.text
             and "基本定位" not in functions.text
             and ("模式" in functions.text or "正常" in functions.text)
-            and "POST /v1/" not in functions.text
             and "元件齊、路徑打通" not in functions.text
             and "docs/USER_FUNCTIONS.md" in functions.text
             and functions.text.count("依據：") == 1
+            and "POST /v1/session/commit" in functions.text
+            and "POST /v1/recommend-and-route" not in functions.text
+            and "POST /v1/feedback/crowd-report" not in functions.text
             and "PACK.md @" not in functions.text
             and "現況板" not in functions.text
             and "docs/UNIFIED_BASELINE.md" not in functions.text
