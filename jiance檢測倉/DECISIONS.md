@@ -247,6 +247,25 @@ links:
   - DEC-002
 ```
 
+### DEC-023 新版 Discord 同通知架構定案；隱藏測試中，未切換上線
+
+```decision-item
+id: DEC-023
+status: 已拍板
+title: 新版 Discord 同通知架構定案；隱藏測試中，未切換上線
+date: "2026-12-10"
+revision: v1
+supersedes: []
+superseded_by: null
+summary: "新版係已定方向，未喺公開頻道上線，亦未改而家在用嘅舊 #檢查通知同私人 #待確認通知。隱藏測試頻道未寫成已經開好。新版取消論壇標籤、確認掣、確認人私人串、同 Bot 自動開 PEND／ALIGN PR。新版用三個普通文字頻道：#計劃討論（@Bot 先覆；只讀工具按需讀檔；摘錄只做材料，唔再跳過模型；429 三級備援係而家專案 global、另一個專案 global、eu，同一請求嚴禁用 us）、#檢查通知、#待確認通知（只限確認人）。測試時用新分類「隱藏測試」，頻道名帶「-」，唔改舊頻道。CI 失敗短 ping 由 GitHub Actions Webhook 喺 #檢查通知 @對應組員，用彈性對照表覆蓋全體組員，唔寫死三人；唔取代 ci-failure-note.yml 嘅去重留言，GitHub 留言先係紀錄。只限真正擋合併嘅「普通高風險」同「最高風險」先加 needs-confirmer Label 並推 #待確認通知；「需要長評」唔擋合併，唔加該 Label。AI 三行摘要必須寫明「呢個係 AI 意見，唔係確認」。模型全掛時仍推 PR 連結，唔作摘要。合併掣照舊失敗即關閉。現行已上線嘅論壇、確認掣、窄路同頻道，喺切換之前仍然有效，見 DEC-007、DEC-022。DEC-012（五個分開文字頻道）仍然係已駁回；新版係三個頻道而且未切換，唔等於翻開 DEC-012。ALIGN 自動寫入 poller 維持預設關，唔開返。現況板「代碼已入、記憶未確認」嘅對齊要求保留：改動時同步對齊，唔靠 Bot 另開 PR。Discord 傾偈、反應、一句 OK 仍然永遠唔算官方記憶，亦永遠唔算確認。全文見 HARNESS.md 第 11 節同 DISCORD_USAGE.md。"
+links:
+  - HARNESS.md
+  - DISCORD_USAGE.md
+  - DEC-007
+  - DEC-012
+  - DEC-022
+```
+
 ## 已駁回
 
 ### DEC-012 用五個分開文字頻道代替論壇標籤

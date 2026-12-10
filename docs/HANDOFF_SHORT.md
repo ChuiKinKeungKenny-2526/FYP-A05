@@ -1,3 +1,5 @@
+> **歷史參考（2026-12-10）：** 呢份只作歷史參考，唔再列入 AI 預設讀檔清單。用家功能同狀態機邊界見 `docs/USER_FUNCTIONS.md`。官方完整度見 `docs/OFFICIAL_STATUS.md`。下面正文保留，唔刪。
+
 # 交接（極短）— 官方 main
 
 **現況以本節為準（2026-11-09）。下面各 Phase 係歷史，衝突時以本節同 `docs/REAL_MODE_HANDOFF.md` 文首為準。** 架構：`docs/CODE_MAP.md`。風險證據：`docs/testing/r9_ui_handoff_risk_2026-11-09.txt`。GPX：`docs/testing/gpx/README.md`。

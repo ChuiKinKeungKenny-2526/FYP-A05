@@ -66,6 +66,7 @@
 
 - 改公開 API 路徑、請求／回應欄位、認證方式，或令已拍板契約不相容
 - 令 API 喺缺少 snapshot／manifest 時改為編造資料（產品現況係缺失時回 `503`，唔編造）
+- 把缺少 snapshot／manifest 嘅 `503`、個別車場 UNKNOWN、同鎖位競爭嘅 `503 CONTENTION` 當成同一件事。三者唔係同一件事。產品邊界見 [`docs/USER_FUNCTIONS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/USER_FUNCTIONS.md)「推薦、鎖位、釋放同泊妥」。呢度唔再長抄
 - 改鎖位、commit、回滾或反饋契約，而呢啲契約已喺產品官方文件說明
 
 產品 API 同攝取行為以產品倉 README 同相關文件為準。呢個資料夾只要求：破壞契約就要升級，唔好當純重整程式碼。
