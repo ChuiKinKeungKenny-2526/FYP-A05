@@ -8,6 +8,8 @@
 
 每次做查詢、可行性、建議或審查之前，都要先讀呢份板。要理解最新狀態（包括已入產品 `main` 或已正式上雲、但官方記憶尚未對齊），就去呢度睇。精煉包版本見 [`PACK.md`](PACK.md)。官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 PR。第一線仍然唔可以合併、確認、或改已拍板正文。完整回流（收集／確認掣、出新一版精煉包、原帖通知）已上線。待確認窄路、狀態欄（預設關）、日期戳手續見 [`HARNESS.md`](HARNESS.md) 第 2 節；新版未切換見第 11 節。產品 `main`、官方記憶、同 official apply 仍然分三道閘。產品功能 PR 唔好隨便改 `jiance檢測倉/`。
 
+產品目標設計對照已經喺 main：[產品倉 `docs/TARGET_ARCHITECTURE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/TARGET_ARCHITECTURE.md)、[產品倉 `docs/TARGET_VS_CURRENT.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/TARGET_VS_CURRENT.md)、[產品倉 `docs/TARGET_ARCHITECTURE_COMPONENTS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/TARGET_ARCHITECTURE_COMPONENTS.md)。呢三份只作目標設計對照，唔係現行已部署現況，亦唔係官方記憶。對照表語音行已寫本程熱詞：規格第 5 節寫咗本程、本機離線熱詞嘅大概做法，關鍵字偵測模型未揀；Release 仍然一次過聽。
+
 ## 編號同欄位
 
 編號全倉唯一，前綴代表分類：
