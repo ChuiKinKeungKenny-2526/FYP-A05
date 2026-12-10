@@ -2,7 +2,7 @@
 
 **本文件係目標設計藍圖／差距對照（尚未實作），唔係現行已部署現況，亦唔係官方記憶。現行實作以 docs/USER_FUNCTIONS.md 同 docs/OFFICIAL_STATUS.md 為準；官方治理與確認規則以 jiance檢測倉/ 為準。設計來源為 2026-11-20 最新目標說明及 2026-11-21 線路修正版（唔用 2026-11-13 v4）。**
 
-架構圖檔待補入 docs/design/，目前以正文為準。
+圖檔喺 [docs/design/](design/)：2026-11-20 總覽、詳圖 A、詳圖 B，同 2026-11-21 線路字母版（各有 SVG 同 PNG）。正文可以單獨讀明。逐個編號組件同連線字母見 [docs/TARGET_ARCHITECTURE_COMPONENTS.md](TARGET_ARCHITECTURE_COMPONENTS.md)。
 
 同現行 main 點樣比較，見 [docs/TARGET_VS_CURRENT.md](TARGET_VS_CURRENT.md)。現行用家功能見 [docs/USER_FUNCTIONS.md](USER_FUNCTIONS.md)。官方現況見 [docs/OFFICIAL_STATUS.md](OFFICIAL_STATUS.md)。
 
@@ -10,7 +10,7 @@
 
 呢份係目標設計藍圖，尚未實作。唔係現行已部署現況，亦唔係官方記憶。網上 AI 要分得清「產品理想想做成點」同「而家 main 做到乜」時，理想讀呢份；現行讀上面兩份現況文件。
 
-架構圖檔待補入 docs/design/，目前以正文為準。圖檔未入倉。正文唔靠圖先至讀得明。
+圖檔已喺 [docs/design/](design/)，見文首。正文唔靠圖先至讀得明。
 
 設計來源有兩份，都未當已部署：
 
