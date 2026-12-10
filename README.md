@@ -72,18 +72,10 @@ debug APK：`flutter build apk --debug`。覆蓋安裝用 `adb install -r`，唔
 
 ## 文件
 
-AI 預設先讀：
-
-- 用家功能同狀態機邊界：`docs/USER_FUNCTIONS.md`
-- 官方現況同完整度：`docs/OFFICIAL_STATUS.md`
-- 統一起點：`docs/UNIFIED_BASELINE.md`
-
-以下三份只作歷史參考，唔再列入 AI 預設讀檔清單。檔案保留，唔刪：
-
-- `docs/HANDOFF_SHORT.md`
-- `docs/REAL_MODE_HANDOFF.md`
-- `docs/CODE_MAP.md`
-
+- 用家功能：`docs/USER_FUNCTIONS.md`
+- 短交接：`docs/HANDOFF_SHORT.md`
+- 真模式交接：`docs/REAL_MODE_HANDOFF.md`
+- 程式地圖：`docs/CODE_MAP.md`
 - API 樣本：`docs/api/`
 - 規格：`docs/specs/`（v2.9.1 正文保留，文首或相關段有 2026-11-09 更正）
 

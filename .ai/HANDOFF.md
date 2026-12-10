@@ -1,6 +1,6 @@
-> **歷史記錄，截至 2026-10。** 下面係當時 Gemini／Pi 開場提示，唔再係現有 App 架構。行程唯一真實狀態喺 Dart `TripRuntime`。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用（2026-11-09），回 `LEGACY_ENTRY_DISABLED`。`docs/HANDOFF_SHORT.md`、`docs/CODE_MAP.md`、`docs/REAL_MODE_HANDOFF.md` 只作歷史參考，唔再列入 AI 預設讀檔。
+> **歷史記錄，截至 2026-10。現況見 `README.md`／`docs/HANDOFF_SHORT.md`。** 下面係當時 Gemini／Pi 開場提示，唔再係現有 App 架構。行程唯一真實狀態喺 Dart `TripRuntime`。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用（2026-11-09），回 `LEGACY_ENTRY_DISABLED`。
 
-新 Agent 先讀 `README.md`、`docs/USER_FUNCTIONS.md` 同 `docs/OFFICIAL_STATUS.md`。v2.9.1 Google Doc 已失效，唔再作準。唔好再去讀 Google Doc。
+新 Agent 先讀 `README.md` 同 `docs/HANDOFF_SHORT.md`。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。唔好再去讀 Google Doc。
 - 《[v2.9.1 實作版] 香港泊車語音副駕 — 系統架構與業務落地方案》：已失效，唔好開啟。
 - 《[v2.9.1 AI 全局知識] 開發 Agent 總綱》：專案內 `.ai/ARCHITECTURE.md`
 - 客戶端：專案根目錄 `AGENTS.md` + `docs/specs/01–04` + `docs/testing/01_test_plan.md`
@@ -50,7 +50,7 @@
    - 期望：列明今次 Step 1 可以展示同仲未可以展示嘅清單；未可以展示嘅標 `[真機]` 或後續 Step
  - 每個 `## 模擬器驗收` 必須寫：而家去到邊個閘口、逐步點撳、期望見到咩、失敗時要貼咩畀你（截圖／logcat）。我未覆「已試，結果：…」之前，唔好派下一題。
 
-請回覆：「已讀 README、USER_FUNCTIONS 同 OFFICIAL_STATUS。v2.9.1 Google Doc 已失效，唔再作準。HANDOFF_SHORT、CODE_MAP、REAL_MODE_HANDOFF 只作歷史參考。請指示當前進度。」
+請回覆：「已讀 README 同 HANDOFF_SHORT。v2.9.1 Google Doc 已失效，唔再作準。請指示當前進度。」
 
 ## V2 Step 1 裁定（2026-11-01）
 

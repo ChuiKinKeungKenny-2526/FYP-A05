@@ -4,20 +4,20 @@ title: "[v2.9.1 AI 全局知識] 香港泊車語音副駕 — 開發 Agent 總�
 
 > **呢份唔係 apply／基建真理。** 入口、限流、映像同 env flag 以 `cloud_run.tf`、`variables.tf`、`docs/TERRAFORM_LIVE_SYNC.md`、`README.md` 同 `docs/CICD_DESIGN.md` 為準。下面正文係 v2.9.1 歷史規格，包括 Cloud Armor 同「Cloud Run 只收負載平衡器流量」（`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`）嘅段落。官方 pin 係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。`.github/workflows/apply.yml` 尚未喺 `main`。本輪冇打 GCP 覆核 Cloud Run。
 >
-> **現況（客戶端，2026-11-09）以 `README.md` 同 `docs/USER_FUNCTIONS.md` 為準。** `docs/HANDOFF_SHORT.md`、`docs/CODE_MAP.md`、`docs/REAL_MODE_HANDOFF.md` 只作歷史參考，唔再列入 AI 預設讀檔。 行程唯一真實狀態喺 Dart `TripRuntime`。下面「`TripStateMachine.kt` 為唯一擁有者」係 v2.9.1 原文，已更正見各段標註。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。
+> **現況（客戶端，2026-11-09）以 `README.md` 同 `docs/HANDOFF_SHORT.md` 為準。** 行程唯一真實狀態喺 Dart `TripRuntime`。下面「`TripStateMachine.kt` 為唯一擁有者」係 v2.9.1 原文，已更正見各段標註。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。
 >
 > 雲端合約以 `main` 嘅 `server/` 為準，唔係本檔正文。`server/main.py` 嘅 `2.11.0` 係 API 字串，唔係文件版號。`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。trip-report 仍然冇香港午夜截止，body 亦冇 `target_carpark_id`。commit 成功（有 `destination_epoch`）會回 `contract_version`、`lock_id`、`lock_revision`、`destination_epoch`。release／confirm 會對 `lock_revision`；confirm 亦對 `destination_epoch`／`contract_version`。release 回應冇 `lock_id`。commit／release 要求 `target_carpark_id`。正文 §10.8 寫「`15aab20` 未驗 feedback／未擋重複提交／未檢查 `target_carpark_id`」係講緊嗰個映像，唔係講緊而家 `main` 嘅 trip-report 檢查。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 
 # 0. 文件定位與同步
 
-> 本文件由實作版 v2.9.1 生成。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）為準。docs/HANDOFF_SHORT.md、docs/CODE_MAP.md、docs/REAL_MODE_HANDOFF.md 只作歷史參考，唔再列入 AI 預設讀檔。
+> 本文件由實作版 v2.9.1 生成。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。
 
 > **罕用參考。** 日常改客戶端讀 `AGENTS.md` + `docs/specs/*` + 源碼常數。本檔保留雲端／跨層硬規格；§4.1–4.2 不再內嵌常數表。
 
 
 文件版本：v2.9.1｜生成日期：2026-10-20（香港時間）｜用途：AI coding agent 單一去重全局知識檔（Markdown 友善）。
 
-本文件只收錄當時設計之硬規格與鐵律。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）為準。docs/HANDOFF_SHORT.md、docs/CODE_MAP.md、docs/REAL_MODE_HANDOFF.md 只作歷史參考，唔再列入 AI 預設讀檔。客戶端（Android 原生 Kotlin＋Flutter App 畫面）細節見客戶端資料包：`hk_parking_client_context/AGENTS.md`（舊包路徑；現況檔係 repo 根目錄 `AGENTS.md`）（NEVER／ALWAYS 鐵律）、`docs/specs/01_ui_and_voice_fsm.md`、`docs/specs/02_native_bridge_and_fgs.md`、`docs/specs/03_api_and_local_trie.md`、`docs/specs/04_mock_and_sim_shell.md`、`docs/testing/01_test_plan.md`、`docs/reference/android_manifest_notes.md`，常數檔 `android/app/src/main/kotlin/com/hkparking/copilot/NativeConfig.kt` 及 `lib/core/constants/app_config.dart`（命名見 `docs/reference/native_config_glossary.md`）。
+本文件只收錄當時設計之硬規格與鐵律。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。客戶端（Android 原生 Kotlin＋Flutter App 畫面）細節見客戶端資料包：`hk_parking_client_context/AGENTS.md`（舊包路徑；現況檔係 repo 根目錄 `AGENTS.md`）（NEVER／ALWAYS 鐵律）、`docs/specs/01_ui_and_voice_fsm.md`、`docs/specs/02_native_bridge_and_fgs.md`、`docs/specs/03_api_and_local_trie.md`、`docs/specs/04_mock_and_sim_shell.md`、`docs/testing/01_test_plan.md`、`docs/reference/android_manifest_notes.md`，常數檔 `android/app/src/main/kotlin/com/hkparking/copilot/NativeConfig.kt` 及 `lib/core/constants/app_config.dart`（命名見 `docs/reference/native_config_glossary.md`）。
 
 ## 0.1 其餘八份文件
 
@@ -73,7 +73,7 @@ title: "[v2.9.1 AI 全局知識] 香港泊車語音副駕 — 開發 Agent 總�
 26. `RECORD_AUDIO` 只屬全語音模式之必要權限；播報＋手動／純手動模式不以 RECORD_AUDIO 作開程條件、不升級 microphone 類型。
 27. 系統「大概位置」視為未授權精確位置。
 28. 原生 `sim/` 只限 debug 建置，位於 debug source set `android/app/src/debug/kotlin/com/hkparking/copilot/sim/`，fixtures 位於 `android/app/src/debug/assets/mock/`；`src/main` 只引用 `di/Bindings.kt`（debug／release 各一份），無執行期旗標；`// MOCK:`／`// SIM:` 註解只准出現於 `sim/` 與 `mock/`；生產路徑不留 TODO。
-29. MethodChannel／REST 欄位變更寫入 repo 現況文件（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）。唔好再寫入三份歷史交接檔當現況。v2.9.1 Google Doc 已失效，唔再回寫。
+29. MethodChannel／REST 欄位變更寫入 repo 現況文件（README／HANDOFF_SHORT／CODE_MAP）。v2.9.1 Google Doc 已失效，唔再回寫。
 
 # 2. 產品定位與核心原則
 
@@ -997,7 +997,7 @@ server/
 
 # 19. PART 3 路線圖任務表
 
-全專案 4 個階段、19 步、44 項工程任務（以任務編號計；W-E.2 與 W-F.2 各拆 Part 1／Part 2，合共 46 條任務項），按「依賴優先、垂直切片」編排。v2.9.1 Google Doc 同工作重要度排行 Doc 已失效，唔再作準；現況以 repo（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）為準。docs/HANDOFF_SHORT.md、docs/CODE_MAP.md、docs/REAL_MODE_HANDOFF.md 只作歷史參考，唔再列入 AI 預設讀檔。狀態欄 [ ] 供逐項剔選。
+全專案 4 個階段、19 步、44 項工程任務（以任務編號計；W-E.2 與 W-F.2 各拆 Part 1／Part 2，合共 46 條任務項），按「依賴優先、垂直切片」編排。v2.9.1 Google Doc 同工作重要度排行 Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。狀態欄 [ ] 供逐項剔選。
 
 ## 19.1 Phase 1 — 垂直骨幹與端雲閉環（第 1–3 步）
 

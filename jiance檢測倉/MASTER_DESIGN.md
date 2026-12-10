@@ -39,7 +39,7 @@
 ## 4. 同學兩邊閘口
 
 1. **第一線篩選：** 對住呢個資料夾 Git 官方記憶同現況板，判斷係咪普通改動，並喺產品 PR 做 AI 審查。官方問題以 GitHub 官方記憶為準。位置見 DEC-001。
-2. **交俾確認人審閱：** 若建議可能改官方記憶，或屬篩唔清／密鑰抹除類（表面得、其實唔同單），同學直接通知指定確認人，或由第一線寫「建議紀錄」並通知確認人。第一線喺呢一步**唔當確認**。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）或「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 pull request，或一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。待確認窄路已上線；狀態欄自動寫入功能已有，而家預設關。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。日期戳同回流手續見 [`HARNESS.md`](HARNESS.md) 第 2 節。見 DEC-022。「合 PR #N」仍然只可以由指定確認人使用，包括呢啲 PR。確認人審閱後自己改官方記憶。
+2. **交俾確認人審閱：** 若建議可能改官方記憶，或屬篩唔清／密鑰抹除類（表面得、其實唔同單），同學直接通知指定確認人，或由第一線寫「建議紀錄」並通知確認人。第一線喺呢一步**唔當確認**。現行窄路見 [`HARNESS.md`](HARNESS.md) 第 2 節同 DEC-022。新版未切換見第 11 節。「合 PR #N」仍然只可以由指定確認人使用。確認人審閱後自己改官方記憶。
 
 建議紀錄／建議格式至少包括：失敗咗乜／想改乜、影響邊度、屬邊種用法、連到相關帖或 PR、建議版本（短版本號，例如 v3）。
 
@@ -179,9 +179,9 @@ python3 scripts/check_memory_schema.py
 
 以下方向已拍板，但列出嘅部份尚未建成。詳情見現況板「理想／未做」同相關決策紀錄。機械人窄路長文只保留喺 [`HARNESS.md`](HARNESS.md) 第 2 節。
 
-- **新版架構定案（隱藏測試中／待切換上線）：** 取消論壇標籤、確認掣、確認人私人串、同 Bot 自動開 PEND／ALIGN PR。改用三個普通文字頻道，測試時用新分類「隱藏測試」同帶 `-` 嘅頻道名，唔改而家在用嘅舊頻道。隱藏頻道未寫成已經開好。通知同合併閘見 [`DISCORD_USAGE.md`](DISCORD_USAGE.md) 同 [`HARNESS.md`](HARNESS.md) 第 11 節。DEC-023。ALIGN 自動寫入 poller 維持預設關。現況板對齊要求保留：改動時同步對齊，唔靠 Bot 另開 PR。
+- **新版架構定案（隱藏測試中／待切換上線）：** 取消論壇標籤、確認掣、確認人私人串、同 Bot 自動開 PEND／ALIGN PR。改用三個普通文字頻道，測試時用新分類「隱藏測試」同帶「-測試」嘅頻道名（計劃討論-測試、檢查通知-測試、待確認通知-測試），唔改而家在用嘅舊頻道。隱藏頻道未寫成已經開好。通知同合併閘見 [`DISCORD_USAGE.md`](DISCORD_USAGE.md) 同 [`HARNESS.md`](HARNESS.md) 第 11 節。DEC-023。ALIGN 自動寫入 poller 維持預設關。現況板對齊要求保留：改動時同步對齊，唔靠 Bot 另開 PR。
 
-- 產品合併前門、GitHub 留言、現況板窄路同 apply 方便做法（詳見現況板 `IDEA-004`）：（1）產品 `main` 合併掣已經強制 `ci`、`high-risk` 同 `ai-explain`；（2）真正產品 PR 的審查主場已經係 GitHub 留言；Discord 只用嚟討論。Discord 用嚟傾偈同交換意見。官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。產品改動開對住產品 main 嘅 pull request。審查意見同檢查結果留喺該張 pull request 嘅 GitHub 留言同 Actions。（3）監測／第一線機械人寫入現況板「待確認」（`PEND-###`）的窄路已經上線：只開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節嘅產品倉 pull request。第一線仍然唔可以合併、確認、或改已拍板正文；狀態欄定名為現況板「代碼已入、記憶未確認」（只限 `ALIGN-###`）。狀態欄自動寫入功能已有，而家預設關。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。日期戳同回流手續見 [`HARNESS.md`](HARNESS.md) 第 2 節。觸發同跳過條件見 DEC-022。（4）`bash scripts/dispatch-official-apply.sh` 仍然要先打準 `APPLY` 先會 dispatch；已列名嘅 `gcp-apply` User reviewer 用已登入 `gh` 可以只自動批准呢一次剛 dispatch 的 run；若自動批准失敗或登入唔在名單，仍然要人手批准。GUI `confirm` 仍然要打準 `APPLY`。本地 `terraform apply` 唔係官方。Dispatch 本身唔係 terraform apply。
+- 產品合併前門、GitHub 留言、現況板窄路同 apply 方便做法（詳見現況板 `IDEA-004`）：（1）產品 `main` 合併掣已經強制 `ci`、`high-risk` 同 `ai-explain`；（2）真正產品 PR 的審查主場已經係 GitHub 留言；Discord 只用嚟討論。Discord 用嚟傾偈同交換意見。官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。產品改動開對住產品 main 嘅 pull request。審查意見同檢查結果留喺該張 pull request 嘅 GitHub 留言同 Actions。（3）待確認窄路已經上線，狀態欄自動寫入預設關。手續見 [`HARNESS.md`](HARNESS.md) 第 2 節同 DEC-022。新版未切換見第 11 節。（4）`bash scripts/dispatch-official-apply.sh` 仍然要先打準 `APPLY` 先會 dispatch；已列名嘅 `gcp-apply` User reviewer 用已登入 `gh` 可以只自動批准呢一次剛 dispatch 的 run；若自動批准失敗或登入唔在名單，仍然要人手批准。GUI `confirm` 仍然要打準 `APPLY`。本地 `terraform apply` 唔係官方。Dispatch 本身唔係 terraform apply。
 
 Discord 伺服器「泊車副駕 官方」已經存在。Discord 用嚟傾偈同交換意見。官方問題請直接睇 GitHub 產品倉官方記憶（jiance檢測倉/，尤其 PACK.md），亦可以用自己嘅 AI 讀呢啲檔。而家狀態跟 CURRENT_STATUS.md。#檢查通知同只有確認人可睇嘅 #待確認通知已經存在並在用，唔再列做未實作。真正產品 PR 的審查主場係 GitHub 留言；Discord 只用嚟討論。產品倉 `.github/workflows/ci-failure-note.yml`（工作流程名「檢查失敗留言」）會喺名為 `CI` 的工作流程完結之後，由 `main` 跑；只會喺對住產品 `main`、而且必需要求檢查名剛好係 `ci` 失敗時留一則去重留言。`high-risk` 同 `ai-explain`（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 `ci` 失敗。呢條路徑冇用 Vertex／模型。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。`#檢查通知` 放短通知，包括討論串已經寫低模型補充；檢查結果留喺 GitHub。自動 @、夜間品質審查、第一線重調未上線，唔好寫成已經運行，亦唔好當成已經拍板嘅下一期。獨立審查專案（Project B）`fyp-a05-jiance-review`（地區 `asia-east2`，帳單已連結）同第一線 Cloud Run 服務 `parking-review-bot` 已經運行，見第 3 節同第 9 節。唔再列做未實作。硬限制不變：唔可以確認，唔可以寫已拍板正文，唔寫入產品 App 雲端。
 
@@ -189,4 +189,4 @@ Discord 伺服器「泊車副駕 官方」已經存在。Discord 用嚟傾偈同
 
 完整回流已上線。指定確認人可用「收集」、確認掣或駁回掣（顧問對話同後備入口）。確認或駁回之後開產品倉 pull request 更新現況板、升 `pack_version`、並喺原討論通知結果。兩個確認入口共用允許名單同審計：（甲）對話「收集」流程；（乙）只有擁有者可用嘅後備動作面（私人頻道掣或細確認頁係同一後備入口嘅實作選擇）。仍然唔取代 4A，亦唔取代第 11 節指定確認人自己改已拍板正文。確認掣唔係建議嘅定義，亦不表示已拍板正文已被機械人寫入。
 
-確認掣／動作面已上線，官方記憶**仍然唔會凍結**。正式確認或更新已拍板文件，指定確認人**仍然可以自己改檔**，開一張只改 `jiance檢測倉/` 嘅產品倉 pull request，跑 `python3 scripts/check_memory_schema.py` 並必須通過，自己睇過之後先合併。位置見 DEC-001。「合 PR #N」仍然只可以由指定確認人使用，包括第一線開出嚟、只改現況板「待確認」或「代碼已入、記憶未確認」，或只改 `jiance檢測倉/PACK.md` 日期戳嘅 PR。同學同同學編程 AI 唔可以自己開只改 `jiance檢測倉/` 嘅官方記憶 PR。例外：第一線可以開或更新只改 `jiance檢測倉/CURRENT_STATUS.md`「待確認」節（`PEND-###`）或「代碼已入、記憶未確認」節（`ALIGN-###`）嘅產品倉 PR，或一張只改 `jiance檢測倉/PACK.md` 日期戳嘅產品倉 pull request；唔可以改已拍板正文，唔可以自行合併或確認。狀態欄自動寫入功能已有，而家預設關。第一版只會寫「只入咗 main、未上雲」，唔會自動改成「已正式上雲」。日期戳同回流手續見 [`HARNESS.md`](HARNESS.md) 第 2 節。見 DEC-022。GitHub 唔要求批准審查，亦唔要求 CODEOWNERS 審查。喺 Discord 或討論入面打「確認」、或者貼反應，仍然唔算確認，亦唔算產品合併。討論可以喺其他地方進行，但未確認內容唔入已拍板。
+確認掣／動作面已上線，官方記憶**仍然唔會凍結**。正式確認仍然係指定確認人自己改檔，開一張只改 `jiance檢測倉/` 嘅產品倉 pull request，格式檢查通過並睇過之後先合併。窄路見 [`HARNESS.md`](HARNESS.md) 第 2 節同 DEC-022。新版未切換見第 11 節。GitHub 唔要求批准審查，亦唔要求 CODEOWNERS 審查。喺 Discord 或討論入面打「確認」、或者貼反應，仍然唔算確認，亦唔算產品合併。討論可以喺其他地方進行，但未確認內容唔入已拍板。

@@ -1,10 +1,10 @@
-> 歷史記錄，截至 2026-10-20。現況見 `README.md`／`docs/USER_FUNCTIONS.md`／`docs/OFFICIAL_STATUS.md`。`docs/HANDOFF_SHORT.md`、`docs/CODE_MAP.md`、`docs/REAL_MODE_HANDOFF.md` 只作歷史參考，唔再列入 AI 預設讀檔。下面 Phase A／B 清單冇改寫。
+> 歷史記錄，截至 2026-10-20。現況見 `README.md`／`docs/HANDOFF_SHORT.md`。下面 Phase A／B 清單冇改寫。
 >
 > 現況補充（不改下面各項）：第三次唔同停車場要明確確認。等待、逾時、殺 App 都唔會偷偷轉線；明確確認後只 commit／轉線一次。畫面確認已驗，真咪未驗。冇 `canListen` 時用畫面確認／取消，唔叫人開口。手動結束唔等於泊妥。冇藍牙就唔會自動判斷「可能已泊入」，係已知缺口。
 
 # 泊車副駕 測試清單 v2.9.1
 
-文件版本 v2.9.1｜來源＝實作版 PART 2 §十（測試策略）及 PART 1 §三（行程語音模式、收音計時、單一 AudioRecord → STT 工程閘門）｜最後更新 2026-10-20。Doc 已失效；本檔已按 2026-11-09 現況更正，冇更正嘅段落屬歷史。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）為準。docs/HANDOFF_SHORT.md、docs/CODE_MAP.md、docs/REAL_MODE_HANDOFF.md 只作歷史參考，唔再列入 AI 預設讀檔。
+文件版本 v2.9.1｜來源＝實作版 PART 2 §十（測試策略）及 PART 1 §三（行程語音模式、收音計時、單一 AudioRecord → STT 工程閘門）｜最後更新 2026-10-20。Doc 已失效；本檔已按 2026-11-09 現況更正，冇更正嘅段落屬歷史。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。
 
 本清單分兩階段：**Phase A** 為開發前語音鏈驗證（指定裝置／引擎組合）；**Phase B** 為語音鏈跑通後之產品整合測試（29 項）。
 

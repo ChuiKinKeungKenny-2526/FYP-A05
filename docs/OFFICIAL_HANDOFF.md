@@ -2,7 +2,7 @@
 
 記錄日期：2026-11-29（香港時間）。本文寫喺官方 `main` `74ce714`（pull request #19 合併）之後。下面係已經生效嘅操作事實；備份桶俾兩位專案 Owner 使用者嘅常設物件讀取已於 2026-11-29 20:52（香港時間）生效（見第 3 節）。另一個人或者之後嘅 AI 可以照住做。
 
-呢份係操作交代。完整度仍然見 [`OFFICIAL_STATUS.md`](OFFICIAL_STATUS.md)。統一起點見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。用家功能見 [`USER_FUNCTIONS.md`](USER_FUNCTIONS.md)。[`HANDOFF_SHORT.md`](HANDOFF_SHORT.md)、[`REAL_MODE_HANDOFF.md`](REAL_MODE_HANDOFF.md)、[`../.ai/HANDOFF.md`](../.ai/HANDOFF.md) 同 [`CODE_MAP.md`](CODE_MAP.md) 只作歷史參考，唔再列入 AI 預設讀檔。本文唔改寫官方基準。
+呢份係操作交代。完整度仍然見 [`OFFICIAL_STATUS.md`](OFFICIAL_STATUS.md)。統一起點見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。App 交接仍然係 [`HANDOFF_SHORT.md`](HANDOFF_SHORT.md)、[`REAL_MODE_HANDOFF.md`](REAL_MODE_HANDOFF.md)、[`../.ai/HANDOFF.md`](../.ai/HANDOFF.md)。本文唔取代呢幾份，亦唔改寫官方基準。
 
 公開網址只用 https://github.com/ChuiKinKeungKenny-2526/FYP-A05 。本文冇任何密鑰內容。
 

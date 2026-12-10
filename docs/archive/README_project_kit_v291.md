@@ -2,7 +2,7 @@
 
 > 歷史記錄。呢份係 2026-11-09 之前放喺 repo 根目錄 `README.md` 嘅原文，由該處搬來。
 > 內容包括 `hk_parking_client_context`、`hk_parking_project_kit_v291`、`git init`、Pi／Gemini 循環、Google Doc v2.9.1。
-> 唔再係開 App 嘅入口。現況見 repo 根目錄 `README.md` 同 `docs/USER_FUNCTIONS.md`。`docs/HANDOFF_SHORT.md` 只作歷史參考，唔再列入 AI 預設讀檔。
+> 唔再係開 App 嘅入口。現況見 repo 根目錄 `README.md` 同 `docs/HANDOFF_SHORT.md`。
 > 下面「TripStateMachine 為狀態機唯一擁有者」係當時 context 包嘅講法，同現有 App 不一致。
 
 # hk_parking_client_context
