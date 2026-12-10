@@ -1,4 +1,4 @@
-> 2026-11-09：呢份路線證據保持原樣。現況見 `README.md`／`docs/HANDOFF_SHORT.md`。2026-11-09 核心驗收冇播呢兩份 GPX。
+> 2026-11-09：呢份路線證據保持原樣。現況見 `README.md`／`docs/USER_FUNCTIONS.md`。`docs/HANDOFF_SHORT.md` 只作歷史參考，唔再列入 AI 預設讀檔。2026-11-09 核心驗收冇播呢兩份 GPX。
 
 # 模擬器行車 GPX（正常模式）
 

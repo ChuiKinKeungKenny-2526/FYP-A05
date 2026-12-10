@@ -682,8 +682,10 @@ class OfficialSchemaTests(unittest.TestCase):
             live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
             status_after = (root / "CURRENT_STATUS.md").read_text(encoding="utf-8")
             pack_after = (root / "PACK.md").read_text(encoding="utf-8")
+            harness_after = (root / "HARNESS.md").read_text(encoding="utf-8")
             self.assertIn(live, status_after)
-            self.assertIn(live, pack_after)
+            self.assertIn(live, harness_after)
+            self.assertNotIn(live, pack_after)
             self.assertIn('issued_on: "2026-12-07"', pack_after)
             self.assertNotIn(rf.NOT_LIVE_SENTENCE, status_after)
             self.assertNotIn(rf.NOT_LIVE_SENTENCE, pack_after)
@@ -878,9 +880,11 @@ class SurfaceTests(unittest.TestCase):
         official = Path(__file__).resolve().parents[2] / "jiance檢測倉"
         pack = (official / "PACK.md").read_text(encoding="utf-8")
         status = (official / "CURRENT_STATUS.md").read_text(encoding="utf-8")
+        harness = (official / "HARNESS.md").read_text(encoding="utf-8")
         live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
-        self.assertIn(live, pack)
+        self.assertIn(live, harness)
         self.assertIn(live, status)
+        self.assertNotIn(live, pack)
         self.assertIn('issued_on: "2026-12-07"', pack)
         self.assertIn("**現行版本：PACK-v1.5**（2026-12-07）", pack)
         self.assertNotIn(rf.NOT_LIVE_SENTENCE, pack)

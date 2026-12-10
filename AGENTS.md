@@ -1,9 +1,9 @@
 # 客戶端（Android 原生 Kotlin + Flutter App 畫面）Context v2.9.1
 
-> **現況（2026-11-09）以本段為準。** 行程唯一真實狀態喺 Dart `TripRuntime`（`lib/app/trip_runtime.dart`、`lib/core/trip/`）。Kotlin `TripStateMachine` 同 overlay channel 仲留喺度，但 `getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。下面 v2.9.1 段落保留；同現況衝突時以本段、`README.md`、`docs/HANDOFF_SHORT.md` 為準。
+> **現況（2026-11-09）以本段為準。** 行程唯一真實狀態喺 Dart `TripRuntime`（`lib/app/trip_runtime.dart`、`lib/core/trip/`）。Kotlin `TripStateMachine` 同 overlay channel 仲留喺度，但 `getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。下面 v2.9.1 段落保留；同現況衝突時以本段、`README.md`、`docs/USER_FUNCTIONS.md` 為準。`docs/HANDOFF_SHORT.md`、`docs/CODE_MAP.md`、`docs/REAL_MODE_HANDOFF.md` 只作歷史參考，唔再列入 AI 預設讀檔。
 >
 > 香港「**泊車副駕**」— 客戶端代理記憶。下面「行程期間全部車內邏輯於原生 Kotlin 執行」係 v2.9.1 原文，唔再係現況。  
-> v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。  
+> v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／`docs/USER_FUNCTIONS.md`／`docs/OFFICIAL_STATUS.md`）為準。舊交接 `docs/HANDOFF_SHORT.md`、`docs/CODE_MAP.md`、`docs/REAL_MODE_HANDOFF.md` 只作歷史參考。  
 > 本包只覆蓋 App／客戶端契約；雲端算分公式、BQ／ETL、Terraform、Firestore schema、Gemini 仲裁、W-B..W-F **唔收錄**。
 
 ## 架構分工（決定版）
@@ -136,4 +136,4 @@
 - [ ] 狀態機／語音／卡片 → `01`；Native／FGS → `02`；API／Trie → `03`；sim／測試 → `04`  
 - [ ] 語音相關改動已對照 `docs/testing/01_test_plan.md` 對應項目  
 - [ ] 新行車門檻只加 `NativeConfig.kt`；App 畫面參數只加 `app_config.dart`  
-- [ ] Channel／REST 欄位變更寫入 repo 現況文件（README／HANDOFF_SHORT／CODE_MAP）。v2.9.1 Google Doc 已失效，唔再回寫  
+- [ ] Channel／REST 欄位變更寫入 repo 現況文件（README／`docs/USER_FUNCTIONS.md`／`docs/OFFICIAL_STATUS.md`）。唔好再寫入三份歷史交接檔當現況。v2.9.1 Google Doc 已失效，唔再回寫  

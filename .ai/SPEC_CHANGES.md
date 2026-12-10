@@ -1,4 +1,4 @@
-> 2026-11-09：呢份係有日期嘅規格發現紀錄，條目保持原樣。現況見 `README.md`／`docs/HANDOFF_SHORT.md`。
+> 2026-11-09：呢份係有日期嘅規格發現紀錄，條目保持原樣。現況見 `README.md`／`docs/USER_FUNCTIONS.md`。`docs/HANDOFF_SHORT.md` 只作歷史參考，唔再列入 AI 預設讀檔。
 
 # 規格改動待辦（SPEC_CHANGES）— v2.9.1
 
