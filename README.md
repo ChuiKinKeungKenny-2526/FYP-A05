@@ -77,6 +77,8 @@ AI 預設先讀：
 - 用家功能同狀態機邊界：`docs/USER_FUNCTIONS.md`
 - 官方現況同完整度：`docs/OFFICIAL_STATUS.md`
 - 統一起點：`docs/UNIFIED_BASELINE.md`
+- 目標設計藍圖（只作目標設計對照、唔係現況）：[`docs/TARGET_ARCHITECTURE.md`](docs/TARGET_ARCHITECTURE.md)
+- 目標同現況對照（只作目標設計對照、唔係現況）：[`docs/TARGET_VS_CURRENT.md`](docs/TARGET_VS_CURRENT.md)
 
 以下三份只作歷史參考，唔再列入 AI 預設讀檔清單。檔案保留，唔刪：
 
