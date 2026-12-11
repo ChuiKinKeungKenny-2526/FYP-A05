@@ -206,18 +206,19 @@
 <!-- n35 -->
 <g id="node19" class="node">
 <title>n35</title>
-<path fill="#d5f5e3" stroke="#196f3d" stroke-width="1.25" d="M632.5,-447C632.5,-447 473.5,-447 473.5,-447 467.5,-447 461.5,-441 461.5,-435 461.5,-435 461.5,-401 461.5,-401 461.5,-395 467.5,-389 473.5,-389 473.5,-389 632.5,-389 632.5,-389 638.5,-389 644.5,-395 644.5,-401 644.5,-401 644.5,-435 644.5,-435 644.5,-441 638.5,-447 632.5,-447"/>
+<path fill="#d5f5e3" stroke="#196f3d" stroke-width="1.25" d="M632.5,-447C632.5,-447 473.5,-447 473.5,-447 467.5,-447 461.5,-441 461.5,-435 461.5,-435 461.5,-387 461.5,-387 461.5,-381 467.5,-375 473.5,-375 473.5,-375 632.5,-375 632.5,-375 638.5,-375 644.5,-381 644.5,-387 644.5,-387 644.5,-435 644.5,-435 644.5,-441 638.5,-447 632.5,-447"/>
 <text text-anchor="middle" x="553" y="-433.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">㉟ 路線查詢代理</text>
-<text text-anchor="middle" x="553" y="-421.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">只查已收窄嘅正當候選</text>
-<text text-anchor="middle" x="553" y="-409.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">當時位置 → 入場口車程</text>
-<text text-anchor="middle" x="553" y="-397.2" font-family="Noto Sans CJK TC" font-size="8.50" fill="#1b2631">兜路扣分 k×max(0,Δ−H)，H=3 分鐘，k=5</text>
+<text text-anchor="middle" x="553" y="-421.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">查收窄後嘅正當候選；</text>
+<text text-anchor="middle" x="553" y="-409.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">補位時只查要補嘅場</text>
+<text text-anchor="middle" x="553" y="-397.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">當時位置 → 入場口車程</text>
+<text text-anchor="middle" x="553" y="-385.2" font-family="Noto Sans CJK TC" font-size="8.50" fill="#1b2631">兜路扣分 k×max(0,Δ−H)，H=3 分鐘，k=5</text>
 </g>
 <!-- n33a&#45;&gt;n35 -->
 <g id="edge25" class="edge">
 <title>n33a&#45;&gt;n35</title>
 <path fill="none" stroke="#1b4f72" stroke-width="1.05" d="M1233.73,-706.95C1117.61,-670.48 883.42,-592.68 695,-503 662.77,-487.66 628.26,-467.34 601.34,-450.54"/>
 <polygon fill="#1b4f72" stroke="#1b4f72" stroke-width="1.05" points="602.42,-448.53 595.71,-447.01 600.01,-452.39 602.42,-448.53"/>
-<text text-anchor="middle" x="1145.5" y="-581.8" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">自然收窄後仍然值得查車程嘅場</text>
+<text text-anchor="middle" x="1145.5" y="-581.8" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">收窄後正當候選；補位時只查要補嘅場</text>
 <text text-anchor="middle" x="1145.5" y="-571.8" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">＋當時位置＋入場口</text>
 </g>
 <!-- n6 -->
