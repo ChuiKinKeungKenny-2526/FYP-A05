@@ -145,7 +145,7 @@
 <polygon fill="#ebf5fb" stroke="#1b4f72" stroke-width="1.25" points="410,-530 16,-530 16,-484 416,-484 416,-524 410,-530"/>
 <polyline fill="none" stroke="#1b4f72" stroke-width="1.25" points="410,-530 410,-524 "/>
 <polyline fill="none" stroke="#1b4f72" stroke-width="1.25" points="416,-524 410,-524 "/>
-<text text-anchor="middle" x="216" y="-516.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">60 秒係後端同各實例共用嘅刷新間隔，唔等於空位失效期限（期限仍未定）。</text>
+<text text-anchor="middle" x="216" y="-516.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">60 秒係共用刷新間隔。由上次成功快照起計過咗 7.5 分鐘，空位降為未知。</text>
 <text text-anchor="middle" x="216" y="-504.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">欠奉或過期空位當未知，唔用舊數字評分，亦唔推斷夠位。</text>
 <text text-anchor="middle" x="216" y="-492.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">基本資料每日嘗試更新一次；失敗就保留上一份有效版本。</text>
 </g>

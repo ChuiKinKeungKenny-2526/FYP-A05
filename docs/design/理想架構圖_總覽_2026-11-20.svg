@@ -200,7 +200,7 @@
 <path fill="#e8f4fc" stroke="#1b4f72" stroke-width="1.25" d="M2490,-602C2490,-602 2328,-602 2328,-602 2322,-602 2316,-596 2316,-590 2316,-590 2316,-568 2316,-568 2316,-562 2322,-556 2328,-556 2328,-556 2490,-556 2490,-556 2496,-556 2502,-562 2502,-568 2502,-568 2502,-590 2502,-590 2502,-596 2496,-602 2490,-602"/>
 <text text-anchor="middle" x="2409" y="-588.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">⑭ 熱 snapshot</text>
 <text text-anchor="middle" x="2409" y="-576.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">最近一份有效空位快照</text>
-<text text-anchor="middle" x="2409" y="-564.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">60 秒係共用刷新，唔等於失效期限</text>
+<text text-anchor="middle" x="2409" y="-564.2" font-family="Noto Sans CJK TC" font-size="10.50" fill="#1b2631">上次成功快照起計 7.5 分鐘降為未知</text>
 </g>
 <!-- n33a&#45;&gt;n14 -->
 <!-- n35 -->
@@ -210,7 +210,7 @@
 <text text-anchor="middle" x="553" y="-433.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">㉟ 路線查詢代理</text>
 <text text-anchor="middle" x="553" y="-421.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">只查已收窄嘅正當候選</text>
 <text text-anchor="middle" x="553" y="-409.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">當時位置 → 入場口車程</text>
-<text text-anchor="middle" x="553" y="-397.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">公式／兜路門檻／咪錶豁免仍未定</text>
+<text text-anchor="middle" x="553" y="-397.2" font-family="Noto Sans CJK TC" font-size="8.50" fill="#1b2631">兜路扣分 k×max(0,Δ−H)，H=3 分鐘，k=5</text>
 </g>
 <!-- n33a&#45;&gt;n35 -->
 <g id="edge25" class="edge">

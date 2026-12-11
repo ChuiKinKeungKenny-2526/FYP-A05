@@ -263,7 +263,7 @@
 <text text-anchor="middle" x="591.5" y="-342.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">輸入：當時位置、各場入場口、（如有）去目的地基準車程</text>
 <text text-anchor="middle" x="591.5" y="-330.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">輸出：當時位置到入場口嘅車程</text>
 <text text-anchor="middle" x="591.5" y="-318.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">只覆用本身已獲授權、合法可再用嘅結果；唔做全局 Google 快取</text>
-<text text-anchor="middle" x="591.5" y="-306.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">公式、兜路門檻、咪錶豁免仍未定，呢度只畫「有車程結果」</text>
+<text text-anchor="middle" x="591.5" y="-306.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">兜路扣分 = k×max(0, Δ_i − H)，H=3 分鐘，k=5；咪錶同樣檢查</text>
 </g>
 <!-- n33a&#45;&gt;n35 -->
 <g id="edge16" class="edge">

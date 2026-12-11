@@ -625,7 +625,7 @@ S_i = W_dist * (1 - D_i / D_max) + W_vac * min((V_i - L_i) / 15, 1.0) + M_i - P_
 ## 9.7 資源匱乏區（稀缺區）總量覆蓋加權
 
 1. 觸發：SEARCH_RADIUS_METERS 粗篩後候選池總數 ＜ SCARCITY_POOL_MIN_COUNT。
-2. 總量覆蓋：咪錶聚合門檻放寬至 ≥ 1 支即可推薦；候選最多 1–2 個；本地字典帶大區標籤，跨海與繞路比超標自動剔除。
+2. 總量覆蓋：咪錶聚合門檻放寬至 ≥ 1 支即可推薦；候選最多 1–2 個；本地字典帶大區標籤。跨海場排除；兜路超出門檻只扣分、排後啲，仍留喺候選。
 3. 打分翻轉：豁免痛點懲罰，給予 B_scarcity。
 4. 全區 0 位兩步處理：唯一場已滿時 recommend-and-route 回 SUCCESS，附稀缺已滿 spoken_cue（麥克風 FGS 尚未升級時句尾加「請拍一拍膠囊答我」）與 await_voice_reply = true；客戶端按收音計時聆聽（STT 不可用時不聆聽，按無回應處理）。
 5. 司機答「好」→ 同一 session 重發 expand_scarcity = true，後端以 SCARCITY_EXPAND_MULTIPLIER 將搜尋半徑擴大（SEARCH_RADIUS_METERS × SCARCITY_EXPAND_MULTIPLIER）；「唔使／等等」＝排隊等候；超時無回應維持首選已滿狀態；畫面不自動彈卡、不設進度條倒數。
