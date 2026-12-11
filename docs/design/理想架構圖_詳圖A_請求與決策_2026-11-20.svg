@@ -258,38 +258,36 @@
 <!-- n35 -->
 <g id="node17" class="node">
 <title>n35</title>
-<path fill="#d5f5e3" stroke="#196f3d" stroke-width="1.25" d="M747.5,-368C747.5,-368 435.5,-368 435.5,-368 429.5,-368 423.5,-362 423.5,-356 423.5,-356 423.5,-286 423.5,-286 423.5,-280 429.5,-274 435.5,-274 435.5,-274 747.5,-274 747.5,-274 753.5,-274 759.5,-280 759.5,-286 759.5,-286 759.5,-356 759.5,-356 759.5,-362 753.5,-368 747.5,-368"/>
+<path fill="#d5f5e3" stroke="#196f3d" stroke-width="1.25" d="M747.5,-368C747.5,-368 435.5,-368 435.5,-368 429.5,-368 423.5,-362 423.5,-356 423.5,-356 423.5,-322 423.5,-322 423.5,-316 429.5,-310 435.5,-310 435.5,-310 747.5,-310 747.5,-310 753.5,-310 759.5,-316 759.5,-322 759.5,-322 759.5,-356 759.5,-356 759.5,-362 753.5,-368 747.5,-368"/>
 <text text-anchor="middle" x="591.5" y="-354.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">㉟ 路線查詢代理（跑喺 ⑦ 入面）</text>
 <text text-anchor="middle" x="591.5" y="-342.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">輸入：當時位置、各場入場口</text>
-<text text-anchor="middle" x="591.5" y="-330.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">有參考剩餘大於零：T_最快只取該批最短，補位場留喺基準外</text>
-<text text-anchor="middle" x="591.5" y="-318.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">該批一個都冇：先取今次有車程時間嘅補位場最短</text>
-<text text-anchor="middle" x="591.5" y="-306.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">輸出：當時位置到入場口嘅車程</text>
-<text text-anchor="middle" x="591.5" y="-294.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">只覆用本身已獲授權、合法可再用嘅結果；唔做全局 Google 快取</text>
-<text text-anchor="middle" x="591.5" y="-282.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">兜路扣分 = k×max(0, Δ_i − H)，H=3 分鐘，k=5；咪錶同樣檢查</text>
+<text text-anchor="middle" x="591.5" y="-330.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">輸出：當時位置到入場口嘅車程</text>
+<text text-anchor="middle" x="591.5" y="-318.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">只覆用本身已獲授權、合法可再用嘅結果；唔做全局 Google 快取</text>
 </g>
 <!-- n33a&#45;&gt;n35 -->
 <g id="edge16" class="edge">
 <title>n33a&#45;&gt;n35</title>
 <path fill="none" stroke="#1b4f72" stroke-width="1.05" d="M591.5,-413.87C591.5,-402.49 591.5,-388.26 591.5,-374.97"/>
 <polygon fill="#1b4f72" stroke="#1b4f72" stroke-width="1.05" points="593.78,-374.63 591.5,-368.13 589.23,-374.63 593.78,-374.63"/>
-<text text-anchor="middle" x="730" y="-398.8" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">已收窄正當候選＋當時位置＋入場口</text>
-<text text-anchor="middle" x="730" y="-388.8" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">有參考剩餘大於零：只取該批最短，補位場留喺基準外</text>
-<text text-anchor="middle" x="730" y="-378.8" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">該批一個都冇：先取今次有車程嘅補位場最短</text>
+<text text-anchor="middle" x="681" y="-391" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">已收窄正當候選＋當時位置＋入場口</text>
 </g>
 <!-- n33b -->
 <g id="node18" class="node">
 <title>n33b</title>
-<path fill="#d5f5e3" stroke="#196f3d" stroke-width="1.25" d="M767,-234C767,-234 416,-234 416,-234 410,-234 404,-228 404,-222 404,-222 404,-200 404,-200 404,-194 410,-188 416,-188 416,-188 767,-188 767,-188 773,-188 779,-194 779,-200 779,-200 779,-222 779,-222 779,-228 773,-234 767,-234"/>
-<text text-anchor="middle" x="591.5" y="-220.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">㉝ 手機個人判斷（後）</text>
-<text text-anchor="middle" x="591.5" y="-208.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">結合車程排出最多三張主卡加兩張後備</text>
-<text text-anchor="middle" x="591.5" y="-196.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">唔因為出卡數量而截斷路線查詢；缺車程就只補嗰個，唔改回「前五名」</text>
+<path fill="#d5f5e3" stroke="#196f3d" stroke-width="1.25" d="M767,-270C767,-270 416,-270 416,-270 410,-270 404,-264 404,-258 404,-258 404,-200 404,-200 404,-194 410,-188 416,-188 416,-188 767,-188 767,-188 773,-188 779,-194 779,-200 779,-200 779,-258 779,-258 779,-264 773,-270 767,-270"/>
+<text text-anchor="middle" x="591.5" y="-256.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">㉝ 手機個人判斷（後）</text>
+<text text-anchor="middle" x="591.5" y="-244.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">結合車程排出最多三張主卡加兩張後備</text>
+<text text-anchor="middle" x="591.5" y="-232.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">唔因為出卡數量而截斷路線查詢；缺車程就只補嗰個，唔改回「前五名」</text>
+<text text-anchor="middle" x="591.5" y="-220.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">有參考剩餘大於零：T_最快只取該批最短，補位場留喺基準外</text>
+<text text-anchor="middle" x="591.5" y="-208.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">該批一個都冇：先取今次有車程時間嘅補位場最短</text>
+<text text-anchor="middle" x="591.5" y="-196.2" font-family="Noto Sans CJK TC" font-size="11.00" fill="#1b2631">兜路扣分 = k×max(0, Δ_i − H)，H=3 分鐘，k=5；咪錶同樣檢查</text>
 </g>
 <!-- n35&#45;&gt;n33b -->
 <g id="edge17" class="edge">
 <title>n35&#45;&gt;n33b</title>
-<path fill="none" stroke="#1b4f72" stroke-width="1.05" d="M591.5,-273.75C591.5,-262.4 591.5,-249.2 591.5,-240.65"/>
-<polygon fill="#1b4f72" stroke="#1b4f72" stroke-width="1.05" points="593.78,-240.65 591.5,-234.15 589.23,-240.65 593.78,-240.65"/>
-<text text-anchor="middle" x="610" y="-254.2" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">車程結果</text>
+<path fill="none" stroke="#1b4f72" stroke-width="1.05" d="M591.5,-309.75C591.5,-298.4 591.5,-285.2 591.5,-276.65"/>
+<polygon fill="#1b4f72" stroke="#1b4f72" stroke-width="1.05" points="593.78,-276.65 591.5,-270.15 589.23,-276.65 593.78,-276.65"/>
+<text text-anchor="middle" x="610" y="-290.2" font-family="Noto Sans CJK TC" font-size="9.00" fill="#1b2631">車程結果</text>
 </g>
 <!-- n1c -->
 <g id="node19" class="node">
