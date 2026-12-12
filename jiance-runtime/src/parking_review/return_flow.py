@@ -301,7 +301,7 @@ def collection_card(status_md: str, *, today: str) -> CollectionCard:
         "",
         "官方記憶確認係指定確認人自己改檔並合併。打字「確認」、Emoji、讚好、一句「OK」唔算確認。",
         "顧問唔係必要閘口。唔會批量確認。",
-        "正文若已改過，舊確認作廢，要再收集嗰份新版本。指紋若有，會綁死確認人見過嗰份正文。",
+        "正文若已改過，舊確認作廢。官方記憶確認係指定確認人自己改檔並合併。指紋若有，會綁死確認人見過嗰份正文。",
     ]
     if item.kind == "demo":
         lines.append(f"呢個 Demo 暫用已過期，所以收集時再出現。{CONFIRM_CONTROL}唔會延長用到幾時。")
@@ -309,7 +309,7 @@ def collection_card(status_md: str, *, today: str) -> CollectionCard:
         count = sum(1 for other in items if other.kind == "demo")
         lines.append(f"另外有 {count} 個已過期 Demo 暫用，排喺後面逐項再出現。")
     if len(items) > 1:
-        lines.append("其餘項目今次唔附掣。處理完呢一項先至可以收集下一項。")
+        lines.append("其餘項目排喺後面。官方記憶確認係指定確認人自己改檔並合併。")
     buttons = (
         ButtonSpec(CONFIRM_CONTROL, _custom_id("c", item)),
         ButtonSpec("駁回，保留", _custom_id("k", item)),
@@ -456,7 +456,7 @@ def apply_decision(
     if item is None:
         raise ReturnFlowRefused("隊列已經冇呢一項，請再收集")
     if not _seen_text_matches(item, press):
-        raise ReturnFlowRefused("正文已經改過，舊確認作廢，請再發「收集」睇新版本")
+        raise ReturnFlowRefused("正文已經改過，舊確認作廢。官方記憶確認係指定確認人自己改檔並合併。")
 
     pack_after = bump_pack_version(pack_md)
     status_after = status_md

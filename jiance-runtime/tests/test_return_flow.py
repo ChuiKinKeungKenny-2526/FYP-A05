@@ -786,7 +786,7 @@ class SurfaceTests(unittest.TestCase):
                 )
             )
         )
-        self.assertIn("只有指定確認人", stranger.sent[0][0])
+        self.assertIn("自己改檔", stranger.sent[0][0])
 
         origin = Chan()
 
@@ -836,7 +836,7 @@ class SurfaceTests(unittest.TestCase):
     def test_wording_and_callers_stay_inside_the_program(self) -> None:
         source = inspect.getsource(rf)
         readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")
-        section = readme.split("## 收集同官方記憶確認", 1)[1]
+        section = readme.split("## 官方記憶確認", 1)[1]
         adapter = "\n".join(
             (
                 inspect.getsource(discord_adapter.maybe_handle_collect),
@@ -848,7 +848,7 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(rf.CONFIRM_CONTROL, "確認\u63a3")
         self.assertEqual(ord(rf.CONFIRM_CONTROL[-1]), 0x63A3)
         self.assertIn("\\u63a3", source)
-        self.assertIn("確認\u63a3", section)
+        self.assertIn("自己改檔", section)
         self.assertIn("\u5497", source)
         self.assertNotIn("確認\u6309", blob)
         self.assertNotIn("確認\u63b1", blob)

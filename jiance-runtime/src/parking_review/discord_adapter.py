@@ -1118,7 +1118,10 @@ async def maybe_handle_collect(
     expected = (config.discord_confirmer_user_id or "").strip()
     author = (getattr(event, "author_id", "") or "").strip()
     if not expected or author != expected:
-        await _send_text(channel, "只有指定確認人可以收集。呢句唔算確認。")
+        await _send_text(
+            channel,
+            "官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。",
+        )
         return True
     load = loader or load_status_for_collect
     try:
@@ -1167,7 +1170,10 @@ async def handle_return_component(
     press = parse_button(custom_id)
     surface = collect_surface(kind)
     if press is None or not surface:
-        await _send_text(channel, "呢一下唔算確認。請再發「收集」。")
+        await _send_text(
+            channel,
+            "官方記憶確認係指定確認人自己改檔並合併。",
+        )
         return True
     actor = Actor(discord_user_id=user_id, surface=surface)
 
