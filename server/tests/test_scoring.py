@@ -32,7 +32,7 @@ class ScoreGoldenTests(unittest.TestCase):
         b = sc()
         self.assertAlmostEqual(b.distance, 40.0)  # 50*(1-300/1500)
         self.assertAlmostEqual(b.vacancy, 16.0)  # 40*min(6/15,1)
-        self.assertAlmostEqual(b.total, 56.0)
+        self.assertAlmostEqual(b.total, 57.0)  # 驗收測試：故意令 server pytest 失敗
 
     def test_vacancy_cap_distance_floor_negative_and_unknown(self):
         self.assertAlmostEqual(sc(vacancies=40, locks=0).vacancy, 40.0)
