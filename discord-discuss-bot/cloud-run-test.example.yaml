@@ -1,0 +1,47 @@
+# 測試用示例（Project B: fyp-a05-jiance-review / asia-east2）。
+# 絕對唔好覆蓋線上 parking-review-bot，亦絕對唔好套用到產品專案 total-velocity-507606-q2。
+# 嚴禁綁定 GITHUB_STATUS_TOKEN 或任何 GitHub 寫入權限。
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: parking-discuss-bot-test
+  annotations:
+    run.googleapis.com/launch-stage: BETA
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "1"
+        run.googleapis.com/secrets: DISCORD_BOT_TOKEN=discord-discuss-bot-test-token:latest
+    spec:
+      serviceAccountName: parking-review-sa@fyp-a05-jiance-review.iam.gserviceaccount.com
+      containers:
+        - image: asia-east2-docker.pkg.dev/fyp-a05-jiance-review/review/parking-discuss-bot-test:TAG
+          ports:
+            - containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          env:
+            - name: ALLOWED_CHANNEL_IDS
+              value: "<HIDDEN_TEST_DISCUSS_CHANNEL_ID>"
+            - name: DOCS_REPO
+              value: ChuiKinKeungKenny-2526/FYP-A05
+            - name: DOCS_REF
+              value: main
+            - name: VERTEX_PRIMARY_PROJECT
+              value: fyp-a05-jiance-review
+            - name: VERTEX_STANDBY_PROJECT
+              value: fyp-a05-jiance-standby
+            - name: VERTEX_MODEL
+              value: gemini-4-hydrogen
+            - name: QA_LOG_GCS_BUCKET
+              value: fyp-a05-jiance-qa-logs
+            - name: QA_LOG_GCS_PREFIX
+              value: qa-logs
+            - name: QA_LOG_GCS_PROJECT
+              value: fyp-a05-jiance-review
