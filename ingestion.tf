@@ -1,3 +1,4 @@
+# 驗收測試：只標記路徑，唔改任何資源。
 resource "google_service_account" "ingestion" {
   count        = var.ingestion_enabled ? 1 : 0
   account_id   = "parking-data-ingest"
