@@ -303,6 +303,102 @@ class LineAAiExplainTests(unittest.TestCase):
             self.assertIn("2. ", msg)
             self.assertIn("3. ", msg)
 
+    def test_path_classified_high_risk_failure_labels_and_notifies(self) -> None:
+        head = "a" * 40
+        base = "b" * 40
+        merge = "c" * 40
+        signal = {
+            "number": 42,
+            "head": {"sha": head, "ref": "feature"},
+            "base": {"sha": base, "ref": "main"},
+        }
+        event = {
+            "repository": {"full_name": ai_explain.EXPECTED_REPO},
+            "workflow_run": {
+                "id": 10,
+                "name": "High risk",
+                "path": ".github/workflows/high-risk.yml",
+                "event": "pull_request",
+                "conclusion": "failure",
+                "head_sha": head,
+                "head_branch": "feature",
+                "pull_requests": [signal],
+            },
+        }
+
+        class Git:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def diff_pair(self, pr_base: str, pr_head: str, pull_number: int | None = None) -> tuple[str, bytes, str]:
+                self.calls += 1
+                return merge, b"M\0ingestion.tf\0", "diff ingestion.tf\n"
+
+        class AllowModel:
+            def generate(self, model: str, _prompt: str) -> str:
+                if model == ai_explain.MODEL_HYDROGEN:
+                    return '{"decision":"allow","short_comment":"可以入"}'
+                return "路徑打中 ingestion.tf。\n註解都要確認人睇過。\n呢個係 AI 意見，唔係確認。"
+
+        class GateApi(_FakeReviewApi):
+            def get_workflow_run(self, _run_id: int) -> dict[str, Any]:
+                raise ai_explain.ApiError("run")
+
+            def get_pull(self, number: int) -> dict[str, Any]:
+                if number != 42:
+                    raise ai_explain.ApiError("missing")
+                return {
+                    "number": 42,
+                    "title": "touch ingestion.tf",
+                    "body": "",
+                    "head": {"sha": head, "ref": "feature"},
+                    "base": {"sha": base, "ref": "main"},
+                }
+
+        api = GateApi()
+        git = Git()
+        state_dir = Path(os.environ.get("TMPDIR", "/tmp"))
+        state_path = state_dir / "line-a-high-risk-state.json"
+        output_path = state_dir / "line-a-high-risk-output.txt"
+        saved = os.environ.get("GITHUB_OUTPUT")
+        sent: list[str] = []
+        try:
+            os.environ["GITHUB_OUTPUT"] = str(output_path)
+            if output_path.exists():
+                output_path.unlink()
+            with redirect_stdout(io.StringIO()):
+                code = ai_explain.run_gate(event, api, git, details_url="https://example.test/run", state_path=str(state_path))
+            self.assertEqual(code, 0)
+            self.assertEqual(output_path.read_text(encoding="utf-8").strip(), "continue=true")
+            self.assertEqual(git.calls, 1)
+            state = ai_explain.load_state(str(state_path))
+            with redirect_stdout(io.StringIO()):
+                review = ai_explain.run_review(
+                    state,
+                    api,
+                    AllowModel(),
+                    webhook_url="https://discord.com/api/webhooks/111/abc",
+                    raw_map='{"ChuiKinKeungKenny-2526":"999888777666555444"}',
+                    webhook_sender=lambda _u, text: sent.append(text) or True,
+                )
+        finally:
+            if saved is None:
+                os.environ.pop("GITHUB_OUTPUT", None)
+            else:
+                os.environ["GITHUB_OUTPUT"] = saved
+            state_path.unlink(missing_ok=True)
+            output_path.unlink(missing_ok=True)
+        self.assertEqual(review, 1)
+        self.assertIn(ai_explain.NEEDS_CONFIRMER_LABEL, api.labels[42])
+        self.assertEqual(len(sent), 1)
+        self.assertIn("<@999888777666555444>", sent[0])
+        self.assertIn("https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/42", sent[0])
+        self.assertIn("呢個係 AI 意見，唔係確認", sent[0])
+        self.assertIn("\n1. ", sent[0])
+        self.assertIn("\n2. ", sent[0])
+        self.assertIn("\n3. ", sent[0])
+        self.assertEqual(api.checks[-1]["conclusion"], "failure")
+
     def test_llm_failure_and_auth_failed_still_send_fallback_webhook(self) -> None:
         class DeadModel:
             def generate(self, _model: str, _prompt: str) -> str:
