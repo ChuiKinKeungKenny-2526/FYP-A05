@@ -1,3 +1,4 @@
+# 驗收測試：高風險待確認通知（#125 合併後重測）。
 resource "google_service_account" "ingestion" {
   count        = var.ingestion_enabled ? 1 : 0
   account_id   = "parking-data-ingest"
