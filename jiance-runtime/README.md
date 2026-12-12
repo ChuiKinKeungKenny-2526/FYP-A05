@@ -13,13 +13,13 @@
 - 映像：`asia-east2-docker.pkg.dev/fyp-a05-jiance-review/review/parking-review:20261206-1119`
 - digest：`sha256:989cd0a24123620aa06ff3d66e36a7f2688dc72c173339beb3d7e420f2ccf982`
 
-源碼行為：舊論壇用法標籤只回一句退役說明，並指向產品倉 `jiance檢測倉/`（尤其 PACK.md）。產品 PR 審查寫喺 GitHub 留言。第一線唔會自動開論壇審查帖。可選 `GITHUB_TOKEN` 仍然只讀。呢段唔係新部署紀錄。
+產品 PR 審查寫喺 GitHub 留言。可選 `GITHUB_TOKEN` 仍然只讀。呢段係 2026-12-06 嘅部署紀錄，唔係今次 Discord 頻道說明。
 
 舊嘅本機草稿測試並無一併放入，因為有部份同當初對齊嘅線上映像 `parking-review:20261201-2025`（修訂 `parking-review-bot-00026-lzh`）唔一致。
 
-## 論壇同審查主場
+## 討論同審查主場
 
-Discord 用嚟傾偈同交換意見。官方問題讀產品倉 `jiance檢測倉/`（尤其 PACK.md）。而家狀態跟 `CURRENT_STATUS.md`。產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。檢查結果留喺 GitHub Actions 同該張 pull request。第一線唔會自動開論壇審查帖。
+Discord 伺服器「泊車副駕 官方」用 `#計劃討論`、`#檢查通知`、`#待確認通知`。機械人係「泊車副駕 測試」。討論去 `#計劃討論`。要機械人答，就 @ 佢，或者回覆佢之前嘅訊息。官方問題讀產品倉 `jiance檢測倉/`（尤其 PACK.md）。而家狀態跟 `CURRENT_STATUS.md`。產品 PR 的審查寫喺該張 pull request 的 GitHub 留言。檢查結果留喺 GitHub Actions 同該張 pull request。
 
 可選 `GITHUB_TOKEN` 仍然只讀，只用嚟提高 GitHub 讀取限額。呢個機械人唔會寫 GitHub pull request 評論。
 
@@ -74,16 +74,18 @@ python3 -m parking_review smoke
 - 只記寫入器第一次出現喺產品 `main` 之後先合併嘅官方記憶 pull request。登陸以 `jiance-runtime/src/parking_review/pack_stamp.py` 喺 `main` 最早一次合併入 main 嘅 pull request 為準。查唔到就當未見登陸，嗰個週期完全唔寫。14 日回望只補登陸之後嘅空窗。
 - 權杖缺失就略過：唔開 pull request、唔寫入、唔算確認。模型同 Discord 訊息處理唔可以呼叫呢條路。只由程式排程觸發。
 - 機械人拒絕推送產品倉 `main`，亦拒絕合併。指定確認人如果同意，先用「合 PR #N」。
-- 唔喺 Discord 原帖發通知。收集／確認掣同原帖通知仍然未做。
+- 呢條日期戳路徑唔喺 Discord 發通知。
 - 寫入前跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`。
 - 官方文字仍然寫「精煉包版本戳寫入仍然尚未上線」。呢條程式路徑唔改呢句，亦唔等於已經上線。
 - 呢份改動唔部署、唔改官方記憶。
 
-## 完整回流（收集／確認掣）
+## 源碼入面嘅收集同確認掣
 
-指定確認人發「收集」之後，程式一次只顯示一項，並附上確認掣同駁回掣。兩個入口共用允許名單、審計同版本指紋：（甲）顧問對話入面嘅「收集」；（乙）只有擁有者可用嘅 #待確認通知 私人頻道確認掣。私人頻道確認掣係後備入口嘅實作選擇，唔係第三個入口，亦唔另開確認頁。顧問唔係必要閘口。
+下面描述 `return_flow.py` 源碼仍然有嘅路徑，唔係 Discord 現行用法。現行討論去 `#計劃討論`。官方記憶確認係指定確認人自己改檔並合併。
 
-撳確認掣或駁回之後，程式用 `GITHUB_STATUS_TOKEN` 開一張對住產品 `main` 嘅 pull request：更新現況板、升 `PACK.md` 嘅 `pack_version`（唔係只改日期）。駁回先至加可搜尋嘅已駁回決策。已駁回項目唔長期留喺現況板；只有仲有代碼要改返，先加 `ALIGN-###` 並設 `revert_remaining: true`。然後喺原討論通知結果。駁回通知會寫明已經按暫行指引做咗、或者已經入產品 `main` 嘅普通部份，係保留定要改返。
+源碼入面，指定確認人發「收集」之後，程式一次只顯示一項，並附上確認掣同駁回掣。兩個入口共用允許名單、審計同版本指紋：（甲）顧問對話入面嘅「收集」；（乙）源碼仍然有嘅私人頻道確認掣。顧問唔係必要閘口。
+
+源碼喺撳確認或駁回之後，用 `GITHUB_STATUS_TOKEN` 開一張對住產品 `main` 嘅 pull request：更新現況板、升 `PACK.md` 嘅 `pack_version`（唔係只改日期）。駁回先至加可搜尋嘅已駁回決策。已駁回項目唔長期留喺現況板；只有仲有代碼要改返，先加 `ALIGN-###` 並設 `revert_remaining: true`。然後源碼會嘗試喺原討論通知結果。駁回通知會寫明已經按暫行指引做咗、或者已經入產品 `main` 嘅普通部份，係保留定要改返。
 
 - Emoji、讚好、一句「OK」、打字「確認」都唔算確認。冇自動批准，冇批量確認。正文改過，舊確認作廢，要再收集嗰份新版本。指紋若有，會綁死確認人見過嗰份正文。
 - 硬規則、`required_files`、日期戳、`CODEOWNERS` 都唔改。唔解除 `PACK.md` 嘅 CODEOWNERS 保護。
