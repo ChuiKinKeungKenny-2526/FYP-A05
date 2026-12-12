@@ -22,7 +22,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from pathlib import Path
 from typing import Any, Callable
+
+_CI_DIR = str(Path(__file__).resolve().parent)
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+
+from discord_webhook import (  # noqa: E402
+    format_discord_mention,
+    parse_github_discord_map,
+    send_discord_webhook,
+)
 
 EXPECTED_REPO = "ChuiKinKeungKenny-2526/FYP-A05"
 REQUIRED_CHECK = "ci"
@@ -610,7 +621,112 @@ def _plan_action(existing: dict[str, Any] | None, body: str, mode: str, started:
     return "create"
 
 
-def handle(event: object, api: Any) -> str:
+def failed_check_names(jobs: list[dict[str, Any]]) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for job in detail_jobs(jobs):
+        label = clean_label(job.get("name"), limit=60)
+        if label and label not in seen:
+            seen.add(label)
+            names.append(label)
+    return names or [REQUIRED_CHECK]
+
+
+def build_ci_failure_webhook_text(
+    *,
+    pr_number: int,
+    pr_title: str,
+    author_login: str,
+    failed_checks: list[str],
+    mapping: dict[str, str],
+) -> str:
+    mention = format_discord_mention(author_login, mapping, fallback_label="開 PR 隊員")
+    safe_title = clean_label(pr_title, limit=120) or ("PR #%s" % pr_number)
+    checks = [clean_label(item, limit=60) for item in failed_checks if clean_label(item, limit=60)]
+    checks_text = "、".join(checks[:4]) if checks else REQUIRED_CHECK
+    pr_url = "https://github.com/%s/pull/%s" % (EXPECTED_REPO, pr_number)
+    lines = [
+        "❌ CI 檢查失敗：%s" % mention,
+        "PR：#%s %s" % (pr_number, safe_title),
+        "連結：%s" % pr_url,
+        "失敗檢查：%s" % checks_text,
+    ]
+    return "\n".join(lines)
+
+
+def _pr_metadata_for_webhook(api: Any, number: int, event: object) -> tuple[str, str]:
+    pr_title = ""
+    author_login = ""
+    get_pull = getattr(api, "get_pull", None)
+    if callable(get_pull):
+        try:
+            pr = get_pull(number)
+        except ApiError:
+            pr = None
+        if isinstance(pr, dict):
+            title_val = pr.get("title")
+            if isinstance(title_val, str):
+                pr_title = title_val
+            user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
+            login_val = user.get("login")
+            if isinstance(login_val, str):
+                author_login = login_val.strip()
+    if not author_login and isinstance(event, dict):
+        run = event.get("workflow_run") if isinstance(event.get("workflow_run"), dict) else {}
+        actor = run.get("actor") if isinstance(run.get("actor"), dict) else {}
+        login_val = actor.get("login")
+        if isinstance(login_val, str) and login_val.strip() not in BOT_LOGINS:
+            author_login = login_val.strip()
+    return pr_title, author_login
+
+
+def notify_ci_failure_discord(
+    *,
+    event: object,
+    api: Any,
+    number: int,
+    failed_checks: list[str],
+    webhook_url: str | None = None,
+    raw_map: str | None = None,
+    webhook_sender: Callable[[str, str], bool] | None = None,
+) -> bool:
+    url = (
+        os.environ.get("DISCORD_WEBHOOK_CI_FAIL", "")
+        if webhook_url is None
+        else webhook_url
+    ).strip()
+    if not url:
+        return False
+    map_text = os.environ.get("GITHUB_DISCORD_MAP", "") if raw_map is None else raw_map
+    mapping = parse_github_discord_map(map_text)
+    pr_title, author_login = _pr_metadata_for_webhook(api, number, event)
+    text = build_ci_failure_webhook_text(
+        pr_number=number,
+        pr_title=pr_title,
+        author_login=author_login,
+        failed_checks=failed_checks,
+        mapping=mapping,
+    )
+    if unsafe_public_text(text):
+        log("Webhook 內容唔可以公開，呢次冇傳送。")
+        return False
+    try:
+        if webhook_sender is not None:
+            return bool(webhook_sender(url, text))
+        return send_discord_webhook(url, text)
+    except Exception:
+        log("Webhook 傳送唔到（唔影響檢查）。")
+        return False
+
+
+def handle(
+    event: object,
+    api: Any,
+    *,
+    webhook_url: str | None = None,
+    raw_map: str | None = None,
+    webhook_sender: Callable[[str, str], bool] | None = None,
+) -> str:
     view = workflow_view(event)
     if view is None:
         log("呢次唔使寫低。")
@@ -631,12 +747,14 @@ def handle(event: object, api: Any) -> str:
     bullets: list[str] = []
     summary: list[str] = []
     job_url = ""
+    failed_checks: list[str] = []
     if mode == "failure":
         if not isinstance(jobs, list):
             log("讀唔到檢查結果。")
             return "skip"
         job_dicts = [job for job in jobs if isinstance(job, dict)]
         bullets, summary, job_url = collect_evidence(api, job_dicts, view["run_id"])
+        failed_checks = failed_check_names(job_dicts)
     body = render_comment(
         mode=mode,
         run_id=view["run_id"],
@@ -653,35 +771,54 @@ def handle(event: object, api: Any) -> str:
     best = "skip"
     rank = {"skip": 0, "refuse": 0, "update": 1, "create": 2}
     for number in numbers:
-        action = _apply_one(api, number, body, mode, view["started"], view["attempt"])
+        action, comment_error = _apply_one_status(
+            api, number, body, mode, view["started"], view["attempt"]
+        )
         if rank.get(action, 0) > rank.get(best, 0):
             best = action
+        if mode == "failure" and (action in ("create", "update") or comment_error):
+            notify_ci_failure_discord(
+                event=event,
+                api=api,
+                number=number,
+                failed_checks=failed_checks,
+                webhook_url=webhook_url,
+                raw_map=raw_map,
+                webhook_sender=webhook_sender,
+            )
     return best
 
 
-def _apply_one(api: Any, number: int, body: str, mode: str, started: str, attempt: int) -> str:
+def _apply_one_status(
+    api: Any, number: int, body: str, mode: str, started: str, attempt: int
+) -> tuple[str, bool]:
     try:
         comments = api.list_comments(number)
     except ApiError:
         log("留言寫唔到。")
-        return "skip"
+        return "skip", True
     existing = our_comment(comments)
     action = _plan_action(existing, body, mode, started, attempt)
     if action in ("skip", "refuse"):
         if action == "refuse":
             log("留言內容唔可以公開，呢次冇寫低。")
-        return "skip"
+        return "skip", False
     try:
         if action == "update":
             api.update_comment(existing.get("id") if existing else 0, body)
             log("已更新 pull request 留言。")
-            return "update"
+            return "update", False
         api.create_comment(number, body)
         log("已寫低 pull request 留言。")
-        return "create"
+        return "create", False
     except ApiError:
         log("留言寫唔到。")
-        return "skip"
+        return "skip", True
+
+
+def _apply_one(api: Any, number: int, body: str, mode: str, started: str, attempt: int) -> str:
+    action, _comment_error = _apply_one_status(api, number, body, mode, started, attempt)
+    return action
 
 
 def _read_capped(response: Any, cap: int) -> bytes:
@@ -797,6 +934,12 @@ class GitHub:
         if not isinstance(payload, list):
             raise ApiError("pulls")
         return [item for item in payload if isinstance(item, dict)]
+
+    def get_pull(self, number: int) -> dict[str, Any]:
+        payload = self._request("GET", self._url("/repos/%s/pulls/%s" % (self.repo, number)))
+        if not isinstance(payload, dict):
+            raise ApiError("pull")
+        return payload
 
     def list_comments(self, number: int) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
@@ -1068,6 +1211,9 @@ def _self_test() -> int:
         def pulls_for_commit(self, _sha: str) -> list[dict[str, Any]]:
             self.commit_calls += 1
             return list(self.commit_prs)
+
+        def get_pull(self, number: int) -> dict[str, Any]:
+            return {"number": number, "title": "測試 PR #%s" % number, "user": {"login": "teammate-a"}}
 
         def list_comments(self, number: int) -> list[dict[str, Any]]:
             return [dict(item) for item in self.comments if item.get("number") == number]
@@ -1452,7 +1598,10 @@ def _self_test() -> int:
         and "environment:" not in workflow
         and "gcp-apply" not in workflow
         and "apply.yml" not in workflow
-        and "secrets." not in workflow
+        and "GITHUB_STATUS_TOKEN" not in workflow
+        and "GITHUB_ISSUES_TOKEN" not in workflow
+        and "secrets.DISCORD_WEBHOOK_CI_FAIL" in workflow
+        and "secrets.GITHUB_DISCORD_MAP" in workflow
         and "github.token" in workflow
         and "ref: ${{ github.sha }}" in workflow
         and "persist-credentials: false" in workflow
@@ -1486,10 +1635,72 @@ def _self_test() -> int:
         and "vertex" not in production.lower()
         and "gemini" not in production.lower()
         and "aiplatform" not in production.lower()
-        and "discord" not in production.lower()
         and "create_check" not in production
         and "ciance-runtime" not in production,
     )
+
+    wh_sent: list[tuple[str, str]] = []
+    wh_api = FakeApi()
+    wh_api.jobs = ci_jobs("failure", [flutter_job])
+    wh_event = make_event(TRIGGER_WORKFLOW, TRIGGER_PATH, "pull_request", 77, "2026-12-06T03:00:00Z", [pr(7)])
+    wh_action = handle(
+        wh_event,
+        wh_api,
+        webhook_url="https://discord.com/api/webhooks/123456/secret-token",
+        raw_map='{"teammate-a": "987654321098765432"}',
+        webhook_sender=lambda u, t: wh_sent.append((u, t)) or True,
+    )
+    check(
+        "ci failure sends short discord webhook with mention, pr link, and failed check",
+        wh_action == "create"
+        and len(wh_sent) == 1
+        and "<@987654321098765432>" in wh_sent[0][1]
+        and "https://github.com/%s/pull/7" % EXPECTED_REPO in wh_sent[0][1]
+        and "flutter" in wh_sent[0][1],
+    )
+
+    wh_miss_sent: list[str] = []
+    wh_miss_api = FakeApi()
+    wh_miss_api.jobs = ci_jobs("failure", [flutter_job])
+    handle(
+        wh_event,
+        wh_miss_api,
+        webhook_url="https://discord.com/api/webhooks/123456/secret-token",
+        raw_map='{"other-user": "987654321098765432"}',
+        webhook_sender=lambda _u, t: wh_miss_sent.append(t) or True,
+    )
+    check(
+        "ci failure webhook falls back to github login when map misses",
+        len(wh_miss_sent) == 1 and "teammate-a" in wh_miss_sent[0] and "<@" not in wh_miss_sent[0],
+    )
+
+    wh_fail_api = FakeApi()
+    wh_fail_api.jobs = ci_jobs("failure", [flutter_job])
+
+    def broken_sender(_u: str, _t: str) -> bool:
+        raise RuntimeError("boom")
+
+    wh_fail_action = handle(
+        wh_fail_event := make_event(TRIGGER_WORKFLOW, TRIGGER_PATH, "pull_request", 78, "2026-12-06T03:00:00Z", [pr(7)]),
+        wh_fail_api,
+        webhook_url="https://discord.com/api/webhooks/123456/secret-token",
+        raw_map="{}",
+        webhook_sender=broken_sender,
+    )
+    check("ci failure webhook failure is non-blocking", wh_fail_action == "create")
+
+    wh_pass_sent: list[str] = []
+    wh_pass_api = FakeApi()
+    wh_pass_api.jobs = ci_jobs("success", [{"id": 8, "name": "flutter", "conclusion": "success", "steps": []}])
+    wh_pass_api.comments = list(wh_fail_api.comments)
+    handle(
+        make_event(TRIGGER_WORKFLOW, TRIGGER_PATH, "pull_request", 79, "2026-12-06T04:00:00Z", [pr(7)], conclusion="success"),
+        wh_pass_api,
+        webhook_url="https://discord.com/api/webhooks/123456/secret-token",
+        raw_map="{}",
+        webhook_sender=lambda _u, t: wh_pass_sent.append(t) or True,
+    )
+    check("ci success never triggers failure webhook", wh_pass_sent == [])
     return 1 if failed else 0
 
 
