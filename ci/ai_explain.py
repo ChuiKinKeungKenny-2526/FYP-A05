@@ -4500,6 +4500,8 @@ def _self_test() -> int:
         and "vars.PROJECT_B_AI_EXPLAIN_SERVICE_ACCOUNT" in explain_job
         and "vars.PROJECT_B_ID" in explain_job
         and "vars.PROJECT_B_VERTEX_LOCATION" in explain_job
+        and explain_job.count("GITHUB_DISCORD_MAP: ${{ secrets.DISCORD_GITHUB_LOGIN_MAP }}") == 2
+        and "secrets.GITHUB_DISCORD_MAP" not in workflow
         and "steps.gate.outputs.continue == 'true'" in explain_job
         and "environment:" not in workflow
         and "ref: ${{ github.sha }}" in explain_job

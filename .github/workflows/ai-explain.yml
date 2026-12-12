@@ -101,7 +101,7 @@ jobs:
           PROJECT_B_VERTEX_LOCATION: ${{ vars.PROJECT_B_VERTEX_LOCATION }}
           PROJECT_B_STANDBY_ID: ${{ vars.PROJECT_B_STANDBY_ID }}
           DISCORD_WEBHOOK_HIGH_RISK: ${{ secrets.DISCORD_WEBHOOK_HIGH_RISK }}
-          GITHUB_DISCORD_MAP: ${{ secrets.GITHUB_DISCORD_MAP }}
+          GITHUB_DISCORD_MAP: ${{ secrets.DISCORD_GITHUB_LOGIN_MAP }}
           STATE_PATH: ${{ runner.temp }}/ai-explain-state.json
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 ci/ai_explain.py --phase review
@@ -112,7 +112,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           DISCORD_WEBHOOK_HIGH_RISK: ${{ secrets.DISCORD_WEBHOOK_HIGH_RISK }}
-          GITHUB_DISCORD_MAP: ${{ secrets.GITHUB_DISCORD_MAP }}
+          GITHUB_DISCORD_MAP: ${{ secrets.DISCORD_GITHUB_LOGIN_MAP }}
           STATE_PATH: ${{ runner.temp }}/ai-explain-state.json
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 ci/ai_explain.py --phase auth-failed

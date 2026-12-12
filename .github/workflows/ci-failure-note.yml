@@ -54,5 +54,5 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           EVENT_PATH: ${{ github.event_path }}
           DISCORD_WEBHOOK_CI_FAIL: ${{ secrets.DISCORD_WEBHOOK_CI_FAIL }}
-          GITHUB_DISCORD_MAP: ${{ secrets.GITHUB_DISCORD_MAP }}
+          GITHUB_DISCORD_MAP: ${{ secrets.DISCORD_GITHUB_LOGIN_MAP }}
         run: python3 ci/ci_failure_comment.py
