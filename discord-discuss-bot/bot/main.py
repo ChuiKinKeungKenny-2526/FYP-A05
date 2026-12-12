@@ -8,7 +8,7 @@ import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, Iterable
 
 from bot.config import BotConfig
 from bot.github_docs import GitHubDocStore
@@ -17,12 +17,102 @@ from bot.vertex_agent import AgentResult, DiscussAgent
 
 log = logging.getLogger(__name__)
 DISCORD_CHUNK_LIMIT = 1900
+# Discord role mention token. discord.py's raw_role_mentions uses the same shape.
+_ROLE_MENTION_RE = re.compile(r"<@&(\d+)>")
 
 
-def strip_bot_mention(content: str, bot_user_id: str) -> str:
+def _role_tag_bot_id(role: Any) -> str:
+    """User id of the bot that owns this managed role, from Role.tags.bot_id."""
+    tags = getattr(role, "tags", None)
+    value = getattr(tags, "bot_id", None) if tags is not None else None
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _resolve_role(getter: Any, role_id: Any) -> Any:
+    candidates: list[Any] = []
+    for candidate in (role_id, str(role_id)):
+        if candidate not in candidates:
+            candidates.append(candidate)
+    try:
+        numeric = int(str(role_id))
+    except (TypeError, ValueError):
+        numeric = None
+    if numeric is not None and numeric not in candidates:
+        candidates.append(numeric)
+    for candidate in candidates:
+        role = getter(candidate)
+        if role is not None:
+            return role
+    return None
+
+
+def _raw_mentioned_role_ids(message: Any) -> list[Any]:
+    raw = getattr(message, "raw_role_mentions", None)
+    if raw is None:
+        raw = getattr(message, "mention_roles", None)
+    if raw is not None:
+        return list(raw)
+    return _ROLE_MENTION_RE.findall(str(getattr(message, "content", "") or ""))
+
+
+def _mentioned_bot_role_ids(message: Any, bot_user_id: str) -> list[str]:
+    """Mentioned role ids whose Discord ``tags.bot_id`` is this bot.
+
+    That tag marks the bot's own managed role. Other role mentions do not match.
+    discord.py exposes resolved roles on ``role_mentions``; raw ``mention_roles``
+    and ``raw_role_mentions`` ids are resolved from the guild cache.
+    """
+    bot_id = str(bot_user_id or "")
+    if not bot_id:
+        return []
+
+    roles: list[Any] = []
+    seen_roles: set[str] = set()
+
+    def add_role(role: Any) -> None:
+        if role is None:
+            return
+        key = str(getattr(role, "id", "") or "") or str(id(role))
+        if key in seen_roles:
+            return
+        seen_roles.add(key)
+        roles.append(role)
+
+    for role in getattr(message, "role_mentions", None) or []:
+        add_role(role)
+
+    guild = getattr(message, "guild", None)
+    getter = getattr(guild, "get_role", None) if guild is not None else None
+    if callable(getter):
+        for role_id in _raw_mentioned_role_ids(message):
+            add_role(_resolve_role(getter, role_id))
+
+    matched: list[str] = []
+    seen_ids: set[str] = set()
+    for role in roles:
+        if _role_tag_bot_id(role) != bot_id:
+            continue
+        role_id = str(getattr(role, "id", "") or "")
+        if not role_id or role_id in seen_ids:
+            continue
+        seen_ids.add(role_id)
+        matched.append(role_id)
+    return matched
+
+
+def strip_bot_mention(
+    content: str,
+    bot_user_id: str,
+    bot_role_ids: Iterable[str] | None = None,
+) -> str:
     text = (content or "").strip()
     if bot_user_id:
         text = re.sub(rf"<@!?{re.escape(str(bot_user_id))}>", "", text)
+    for role_id in bot_role_ids or ():
+        if role_id:
+            text = re.sub(rf"<@&{re.escape(str(role_id))}>", "", text)
     return " ".join(text.split())
 
 
@@ -65,8 +155,9 @@ def should_respond(
     if not mentioned and bot_user_id:
         content = str(getattr(message, "content", "") or "")
         mentioned = f"<@{bot_user_id}>" in content or f"<@!{bot_user_id}>" in content
+    mentioned_role = bool(_mentioned_bot_role_ids(message, bot_user_id))
     is_reply_to_bot = bool(bot_user_id and reply_author_id and str(reply_author_id) == str(bot_user_id))
-    return mentioned or is_reply_to_bot
+    return mentioned or mentioned_role or is_reply_to_bot
 
 
 async def _resolve_reply(message: Any) -> tuple[str | None, str]:
@@ -108,7 +199,8 @@ async def handle_message(
         reply_author_id=reply_author_id,
     ):
         return False
-    question = strip_bot_mention(str(getattr(message, "content", "") or ""), bot_user_id)
+    content = str(getattr(message, "content", "") or "")
+    question = strip_bot_mention(content, bot_user_id, _mentioned_bot_role_ids(message, bot_user_id))
     if not question:
         await message.reply("請問你想查或者討論邊一部份？（例如現況、架構設計、或者規則）", mention_author=False)
         return True
