@@ -1110,28 +1110,16 @@ async def maybe_handle_collect(
     now: Any = None,
     view_builder: Any = None,
 ) -> bool:
-    """兩個收集入口。其他頻道交返審查。呢句本身唔係確認。"""
+    """舊「收集」指令。而家只答現行確認，唔再掛確認掣。"""
     if getattr(event, "is_reaction", False) or not is_collect_command(getattr(event, "content", "")):
         return False
     if not collect_surface(getattr(event, "channel_kind", "")):
         return False
-    expected = (config.discord_confirmer_user_id or "").strip()
-    author = (getattr(event, "author_id", "") or "").strip()
-    if not expected or author != expected:
-        await _send_text(
-            channel,
-            "官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。",
-        )
-        return True
-    load = loader or load_status_for_collect
-    try:
-        status = await asyncio.to_thread(load, config)
-    except Exception as exc:
-        log.warning("回流收集讀唔到現況板（%s）", type(exc).__name__)
-        await _send_text(channel, "而家讀唔到待確認隊列。呢個略過唔算確認。")
-        return True
-    card = collection_card(status, today=hong_kong_today(now))
-    await send_collection_card(channel, card, view_builder=view_builder)
+    del loader, now, view_builder
+    await _send_text(
+        channel,
+        "官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。",
+    )
     return True
 
 

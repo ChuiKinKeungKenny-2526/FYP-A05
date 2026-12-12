@@ -326,7 +326,9 @@ class QueueTests(unittest.TestCase):
     def test_expired_demo_reappears_and_confirm_does_not_extend_it(self) -> None:
         card = rf.collection_card(STATUS, today=TODAY)
         self.assertEqual(card.item_id, "DEMO-001")
-        self.assertIn("唔會延長用到幾時", card.text)
+        self.assertIn("Demo 暫用已過期", card.text)
+        self.assertNotIn("收集時再出現", card.text)
+        self.assertNotIn("確認\u63a3唔會延長", card.text)
         press = _press(card, "c")
         patch = rf.apply_decision(STATUS, DECISIONS, PACK, press, today=TODAY)
         self.assertEqual(patch.status_md, STATUS)
@@ -750,8 +752,9 @@ class SurfaceTests(unittest.TestCase):
             )
         )
         self.assertTrue(handled)
-        self.assertIn("短版本：v3", chan.sent[-1][0])
-        self.assertEqual(chan.sent[-1][1][0].custom_id[:5], "rf:c:")
+        self.assertIn("自己改檔", chan.sent[-1][0])
+        self.assertIsNone(chan.sent[-1][1])
+        self.assertNotIn("確認\u63a3", chan.sent[-1][0])
 
         forum = Chan()
         forum_event = ForumEvent(usage=None, content="收集", author_id=CONFIRMER_ID, channel_kind="forum")
@@ -813,7 +816,7 @@ class SurfaceTests(unittest.TestCase):
             )
 
         click = Chan()
-        custom_id = chan.sent[-1][1][2].custom_id
+        custom_id = rf.collection_card(board, today=TODAY).buttons[0].custom_id
         asyncio.run(
             discord_adapter.handle_return_component(
                 Bot(),

@@ -304,7 +304,7 @@ def collection_card(status_md: str, *, today: str) -> CollectionCard:
         "正文若已改過，舊確認作廢。官方記憶確認係指定確認人自己改檔並合併。指紋若有，會綁死確認人見過嗰份正文。",
     ]
     if item.kind == "demo":
-        lines.append(f"呢個 Demo 暫用已過期，所以收集時再出現。{CONFIRM_CONTROL}唔會延長用到幾時。")
+        lines.append("呢個 Demo 暫用已過期。官方記憶確認係指定確認人自己改檔並合併。")
     elif any(other.kind == "demo" for other in items[1:]):
         count = sum(1 for other in items if other.kind == "demo")
         lines.append(f"另外有 {count} 個已過期 Demo 暫用，排喺後面逐項再出現。")
@@ -366,7 +366,7 @@ def origin_notice(
             f"回流通知：指定確認人已經對住短版本 {version}（{item.item_id}）撳咗{CONFIRM_CONTROL}。",
         ]
         if item.kind == "demo":
-            lines.append("呢個已過期 Demo 暫用未延長用到幾時，下次收集仍然會再出現。")
+            lines.append("呢個已過期 Demo 暫用留喺現況板。官方記憶確認係指定確認人自己改檔並合併。")
         else:
             lines.append("呢項會喺現況板待確認隊列移除。")
     else:
@@ -454,7 +454,7 @@ def apply_decision(
         raise ReturnFlowRefused("只可以確認或駁回")
     item = _find_item(status_md, press.item_id, today)
     if item is None:
-        raise ReturnFlowRefused("隊列已經冇呢一項，請再收集")
+        raise ReturnFlowRefused("隊列已經冇呢一項。官方記憶確認係指定確認人自己改檔並合併。")
     if not _seen_text_matches(item, press):
         raise ReturnFlowRefused("正文已經改過，舊確認作廢。官方記憶確認係指定確認人自己改檔並合併。")
 
@@ -969,7 +969,7 @@ def _remove_memory_block(text: str, item_id: str) -> str:
         if _has_id(raw, item_id):
             updated = text[: match.start()] + text[match.end() :]
             return re.sub(r"\n{3,}", "\n\n", updated)
-    raise ReturnFlowRefused("隊列已經冇呢一項，請再收集")
+    raise ReturnFlowRefused("隊列已經冇呢一項。官方記憶確認係指定確認人自己改檔並合併。")
 
 
 def _ensure_pending_blank(text: str) -> str:
