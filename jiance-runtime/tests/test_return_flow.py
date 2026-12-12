@@ -389,7 +389,7 @@ class PatchTests(unittest.TestCase):
         self.assertIn(rf.NOT_LIVE_SENTENCE, patch.status_md)
         self.assertIn(rf.NOT_LIVE_SENTENCE, patch.pack_md)
         notice = rf.origin_notice(item=patch.item, action="confirm", disposition="", pr_number=8)
-        self.assertIn("確認\u63a3", notice)
+        self.assertIn("自己改檔", notice)
         self.assertIn("產品 PR #8", notice)
         self.assertNotIn("要改返", notice)
 
@@ -502,7 +502,7 @@ class WriteTests(unittest.TestCase):
         self.assertNotIn("<!-- pack-stamp-date -->", pr["body"])
         self.assertIn(FP_A, pr["body"])
         self.assertNotIn(TOKEN, pr["body"])
-        self.assertIn("確認\u63a3", outcome.notice)
+        self.assertIn("自己改檔", outcome.notice)
         self.assertIn("https://discord.com/channels/11/22/33", outcome.thread_url)
         branch = pr["head"]["ref"]
         self.assertNotIn("id: PEND-001", fake.files[branch]["CURRENT_STATUS.md"])
@@ -523,7 +523,7 @@ class WriteTests(unittest.TestCase):
         self.assertIn("revert_remaining: true", fake.files[branch]["CURRENT_STATUS.md"])
         self.assertIn("id: DEC-013", fake.files[branch]["DECISIONS.md"])
         self.assertIn("要改返", outcome.notice)
-        self.assertIn("擁有者後備", fake.prs[0]["body"])
+        self.assertIn("指定確認人", fake.prs[0]["body"])
         item = rf.parse_queue(board, today=TODAY)[0]
         advisor = rf.audit_fields(
             actor=_actor(),

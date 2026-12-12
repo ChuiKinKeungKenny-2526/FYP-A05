@@ -352,7 +352,7 @@ def run_fact_reply_checks() -> list[str]:
 
     tags = ask("Discord 而家有邊幾個用法標籤？")
     check(
-        "用法標籤：官方記憶指向傾偈同 PACK，唔再列舊標籤做現行用法",
+        "Discord 頻道：讀 DISCORD_USAGE 同 PACK",
         (
             fallback not in tags.text
             and "傾偈" in tags.text

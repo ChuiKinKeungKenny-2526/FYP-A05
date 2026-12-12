@@ -557,10 +557,7 @@ def usage_labels_from_memory(memory: OfficialMemory) -> list[str]:
 
 
 def _usage_rows(memory: OfficialMemory) -> list[tuple[str, str]]:
-    text = memory.text("DISCORD_USAGE.md")
     rows = [("DISCORD_USAGE.md", label) for label in usage_labels_from_memory(memory)]
-    if rows and "唔屬同學用法" in text:
-        rows.append(("DISCORD_USAGE.md", "收集／確認唔屬同學用法"))
     return rows
 
 

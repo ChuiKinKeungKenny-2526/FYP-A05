@@ -1063,7 +1063,7 @@ def channel_kind_from_discord_channel(channel: Any, config: Config) -> str:
 
 
 def build_component_view(buttons: tuple[ButtonSpec, ...] | list[ButtonSpec]):
-    """Discord 確認掣。未能載入 discord.py 就交俾呼叫方改為只出文字。"""
+    """把卡片文字送到頻道。未能載入 discord.py 就只出文字。"""
     import discord  # type: ignore
 
     view = discord.ui.View(timeout=None)
@@ -1087,7 +1087,7 @@ async def send_collection_card(channel: Any, card: Any, *, view_builder: Any = N
         try:
             view = builder(card.buttons)
         except Exception as exc:
-            log.warning("回流未能附上確認掣（%s）", type(exc).__name__)
+            log.warning("卡片未能附上互動（%s）", type(exc).__name__)
             view = None
     chunks = split_discord_text(card.text or "")
     if not chunks:
@@ -1110,7 +1110,7 @@ async def maybe_handle_collect(
     now: Any = None,
     view_builder: Any = None,
 ) -> bool:
-    """舊「收集」指令。而家只答現行確認，唔再掛確認掣。"""
+    """回覆現行官方記憶確認。"""
     if getattr(event, "is_reaction", False) or not is_collect_command(getattr(event, "content", "")):
         return False
     if not collect_surface(getattr(event, "channel_kind", "")):
@@ -1149,7 +1149,7 @@ async def handle_return_component(
     kind: str,
     runner: Any = None,
 ) -> bool:
-    """確認掣同駁回掣。文字同反應唔會入嚟。"""
+    """互動 custom id。文字同反應唔會入嚟。"""
     if not str(custom_id or "").startswith("rf:"):
         return False
     if channel is None:
