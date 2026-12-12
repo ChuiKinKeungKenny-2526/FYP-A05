@@ -299,7 +299,7 @@ def collection_card(status_md: str, *, today: str) -> CollectionCard:
         "正文：",
         item.body or "（呢項未有正文）",
         "",
-        f"撳{CONFIRM_CONTROL}先至算確認。打字「確認」、Emoji、讚好、一句「OK」都唔算。",
+        "官方記憶確認係指定確認人自己改檔並合併。打字「確認」、Emoji、讚好、一句「OK」唔算確認。",
         "顧問唔係必要閘口。唔會批量確認。",
         "正文若已改過，舊確認作廢，要再收集嗰份新版本。指紋若有，會綁死確認人見過嗰份正文。",
     ]

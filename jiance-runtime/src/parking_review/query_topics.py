@@ -921,21 +921,16 @@ OFFICIAL_MEMORY_FOLDER_URL = (
 )
 
 # Body has no raw github.com URL: apply_index_policy strips non-footer GitHub links.
-RETIRED_QUERY_SHELL = (
-    "「查詢／齋討論」呢個用法已經退役。"
-    + OFFICIAL_MEMORY_POINTER
+CURRENT_DISCORD_LINE = (
+    "討論去 #計劃討論。要「泊車副駕 測試」答，就 @ 佢，或者回覆佢之前嘅訊息。"
+    "各人開自己嘅討論串。#檢查通知 放 CI 失敗短通知。#待確認通知 只限指定確認人。"
 )
 
-RETIRED_FORUM_SHELL = (
-    "論壇用法標籤已經退役。"
-    + OFFICIAL_MEMORY_POINTER
-)
+RETIRED_QUERY_SHELL = CURRENT_DISCORD_LINE + OFFICIAL_MEMORY_POINTER
 
-RETIRED_TAGS_STATUS_LINE = (
-    "「查詢／齋討論」、「可行性初探」、「提交改動建議」、"
-    "「請審查、準備入 main」同「解釋檢查失敗」已經退役。"
-    + OFFICIAL_MEMORY_POINTER
-)
+RETIRED_FORUM_SHELL = CURRENT_DISCORD_LINE + OFFICIAL_MEMORY_POINTER
+
+RETIRED_TAGS_STATUS_LINE = CURRENT_DISCORD_LINE + OFFICIAL_MEMORY_POINTER
 
 
 def asks_retired_forum_howto(text: str) -> bool:

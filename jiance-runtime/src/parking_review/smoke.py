@@ -341,9 +341,9 @@ def run_fact_reply_checks() -> list[str]:
             and "github.com" not in body(built.text)
             and "/blob/" not in body(built.text)
             and "下列除" not in built.text
-            and sum("IDEA-003" in line for line in built_rows) == 1
-            and sum(line.startswith("| 已上線 |") and "IDEA-001" in line for line in built_rows) == 1
-            and "已經在用" in next(line for line in built_rows if "IDEA-001" in line)
+            and sum("IDEA-003" in line for line in built_rows) == 0
+            and sum(line.startswith("| 尚未建成 |") and "IDEA-001" in line for line in built_rows) == 1
+            and "三個文字頻道" in next(line for line in built_rows if "IDEA-001" in line)
             and sum(line.startswith("| 已上線 |") and "IDEA-005" in line for line in built_rows) == 1
             and any(line.startswith("| 尚未建成 |") and "Cloud Armor" in line for line in built_rows)
         ),
@@ -371,9 +371,9 @@ def run_fact_reply_checks() -> list[str]:
 
     live_q = ask_live_query("電車資料點攞？")
     check(
-        "退役查詢／齋討論：完整退役殼，唔傾庫存摘錄",
+        "查詢舊用法：回覆現行 #計劃討論，唔傾庫存摘錄",
         (
-            "已經退役" in live_q.text
+            "#計劃討論" in live_q.text
             and "PACK.md" in live_q.text
             and "jiance檢測倉" in live_q.text
             and "而家開帖只揀" not in live_q.text
@@ -770,8 +770,8 @@ def run_smoke(fixture: Path | None = None) -> int:
         memory=memory,
     )
     check(
-        "#檢查通知：叫人返論壇，唔開長討論",
-        "短通知" in n.text and "論壇" in n.text and _has_citation(n.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX),
+        "#檢查通知：長討論去 #計劃討論",
+        "短通知" in n.text and "#計劃討論" in n.text and _has_citation(n.text, EXPECTED_PACK, EXPECTED_SHA_PREFIX),
         n.text[:200],
     )
 

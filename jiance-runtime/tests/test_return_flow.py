@@ -679,7 +679,7 @@ class OfficialSchemaTests(unittest.TestCase):
             self.assertTrue(ok, message)
             self.assertEqual((root / "CODEOWNERS").read_bytes(), owners_before)
             self.assertEqual((root / "HARNESS.md").read_bytes(), harness_before)
-            live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+            live = "官方記憶確認係指定確認人自己改檔"
             status_after = (root / "CURRENT_STATUS.md").read_text(encoding="utf-8")
             pack_after = (root / "PACK.md").read_text(encoding="utf-8")
             harness_after = (root / "HARNESS.md").read_text(encoding="utf-8")
@@ -836,7 +836,7 @@ class SurfaceTests(unittest.TestCase):
     def test_wording_and_callers_stay_inside_the_program(self) -> None:
         source = inspect.getsource(rf)
         readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")
-        section = readme.split("## 完整回流", 1)[1]
+        section = readme.split("## 收集同官方記憶確認", 1)[1]
         adapter = "\n".join(
             (
                 inspect.getsource(discord_adapter.maybe_handle_collect),
@@ -881,7 +881,7 @@ class SurfaceTests(unittest.TestCase):
         pack = (official / "PACK.md").read_text(encoding="utf-8")
         status = (official / "CURRENT_STATUS.md").read_text(encoding="utf-8")
         harness = (official / "HARNESS.md").read_text(encoding="utf-8")
-        live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+        live = "官方記憶確認係指定確認人自己改檔"
         self.assertIn(live, harness)
         self.assertIn(live, status)
         self.assertNotIn(live, pack)

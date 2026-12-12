@@ -37,13 +37,14 @@ DISCUSSION_FALLBACK = (
 DISCUSSION_NOT_CONFIRM = "呢則回覆不是確認。"
 
 CONFIRMER_STARTER = (
-    "呢條係指定確認人討論串，不是確認。\n"
-    "引用：確認人討論"
+    "討論去 #計劃討論。要「泊車副駕 測試」答，就 @ 佢，或者回覆佢之前嘅訊息。\n"
+    "官方記憶確認係指定確認人自己改檔並合併。呢則回覆不是確認。\n"
+    "引用：確認路徑"
 )
 
 THREAD_CREATE_FAILED_LINE = (
-    "確認人討論串未能建立（可能未有「建立私人討論串」權限）。"
-    "請先補權限後再測；在此之前，唔好喺本頻道長討論，亦唔好把呢度打字當成確認。"
+    "討論去 #計劃討論。官方記憶確認係指定確認人自己改檔並合併。"
+    "喺呢度打字唔算確認。"
 )
 
 _PUNCT = r"[。.!！]?"
@@ -84,4 +85,4 @@ def confirmer_thread_name(title: str, version: str) -> str:
     base = re.sub(r"@(everyone|here)", "…", base, flags=re.I)
     base = re.sub(r"<@&?\d+>", "", base)
     base = re.sub(r"\s+", " ", base).strip(" ：:")
-    return (base or "確認人討論串")[:100]
+    return (base or "確認討論")[:100]

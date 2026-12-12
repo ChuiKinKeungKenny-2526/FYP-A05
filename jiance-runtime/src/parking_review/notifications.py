@@ -1,4 +1,4 @@
-"""Short Discord notifications. Long discussion belongs in the forum thread."""
+"""Short Discord notifications. Long discussion goes to #計劃討論."""
 
 from __future__ import annotations
 
@@ -18,6 +18,11 @@ from parking_review.reply_refs import (
 
 # Neutralize mass mentions in user-supplied notice fields. Do not @everyone/@here.
 _MASS_MENTION_RE = re.compile(r"@(everyone|here)", re.I)
+
+DISCUSS_LINE = (
+    "討論去 #計劃討論。要「泊車副駕 測試」答，就 @ 佢，或者回覆佢之前嘅訊息。"
+    "各人開自己嘅討論串。"
+)
 
 
 def mention_user(user_id: str) -> str:
@@ -52,7 +57,7 @@ def format_inspect_notice(
             bits.append(short)
         elif "discord.com" in link or "discordapp.com" in link or "discord.gg" in link:
             bits.append(f"連結：{link}")
-    bits.append("要傾就去論壇開帖或喺原審查帖跟住傾，唔好喺本頻道開長討論。")
+    bits.append(DISCUSS_LINE)
     text = "\n".join(bits)
     mention = mention_user(author_id)
     if mention:
@@ -91,8 +96,9 @@ def format_pending_notice(
     thread = thread_url or "（本地測試，未有 Discord 連結）"
     lines.append(f"討論帖：{thread}")
     lines.append(
-        "指定確認人請喺呢條通知底下嘅確認人討論串傾同貼確認版正文。"
-        "呢條通知唔等於已確認，亦唔好喺本頻道開長討論。"
+        "指定確認人收到呢則通知。"
+        + DISCUSS_LINE
+        + "官方記憶確認係指定確認人自己改檔並合併。"
     )
     # Short index only; raw GitHub board URLs belong in 倉庫索引, not this notice.
     # status_board_url is accepted for backward compatibility but not printed.
@@ -111,30 +117,27 @@ def attach_confirmer_thread_info(
     thread_url: str = "",
     failed: bool = False,
 ) -> str:
-    """Append the private confirmer-thread jump link, or a creation-failure note."""
-    from parking_review.confirmer_thread import THREAD_CREATE_FAILED_LINE
-
+    """Append the current discussion line. Thread creation stays in the caller."""
+    del thread_url, failed
     blob = (notice or "").rstrip()
-    if failed or not (thread_url or "").strip():
-        line = THREAD_CREATE_FAILED_LINE
-    else:
-        line = (
-            f"確認人討論串：{thread_url.strip()}\n"
-            "請喺呢條私人討論串貼確認版正文同繼續傾；唔好喺 #待確認通知 頻道開長討論。"
-        )
+    line = (
+        DISCUSS_LINE
+        + "官方記憶確認係指定確認人自己改檔並合併。"
+    )
     if line in blob:
         return blob
     return blob + "\n" + line
 
 
 def redirect_from_inspect_channel() -> str:
-    return "呢個頻道只放短通知。請返論壇開帖或喺原審查帖繼續傾。"
+    return "呢個頻道只放短通知。" + DISCUSS_LINE
 
 
 def redirect_from_pending_channel() -> str:
     return (
-        "呢度只通知指定確認人有項目入隊列。確認唔係喺呢度打字完成。"
-        "請到呢條通知底下嘅確認人討論串繼續傾；同學討論請返論壇。"
+        "呢度只通知指定確認人。"
+        + DISCUSS_LINE
+        + "官方記憶確認係指定確認人自己改檔並合併。"
     )
 
 
@@ -185,7 +188,7 @@ def format_index_gap_notice(
     jump = (reply_jump or "").strip()
     if jump.startswith("http") and ("discord.com" in jump or "discordapp.com" in jump or "discord.gg" in jump):
         lines.append(f"返去該則回覆：{jump}")
-    lines.append("要傾就去論壇開帖或喺原審查帖跟住傾，唔好喺本頻道開長討論。")
+    lines.append(DISCUSS_LINE)
     status = f"狀態：未補 · 次數 {max(1, int(count))}"
     if last_seen:
         status += f" · 最後出現 {last_seen}"
