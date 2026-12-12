@@ -202,7 +202,7 @@ revision: v2
 id: IDEA-001
 category: 理想／未做
 who: 設計確認
-what: "Discord 伺服器「泊車副駕 官方」用三個普通文字頻道，機械人係「泊車副駕 測試」。討論去 #計劃討論。要機械人答，就 @ 佢，或者回覆佢之前嘅訊息。@ 機械人同名嘅角色亦會當係叫佢。想各人分開傾，就喺 #計劃討論 開自己嘅討論串。公開討論串其他人仍然睇得到。#檢查通知喺 CI 失敗時有短通知，並 @ 對應組員；呢個短通知唔取代 ci-failure-note.yml 嘅去重留言，GitHub 留言先係紀錄。#待確認通知只限指定確認人。只限真正擋合併嘅「普通高風險」同「最高風險」先加 needs-confirmer，並推 #待確認通知。「需要長評」唔擋合併，唔加該 Label。AI 三行摘要係 AI 意見，唔係確認。模型全掛時仍推 PR 連結，唔作摘要。官方記憶確認係指定確認人自己改檔、開自己嘅、只改 jiance檢測倉/ 嘅產品倉 pull request。Discord 傾偈、反應、一句 OK 永遠唔算官方記憶，亦永遠唔算確認。真正產品 PR 的審查主場係 GitHub 留言（產品 PR #44，已合併並部署到 Project B）。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。產品倉 .github/workflows/ci-failure-note.yml（工作流程名「檢查失敗留言」；產品 PR #46）會喺名為 CI 的工作流程完結之後，由 main 跑。只會喺對住產品 main、而且必需要求檢查名剛好係 ci 失敗時，喺嗰張產品 pull request 留一則去重留言。high-risk 同 ai-explain（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 ci 失敗。呢條路徑冇用 Vertex／模型。夜間品質審查、第一線重調尚未建成。舊頻道已收起。詳見 DISCORD_USAGE.md、HARNESS.md、DEC-023。"
+what: "Discord 伺服器「泊車副駕 官方」用三個普通文字頻道，機械人係「泊車副駕 測試」。討論去 #計劃討論。要機械人答，就 @ 佢，或者回覆佢之前嘅訊息。@ 機械人同名嘅角色亦會當係叫佢。想各人分開傾，就喺 #計劃討論 開自己嘅討論串。公開討論串其他人仍然睇得到。#檢查通知喺 CI 失敗時有短通知，並 @ 對應組員；呢個短通知唔取代 ci-failure-note.yml 嘅去重留言，GitHub 留言先係紀錄。#待確認通知只限指定確認人。只限真正擋合併嘅「普通高風險」同「最高風險」先加 needs-confirmer，並推 #待確認通知。「需要長評」唔擋合併，唔加該 Label。AI 三行摘要係 AI 意見，唔係確認。模型全掛時仍推 PR 連結，唔作摘要。官方記憶確認係指定確認人自己改檔、開自己嘅、只改 jiance檢測倉/ 嘅產品倉 pull request。Discord 傾偈、反應、一句 OK 永遠唔算官方記憶，亦永遠唔算確認。真正產品 PR 的審查主場係 GitHub 留言（產品 PR #44，已合併並部署到 Project B）。檢查結果同某次檢查點解失敗，以 GitHub Actions 同該張 pull request 嘅 GitHub 留言為準。產品倉 .github/workflows/ci-failure-note.yml（工作流程名「檢查失敗留言」；產品 PR #46）會喺名為 CI 的工作流程完結之後，由 main 跑。只會喺對住產品 main、而且必需要求檢查名剛好係 ci 失敗時，喺嗰張產品 pull request 留一則去重留言。high-risk 同 ai-explain（包括「需要長評」「普通高風險」）唔會因此留呢則留言。呢個工作流程本身唔係必需要求檢查，唔改合併掣；留言寫唔到亦唔會令 ci 失敗。呢條路徑冇用 Vertex／模型。夜間品質審查、第一線重調尚未建成。詳見 DISCORD_USAGE.md、HARNESS.md、DEC-023。"
 area: Discord
 until_when: null
 links:
@@ -210,7 +210,7 @@ links:
   - MASTER_DESIGN.md
   - HARNESS.md
   - DEC-007
-revision: v11
+revision: v12
 ```
 
 ### IDEA-003 官方記憶確認（指定確認人自己改檔）
@@ -219,14 +219,14 @@ revision: v11
 id: IDEA-003
 category: 理想／未做
 who: 設計確認
-what: "官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，格式檢查通過並睇過之後先合併。討論去 #計劃討論。論壇標籤、確認掣、確認人私人串留喺舊紀錄。若仲有版本指紋，仍然綁死確認人見過嗰份正文；正文一改，舊確認作廢。顧問唔係必要閘口。Discord 傾偈、反應、一句 OK 永遠唔算確認。見 DEC-023。"
+what: "官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，格式檢查通過並睇過之後先合併。討論去 #計劃討論。若仲有版本指紋，仍然綁死確認人見過嗰份正文；正文一改，舊確認作廢。顧問唔係必要閘口。Discord 傾偈、反應、一句 OK 永遠唔算確認。見 DEC-023。"
 area: 審查流程
 until_when: null
 links:
   - HARNESS.md
   - MASTER_DESIGN.md
   - DEC-005
-revision: v5
+revision: v6
 ```
 
 ### IDEA-004 產品合併前門、GitHub 留言、現況板窄路同 apply 方便做法（部份已上線）
