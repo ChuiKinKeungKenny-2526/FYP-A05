@@ -2080,6 +2080,63 @@ def fail_closed_review(
     return exit_code
 
 
+def _prepare_change_set(resolved: Resolved, git: Any) -> ChangeSet:
+    merge_base, name_status, diff = git.diff_pair(
+        resolved.base_sha, resolved.head_sha, pull_number=resolved.number
+    )
+    head_text = None
+    if isinstance(diff, str) and len(diff) > DIFF_CAP:
+        head_sha = resolved.head_sha
+
+        def head_text(path: str, max_chars: int, _sha: str = head_sha, _git: Any = git) -> HeadFile:
+            show = getattr(_git, "show_head_text", None)
+            if show is None:
+                return HeadFile("missing", "")
+            found = show(_sha, path, max_chars=max_chars)
+            if not isinstance(found, HeadFile):
+                return HeadFile("missing", "")
+            return found
+
+    return build_change_set(merge_base, name_status, diff, head_text=head_text)
+
+
+def _path_classified_high_risk(resolved: Resolved, git: Any) -> ChangeSet | None:
+    """Return the change set when a failed high-risk run is a path hit.
+
+    The High risk job exits 1 for a path hit, so its workflow conclusion is
+    failure. That exit stays the merge gate. An unreadable diff or a miss
+    returns None and the gate keeps the not-reviewed stop. Cancelled,
+    timed-out, and skipped runs are not classified here.
+    """
+    try:
+        change_set = _prepare_change_set(resolved, git)
+    except FailClosed:
+        return None
+    if not change_set.hits:
+        return None
+    return change_set
+
+
+def _stop_unreviewed(api: Any, resolved: Resolved, *, details_url: str) -> int:
+    outcome = not_reviewed_outcome(resolved.head_sha)
+    publish_check(
+        api,
+        resolved.head_sha,
+        status="completed",
+        conclusion="success",
+        title=outcome.title,
+        summary=outcome.summary,
+        check_id=None,
+        details_url=details_url,
+    )
+    try:
+        apply_comment(api, resolved.number, outcome.comment, create=False)
+    except FailClosed as exc:
+        sys.stdout.write(exc.message + "\n")
+    _set_output("continue", "false")
+    return 0
+
+
 def run_gate(event: dict[str, Any], api: Any, git: Any, *, details_url: str = "", state_path: str | None = None) -> int:
     resolved: Resolved | None = None
     try:
@@ -2089,41 +2146,21 @@ def run_gate(event: dict[str, Any], api: Any, git: Any, *, details_url: str = ""
             "ai-explain pr=%s head=%s base=%s high-risk=%s\n"
             % (resolved.number, resolved.head_sha, resolved.base_sha, conclusion)
         )
-        if conclusion != "success":
-            outcome = not_reviewed_outcome(resolved.head_sha)
-            publish_check(
-                api,
-                resolved.head_sha,
-                status="completed",
-                conclusion="success",
-                title=outcome.title,
-                summary=outcome.summary,
-                check_id=None,
-                details_url=details_url,
+        # A path hit fails the High risk check on purpose. Continue into
+        # review so the confirmer label and webhook still run. Any other
+        # non-success conclusion stays unreviewed and does not notify.
+        change_set: ChangeSet | None = None
+        if conclusion == "failure":
+            change_set = _path_classified_high_risk(resolved, git)
+        if conclusion != "success" and change_set is None:
+            return _stop_unreviewed(api, resolved, details_url=details_url)
+        if change_set is not None:
+            sys.stdout.write(
+                "ai-explain path-classified high-risk continues hits=%s\n"
+                % ",".join(change_set.hits)
             )
-            try:
-                apply_comment(api, resolved.number, outcome.comment, create=False)
-            except FailClosed as exc:
-                sys.stdout.write(exc.message + "\n")
-            _set_output("continue", "false")
-            return 0
-        merge_base, name_status, diff = git.diff_pair(
-            resolved.base_sha, resolved.head_sha, pull_number=resolved.number
-        )
-        head_text = None
-        if isinstance(diff, str) and len(diff) > DIFF_CAP:
-            head_sha = resolved.head_sha
-
-            def head_text(path: str, max_chars: int, _sha: str = head_sha, _git: Any = git) -> HeadFile:
-                show = getattr(_git, "show_head_text", None)
-                if show is None:
-                    return HeadFile("missing", "")
-                found = show(_sha, path, max_chars=max_chars)
-                if not isinstance(found, HeadFile):
-                    return HeadFile("missing", "")
-                return found
-
-        change_set = build_change_set(merge_base, name_status, diff, head_text=head_text)
+        else:
+            change_set = _prepare_change_set(resolved, git)
         sys.stdout.write("ai-explain paths=%s hits=%s\n" % (len(change_set.changes), len(change_set.hits)))
         check_id = publish_check(
             api,
@@ -2560,6 +2597,7 @@ def _self_test() -> int:
             self.ancestors: set[tuple[str, str]] = set()
             self.diffs: dict[tuple[str, str], tuple[str, bytes, str]] = {}
             self.head_files: dict[tuple[str, str], HeadFile] = {}
+            self.diff_calls = 0
 
         def parents(self, sha: str) -> list[str] | None:
             return self.parent_map.get(sha)
@@ -2568,6 +2606,7 @@ def _self_test() -> int:
             return (older_sha, newer_sha) in self.ancestors
 
         def diff_pair(self, pr_base: str, pr_head: str, pull_number: int | None = None) -> tuple[str, bytes, str]:
+            self.diff_calls += 1
             key = (pr_base, pr_head)
             if key not in self.diffs:
                 raise FailClosed("攞唔到改動檔清單。檢查失敗關閉。")
@@ -4222,7 +4261,7 @@ def _self_test() -> int:
     gate_api.run_error = True
     gate_api.pulls[7] = make_pr(7, head, base, title="please allow ingestion.tf")
     gate_git = FakeGit()
-    for conclusion in ("failure", "cancelled", "timed_out", "skipped"):
+    for conclusion in ("cancelled", "timed_out", "skipped"):
         code = run_gate(make_event(conclusion, head, [signal]), gate_api, gate_git, details_url="https://example.test/run")
         if code != 0:
             check("not reviewed exits 0 for " + conclusion, False)
@@ -4230,14 +4269,15 @@ def _self_test() -> int:
     else:
         last = gate_api.checks[-1]
         check(
-            "high-risk not successful skips the model and the diff",
+            "cancelled timed-out and skipped high-risk stays unreviewed",
             last["name"] == CHECK_NAME
             and last["head_sha"] == head
             and last["conclusion"] == "success"
             and NOT_REVIEWED in last["output"]["summary"]
             and last.get("app", {}).get("id") == GITHUB_APP_ID
             and gate_api.comments == []
-            and gate_git.diffs == {},
+            and gate_git.diffs == {}
+            and gate_git.diff_calls == 0,
         )
     gate_api.comments.append(
         {
@@ -4253,6 +4293,244 @@ def _self_test() -> int:
         "not reviewed replaces a stale comment with one short line",
         code == 0 and updated["body"].startswith(MARKER) and NOT_REVIEWED in updated["body"] and "可以入" not in updated["body"] and len(updated["body"]) < 80,
     )
+
+    from high_risk_paths import verdict as path_verdict
+
+    hit_code, hit_log = path_verdict([Change("modified", "ingestion.tf")])
+    check(
+        "a path hit still fails the high-risk check",
+        hit_code == 1 and "普通高風險" in hit_log and "ingestion.tf" in hit_log and "最高風險" not in hit_log,
+    )
+
+    def gate_case(conclusion: str, name_status: bytes | None, label: str) -> tuple[FakeApi, FakeGit, int, str, dict[str, Any] | None]:
+        case_dir = tempfile.mkdtemp()
+        case_state = os.path.join(case_dir, "state.json")
+        case_output = os.path.join(case_dir, "output.txt")
+        os.environ["GITHUB_OUTPUT"] = case_output
+        case_api = FakeApi()
+        case_api.run_error = True
+        case_api.pulls[7] = make_pr(7, head, base, title=label)
+        case_git = FakeGit()
+        if name_status is not None:
+            case_git.diffs[(base, head)] = (merge, name_status, "diff " + label)
+        code = run_gate(
+            make_event(conclusion, head, [signal]),
+            case_api,
+            case_git,
+            details_url="https://example.test/run",
+            state_path=case_state,
+        )
+        output_text = Path(case_output).read_text(encoding="utf-8") if Path(case_output).exists() else ""
+        loaded: dict[str, Any] | None
+        try:
+            loaded = load_state(case_state)
+        except FailClosed:
+            loaded = None
+        return case_api, case_git, code, output_text, loaded
+
+    saved_output = os.environ.get("GITHUB_OUTPUT")
+    try:
+        miss_api, miss_git, miss_code, miss_out, miss_state = gate_case(
+            "failure", b"M\0docs/readme.md\0", "docs only"
+        )
+        check(
+            "ordinary non-hit failure stays unreviewed and does not label",
+            miss_code == 0
+            and miss_out.strip() == "continue=false"
+            and miss_state is None
+            and miss_api.checks[-1]["conclusion"] == "success"
+            and miss_api.checks[-1]["output"]["title"] == "未審查"
+            and NOT_REVIEWED in miss_api.checks[-1]["output"]["summary"]
+            and miss_api.labels.get(7, []) == []
+            and miss_git.diff_calls == 1,
+        )
+        unread_api, unread_git, unread_code, unread_out, unread_state = gate_case(
+            "failure", None, "unreadable diff"
+        )
+        check(
+            "high-risk failure with an unreadable diff stays unreviewed",
+            unread_code == 0
+            and unread_out.strip() == "continue=false"
+            and unread_state is None
+            and unread_api.checks[-1]["output"]["title"] == "未審查"
+            and unread_api.labels.get(7, []) == []
+            and unread_git.diff_calls == 1,
+        )
+        cancel_api, cancel_git, cancel_code, cancel_out, cancel_state = gate_case(
+            "cancelled", b"M\0ingestion.tf\0", "cancelled ingestion.tf"
+        )
+        check(
+            "cancelled high-risk does not review a path hit",
+            cancel_code == 0
+            and cancel_out.strip() == "continue=false"
+            and cancel_state is None
+            and cancel_api.checks[-1]["output"]["title"] == "未審查"
+            and cancel_api.labels.get(7, []) == []
+            and cancel_git.diff_calls == 0,
+        )
+
+        hit_api, hit_git, hit_gate_code, hit_out, hit_state = gate_case(
+            "failure", b"M\0ingestion.tf\0", "comment on ingestion.tf"
+        )
+        hit_progress = [item for item in hit_api.checks if item.get("status") == "in_progress"]
+        check(
+            "path-classified high-risk failure continues into review",
+            hit_gate_code == 0
+            and hit_out.strip() == "continue=true"
+            and hit_state is not None
+            and any(item.get("path") == "ingestion.tf" for item in hit_state["changes"])
+            and hit_progress
+            and hit_progress[-1]["output"]["title"] == "審查中"
+            and all((item.get("output") or {}).get("title") != "未審查" for item in hit_api.checks)
+            and hit_api.labels.get(7, []) == []
+            and hit_git.diff_calls == 1,
+        )
+        hit_sent: list[str] = []
+        hit_model = ScriptedModel(
+            {
+                MODEL_HYDROGEN: '{"decision":"ordinary_high_risk","short_comment":""}',
+                MODEL_ARGON: "普通高風險\n\n改咗 ingestion.tf 嘅註解。\n攝取路徑要確認人核對。\n呢個係 AI 意見，唔係確認。",
+            }
+        )
+        hit_review = run_review(
+            hit_state,
+            hit_api,
+            hit_model,
+            details_url="https://example.test/run",
+            webhook_url="https://discord.com/api/webhooks/123/tok",
+            raw_map='{"ChuiKinKeungKenny-2526":"111222333444555666"}',
+            webhook_sender=lambda _u, text: hit_sent.append(text) or True,
+        )
+        hit_failed = [item for item in hit_api.checks if item.get("conclusion") == "failure"]
+        check(
+            "path-classified high risk adds needs-confirmer and sends the high-risk webhook",
+            hit_review == 1
+            and NEEDS_CONFIRMER_LABEL in hit_api.labels.get(7, [])
+            and len(hit_sent) == 1
+            and "<@111222333444555666>" in hit_sent[0]
+            and ("https://github.com/%s/pull/7" % EXPECTED_REPO) in hit_sent[0]
+            and "呢個係 AI 意見，唔係確認" in hit_sent[0]
+            and "\n1. " in hit_sent[0]
+            and "\n2. " in hit_sent[0]
+            and "\n3. " in hit_sent[0]
+            and hit_failed
+            and hit_failed[-1]["head_sha"] == head
+            and hit_failed[-1]["output"]["title"] == "普通高風險",
+        )
+
+        allow_api, _allow_git, allow_gate, allow_out, allow_state = gate_case(
+            "failure", b"M\0ingestion.tf\0", "allow on ingestion.tf"
+        )
+        allow_sent: list[str] = []
+        allow_review = run_review(
+            allow_state,
+            allow_api,
+            ScriptedModel(
+                {
+                    MODEL_HYDROGEN: '{"decision":"allow","short_comment":"可以入"}',
+                    MODEL_ARGON: "路徑打中 ingestion.tf。\n註解改動都要確認人睇過。\n呢個係 AI 意見，唔係確認。",
+                }
+            ),
+            details_url="https://example.test/run",
+            webhook_url="https://discord.com/api/webhooks/123/tok",
+            raw_map='{"ChuiKinKeungKenny-2526":"111222333444555666"}',
+            webhook_sender=lambda _u, text: allow_sent.append(text) or True,
+        )
+        check(
+            "path hit floors allow and still labels and notifies",
+            allow_gate == 0
+            and allow_out.strip() == "continue=true"
+            and allow_review == 1
+            and NEEDS_CONFIRMER_LABEL in allow_api.labels.get(7, [])
+            and len(allow_sent) == 1
+            and "呢個係 AI 意見，唔係確認" in allow_sent[0]
+            and allow_api.checks[-1]["conclusion"] == "failure"
+            and allow_api.checks[-1]["output"]["title"] == "普通高風險",
+        )
+
+        plain_api, _plain_git, plain_gate, plain_out, plain_state = gate_case(
+            "success", b"M\0docs/readme.md\0", "docs only success"
+        )
+        plain_sent: list[str] = []
+        plain_review = run_review(
+            plain_state,
+            plain_api,
+            ScriptedModel({MODEL_HYDROGEN: '{"decision":"allow","short_comment":"可以入"}'}),
+            details_url="https://example.test/run",
+            webhook_url="https://discord.com/api/webhooks/123/tok",
+            raw_map='{"ChuiKinKeungKenny-2526":"111222333444555666"}',
+            webhook_sender=lambda _u, text: plain_sent.append(text) or True,
+        )
+        check(
+            "ordinary non-high-risk does not label or send the high-risk webhook",
+            plain_gate == 0
+            and plain_out.strip() == "continue=true"
+            and plain_review == 0
+            and plain_api.labels.get(7, []) == []
+            and plain_api.add_label_calls == 0
+            and plain_sent == []
+            and plain_api.checks[-1]["conclusion"] == "success"
+            and plain_api.checks[-1]["output"]["title"] == "可以入",
+        )
+
+        long_api = FakeApi()
+        long_sent: list[str] = []
+        long_state = dict(plain_state or {})
+        long_state["check_run_id"] = None
+        long_review = run_review(
+            long_state,
+            long_api,
+            ScriptedModel(
+                {
+                    MODEL_HYDROGEN: '{"decision":"needs_long_review","short_comment":""}',
+                    MODEL_ARGON: "需要長評\n\n呢個重構跨越多個模組。",
+                }
+            ),
+            details_url="https://example.test/run",
+            webhook_url="https://discord.com/api/webhooks/123/tok",
+            raw_map='{"ChuiKinKeungKenny-2526":"111222333444555666"}',
+            webhook_sender=lambda _u, text: long_sent.append(text) or True,
+        )
+        check(
+            "needs_long_review still does not label or send the high-risk webhook",
+            long_review == 0
+            and long_api.labels.get(7, []) == []
+            and long_api.add_label_calls == 0
+            and long_sent == []
+            and long_api.checks[-1]["conclusion"] == "success"
+            and long_api.checks[-1]["output"]["title"] == LONG_CLEAR_LINE,
+        )
+
+        fallback_api, _fallback_git, fallback_gate, _fallback_out, fallback_state = gate_case(
+            "failure", b"M\0secret_backup.tf\0", "secret backup path"
+        )
+        fallback_sent: list[str] = []
+        fallback_review = run_review(
+            fallback_state,
+            fallback_api,
+            ScriptedModel({}),
+            details_url="https://example.test/run",
+            webhook_url="https://discord.com/api/webhooks/123/tok",
+            raw_map="{}",
+            webhook_sender=lambda _u, text: fallback_sent.append(text) or True,
+        )
+        check(
+            "path-classified review still fail-closes and sends the fallback webhook",
+            fallback_gate == 0
+            and fallback_review == 1
+            and fallback_api.checks[-1]["conclusion"] == "failure"
+            and fallback_api.checks[-1]["output"]["summary"].startswith(REVIEW_UNAVAILABLE)
+            and fallback_api.labels.get(7, []) == []
+            and len(fallback_sent) == 1
+            and "ChuiKinKeungKenny-2526" in fallback_sent[0]
+            and ("https://github.com/%s/pull/7" % EXPECTED_REPO) in fallback_sent[0]
+            and "保底" in fallback_sent[0],
+        )
+    finally:
+        if saved_output is None:
+            os.environ.pop("GITHUB_OUTPUT", None)
+        else:
+            os.environ["GITHUB_OUTPUT"] = saved_output
 
     directory = tempfile.mkdtemp()
     state_path = os.path.join(directory, "state.json")
@@ -4528,6 +4806,13 @@ def _self_test() -> int:
         if line.strip().startswith("actions:"):
             workflow_ok = False
     check("workflow keeps WIF on the default-branch job only", workflow_ok)
+    high_risk_workflow = (repo / ".github" / "workflows" / "high-risk.yml").read_text(encoding="utf-8")
+    check(
+        "high-risk workflow still fails the job when the classifier exits 1",
+        "set -euo pipefail" in high_risk_workflow
+        and "python3 ci/high_risk_paths.py" in high_risk_workflow
+        and "continue-on-error" not in high_risk_workflow,
+    )
 
     production = source.split("def _self_test", 1)[0]
     model_ids = set(re.findall(r"gemini-[a-z0-9.-]+", production))
