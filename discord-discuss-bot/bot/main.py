@@ -114,7 +114,12 @@ async def handle_message(
         return True
 
     try:
-        result: AgentResult = await asyncio.to_thread(agent.answer, question, reply_context=reply_context)
+        typing_fn = getattr(getattr(message, "channel", None), "typing", None)
+        if callable(typing_fn):
+            async with typing_fn():
+                result: AgentResult = await asyncio.to_thread(agent.answer, question, reply_context=reply_context)
+        else:
+            result = await asyncio.to_thread(agent.answer, question, reply_context=reply_context)
     except Exception as exc:
         log.warning("DiscussAgent failed (%s)", type(exc).__name__)
         await message.reply("抱歉，暫時讀唔到文件或模型服務繁忙，請稍後再試。", mention_author=False)

@@ -140,6 +140,54 @@ class DiscordTriggerTests(unittest.TestCase):
         with self.assertLogs("bot.qa_logger", level="WARNING"):
             asyncio.run(_run())
 
+    def test_typing_context_manager_used_when_supported(self) -> None:
+        events: list[str] = []
+
+        class _TypingCtx:
+            async def __aenter__(self) -> None:
+                events.append("enter_typing")
+
+            async def __aexit__(self, *_args: object) -> None:
+                events.append("exit_typing")
+
+        class _TypingChannel(_FakeChannel):
+            def typing(self) -> _TypingCtx:
+                return _TypingCtx()
+
+        class _TracingAgent:
+            def answer(self, _question: str, *, reply_context: str = "") -> AgentResult:
+                events.append("agent_answer")
+                return AgentResult(
+                    answer="測試回覆。",
+                    docs_read=[],
+                    model_rung="primary_global",
+                    latency_ms=10,
+                )
+
+        async def _run() -> None:
+            cfg = BotConfig(allowed_channel_ids=frozenset({"chan-test"}))
+            msg = _FakeMessage(
+                msg_id="888",
+                author_id="u88",
+                channel_id="chan-test",
+                content="<@999> 測試 typing",
+                mentions=[SimpleNamespace(id="999")],
+            )
+            msg.channel = _TypingChannel("chan-test")
+            qa_logger = GcsQaLogger(bucket="")
+            handled = await handle_message(
+                msg,
+                bot_user_id="999",
+                config=cfg,
+                agent=_TracingAgent(),  # type: ignore[arg-type]
+                qa_logger=qa_logger,
+            )
+            self.assertTrue(handled)
+            self.assertEqual(msg.replies, ["測試回覆。"])
+
+        asyncio.run(_run())
+        self.assertEqual(events, ["enter_typing", "agent_answer", "exit_typing"])
+
 
 if __name__ == "__main__":
     unittest.main()

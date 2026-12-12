@@ -86,6 +86,7 @@ gcloud run deploy parking-discuss-bot-test \
   --service-account=parking-review-sa@fyp-a05-jiance-review.iam.gserviceaccount.com \
   --min-instances=1 \
   --max-instances=1 \
+  --no-cpu-throttling \
   --no-allow-unauthenticated \
   --set-secrets="DISCORD_BOT_TOKEN=discord-discuss-bot-test-token:latest" \
   --set-env-vars="ALLOWED_CHANNEL_IDS=<TEST_CHANNEL_ID>,DOCS_REPO=ChuiKinKeungKenny-2526/FYP-A05,DOCS_REF=main,VERTEX_PRIMARY_PROJECT=fyp-a05-jiance-review,VERTEX_STANDBY_PROJECT=fyp-a05-jiance-standby,VERTEX_MODEL=gemini-4-hydrogen,QA_LOG_GCS_BUCKET=fyp-a05-jiance-qa-logs,QA_LOG_GCS_PREFIX=qa-logs,QA_LOG_GCS_PROJECT=fyp-a05-jiance-review"
@@ -118,7 +119,7 @@ gcloud run deploy parking-discuss-bot-test \
 | Repository Secret | `DISCORD_WEBHOOK_CI_FAIL` | `#檢查通知-測試` Webhook URL |
 | Repository Secret | `DISCORD_WEBHOOK_HIGH_RISK` | `#待確認通知-測試` Webhook URL |
 | Repository Secret | `GITHUB_DISCORD_MAP` | 4 人 JSON 映射 `{"github_login": "discord_user_id"}` |
-| Repository Variable（可選） | `PROJECT_B_STANDBY_ID` | `fyp-a05-jiance-standby`（Vertex 429 第二級 global 備援） |
+| Repository Variable（可選） | `PROJECT_B_STANDBY_ID` | **測試期暫時留空**；未確認 GitHub Actions WIF 身份獲授權存取 `fyp-a05-jiance-standby` 前唔好填，否則撞 429 切換時會中 403 而提早中斷、去唔到 `primary eu` |
 
 ---
 

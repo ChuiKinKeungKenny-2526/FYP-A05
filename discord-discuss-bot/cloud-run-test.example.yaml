@@ -13,6 +13,7 @@ spec:
       annotations:
         autoscaling.knative.dev/minScale: "1"
         autoscaling.knative.dev/maxScale: "1"
+        run.googleapis.com/cpu-throttling: "false"
         run.googleapis.com/secrets: DISCORD_BOT_TOKEN=discord-discuss-bot-test-token:latest
     spec:
       serviceAccountName: parking-review-sa@fyp-a05-jiance-review.iam.gserviceaccount.com
