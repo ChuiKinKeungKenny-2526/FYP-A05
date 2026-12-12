@@ -60,6 +60,7 @@ jobs:
       id-token: write
       pull-requests: write
       checks: write
+      issues: write
     steps:
       # github.sha on workflow_run is the default-branch commit. The
       # classifier and this script must be the copies on main.
@@ -98,6 +99,9 @@ jobs:
           VERTEX_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           PROJECT_B_ID: ${{ vars.PROJECT_B_ID }}
           PROJECT_B_VERTEX_LOCATION: ${{ vars.PROJECT_B_VERTEX_LOCATION }}
+          PROJECT_B_STANDBY_ID: ${{ vars.PROJECT_B_STANDBY_ID }}
+          DISCORD_WEBHOOK_HIGH_RISK: ${{ secrets.DISCORD_WEBHOOK_HIGH_RISK }}
+          GITHUB_DISCORD_MAP: ${{ secrets.GITHUB_DISCORD_MAP }}
           STATE_PATH: ${{ runner.temp }}/ai-explain-state.json
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 ci/ai_explain.py --phase review
@@ -107,6 +111,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          DISCORD_WEBHOOK_HIGH_RISK: ${{ secrets.DISCORD_WEBHOOK_HIGH_RISK }}
+          GITHUB_DISCORD_MAP: ${{ secrets.GITHUB_DISCORD_MAP }}
           STATE_PATH: ${{ runner.temp }}/ai-explain-state.json
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 ci/ai_explain.py --phase auth-failed

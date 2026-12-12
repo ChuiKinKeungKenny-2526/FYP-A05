@@ -4,8 +4,9 @@
 # pull-requests: write by editing this file. The job does not create a
 # check run, is not a required status check, and does not change the merge
 # button or branch protection. Failing to post the comment cannot fail `ci`.
-# No model, no Vertex, no Project B deploy, no Discord change, and no
+# No model, no Vertex, no Project B deploy, and no
 # GitHub write token is placed in jiance-runtime.
+# Optionally posts one short non-blocking Discord webhook ping on `ci` failure.
 
 name: 檢查失敗留言
 
@@ -37,7 +38,8 @@ jobs:
       # 唔係由 pull request 分支攞寫入權。
       # 呢個工作流程唔係必需要求檢查，亦唔改合併掣。
       # 留言寫唔到，都唔會擋住合併。
-      # 冇用模型，亦唔會改 Discord，亦唔會停用人手用法「解釋檢查失敗」。
+      # 冇用模型，亦唔會停用人手用法「解釋檢查失敗」。
+      # 若設定 DISCORD_WEBHOOK_CI_FAIL，只會在 ci 失敗時額外發一條短 Discord Webhook（唔擋合併）。
       # 唔會把 GitHub 寫入 token 放入 jiance-runtime。
       # checks: read 只係讀註解。呢度唔建立 Check Run。
       - name: Checkout the default-branch copy
@@ -51,4 +53,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           EVENT_PATH: ${{ github.event_path }}
+          DISCORD_WEBHOOK_CI_FAIL: ${{ secrets.DISCORD_WEBHOOK_CI_FAIL }}
+          GITHUB_DISCORD_MAP: ${{ secrets.GITHUB_DISCORD_MAP }}
         run: python3 ci/ci_failure_comment.py
