@@ -39,6 +39,9 @@ class _FakeMessage:
         parent_id: str = "",
         content: str = "",
         mentions: list[object] | None = None,
+        role_mentions: list[object] | None = None,
+        mention_roles: list[object] | None = None,
+        guild: object | None = None,
         reference: object | None = None,
     ) -> None:
         self.id = msg_id
@@ -46,6 +49,9 @@ class _FakeMessage:
         self.channel = _FakeChannel(channel_id, parent_id)
         self.content = content
         self.mentions = mentions or []
+        self.role_mentions = role_mentions or []
+        self.mention_roles = mention_roles
+        self.guild = guild
         self.reference = reference
         self.replies: list[str] = []
 
@@ -101,6 +107,135 @@ class DiscordTriggerTests(unittest.TestCase):
         self.assertFalse(
             should_respond(reply_bot, bot_user_id=bot_id, allowed_channel_ids=allowed, reply_author_id="u2")
         )
+
+    def test_bot_managed_role_mention_calls_the_bot(self) -> None:
+        allowed = frozenset({"chan-test"})
+        bot_id = "999"
+        bot_role = SimpleNamespace(id=888, tags=SimpleNamespace(bot_id=999))
+        other_bot_role = SimpleNamespace(id=777, tags=SimpleNamespace(bot_id=111))
+        plain_role = SimpleNamespace(id=666, tags=None)
+        # Same digits as the bot user, but this is a role mention, not a user mention.
+        role_id_collides_with_user = SimpleNamespace(id=bot_id, tags=None)
+
+        user_mention = _FakeMessage(
+            channel_id="chan-test",
+            content="<@999> 現況點呀？",
+            mentions=[SimpleNamespace(id=bot_id)],
+        )
+        self.assertTrue(should_respond(user_mention, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+        own_role = _FakeMessage(
+            channel_id="chan-test",
+            content="<@&888> 現況點呀？",
+            role_mentions=[bot_role],
+        )
+        self.assertTrue(should_respond(own_role, bot_user_id=bot_id, allowed_channel_ids=allowed))
+        self.assertEqual(
+            strip_bot_mention(own_role.content, bot_id, ["888"]),
+            "現況點呀？",
+        )
+
+        # mention_roles carries ids; the guild cache identifies the bot's managed role.
+        guild = SimpleNamespace(get_role=lambda role_id: bot_role if str(role_id) == "888" else None)
+        from_payload = _FakeMessage(
+            channel_id="chan-test",
+            content="<@&888> 架構設計？",
+            mention_roles=[888],
+            guild=guild,
+        )
+        self.assertTrue(should_respond(from_payload, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+        unrelated = _FakeMessage(
+            channel_id="chan-test",
+            content="<@&777> 你好",
+            role_mentions=[other_bot_role, plain_role],
+        )
+        self.assertFalse(should_respond(unrelated, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+        collided = _FakeMessage(
+            channel_id="chan-test",
+            content="<@&999> 你好",
+            role_mentions=[role_id_collides_with_user],
+        )
+        self.assertFalse(should_respond(collided, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+        # A role-mention token alone is not a call unless the role belongs to this bot.
+        bare_role_text = _FakeMessage(channel_id="chan-test", content="<@&888> 現況點呀？")
+        self.assertFalse(should_respond(bare_role_text, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+        plain = _FakeMessage(channel_id="chan-test", content="大家點睇今日進度？")
+        self.assertFalse(should_respond(plain, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+        wrong_chan = _FakeMessage(
+            channel_id="chan-public",
+            content="<@&888> 現況點呀？",
+            role_mentions=[bot_role],
+        )
+        self.assertFalse(should_respond(wrong_chan, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+        from_bot = _FakeMessage(
+            channel_id="chan-test",
+            author_id=bot_id,
+            is_bot=True,
+            content="<@&888> 現況點呀？",
+            role_mentions=[bot_role],
+        )
+        self.assertFalse(should_respond(from_bot, bot_user_id=bot_id, allowed_channel_ids=allowed))
+
+    def test_managed_role_mention_is_stripped_before_the_agent(self) -> None:
+        async def _run() -> None:
+            cfg = BotConfig(allowed_channel_ids=frozenset({"chan-test"}))
+            agent = _FakeAgent()
+            bot_role = SimpleNamespace(id=888, tags=SimpleNamespace(bot_id=999))
+            other_role = SimpleNamespace(id=777, tags=SimpleNamespace(bot_id=111))
+            msg = _FakeMessage(
+                channel_id="chan-test",
+                content="<@999> <@&888> <@&777> 目標設計係點？",
+                mentions=[SimpleNamespace(id="999")],
+                role_mentions=[bot_role, other_role],
+            )
+            handled = await handle_message(
+                msg,
+                bot_user_id="999",
+                config=cfg,
+                agent=agent,
+                qa_logger=GcsQaLogger(bucket=""),
+            )
+            self.assertTrue(handled)
+            self.assertEqual(agent.calls, [("<@&777> 目標設計係點？", "")])
+
+            role_only = _FakeMessage(
+                channel_id="chan-test",
+                content="<@&888> 而家嘅規則係點？",
+                role_mentions=[bot_role],
+            )
+            handled_role = await handle_message(
+                role_only,
+                bot_user_id="999",
+                config=cfg,
+                agent=agent,
+                qa_logger=GcsQaLogger(bucket=""),
+            )
+            self.assertTrue(handled_role)
+            self.assertEqual(agent.calls[1], ("而家嘅規則係點？", ""))
+
+            ignored = _FakeMessage(
+                channel_id="chan-public",
+                content="<@&888> 唔好答",
+                role_mentions=[bot_role],
+            )
+            handled_ignored = await handle_message(
+                ignored,
+                bot_user_id="999",
+                config=cfg,
+                agent=agent,
+                qa_logger=GcsQaLogger(bucket=""),
+            )
+            self.assertFalse(handled_ignored)
+            self.assertEqual(len(agent.calls), 2)
+            self.assertEqual(ignored.replies, [])
+
+        asyncio.run(_run())
 
     def test_reply_succeeds_even_when_gcs_upload_fails(self) -> None:
         async def _run() -> None:
