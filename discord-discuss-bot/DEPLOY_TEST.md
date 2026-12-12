@@ -118,7 +118,7 @@ gcloud run deploy parking-discuss-bot-test \
 |---|---|---|
 | Repository Secret | `DISCORD_WEBHOOK_CI_FAIL` | `#檢查通知-測試` Webhook URL |
 | Repository Secret | `DISCORD_WEBHOOK_HIGH_RISK` | `#待確認通知-測試` Webhook URL |
-| Repository Secret | `GITHUB_DISCORD_MAP` | 4 人 JSON 映射 `{"github_login": "discord_user_id"}` |
+| Repository Secret | `DISCORD_GITHUB_LOGIN_MAP` | 4 人 JSON 映射 `{"github_login": "discord_user_id"}`。GitHub Actions 唔接受以 `GITHUB_` 開頭嘅 Secret 名稱，所以密鑰要用呢個名。`ai-explain.yml` 同 `ci-failure-note.yml` 會把呢個 Secret 注入環境變數 `GITHUB_DISCORD_MAP`，程式繼續讀呢個環境變數。 |
 | Repository Variable（可選） | `PROJECT_B_STANDBY_ID` | **測試期暫時留空**；未確認 GitHub Actions WIF 身份獲授權存取 `fyp-a05-jiance-standby` 前唔好填，否則撞 429 切換時會中 403 而提早中斷、去唔到 `primary eu` |
 
 ---

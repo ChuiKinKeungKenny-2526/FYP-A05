@@ -1601,7 +1601,8 @@ def _self_test() -> int:
         and "GITHUB_STATUS_TOKEN" not in workflow
         and "GITHUB_ISSUES_TOKEN" not in workflow
         and "secrets.DISCORD_WEBHOOK_CI_FAIL" in workflow
-        and "secrets.GITHUB_DISCORD_MAP" in workflow
+        and workflow.count("GITHUB_DISCORD_MAP: ${{ secrets.DISCORD_GITHUB_LOGIN_MAP }}") == 1
+        and "secrets.GITHUB_DISCORD_MAP" not in workflow
         and "github.token" in workflow
         and "ref: ${{ github.sha }}" in workflow
         and "persist-credentials: false" in workflow
