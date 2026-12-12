@@ -1,11 +1,8 @@
 """精煉包日期戳窄路。
 
-精煉包版本戳喺官方記憶屬於回流。完整回流係確認或駁回之後更新現況板、
-出新一版精煉包、再喺原帖通知。收集／確認掣同原帖通知都未建成。
-呢條路只做窄路日期戳，唔做嗰兩節，亦唔自動升 pack_version。
-
-觸發：指定確認人合併一張只改官方記憶資料夾嘅產品 pull request，而且確實改到
-已拍板正文，或者改到 `PACK.md` 硬規則、`required_files`、或日期戳以外嘅精煉包正文。
+指定確認人合併一張只改官方記憶資料夾嘅產品 pull request，而且確實改到
+已拍板正文，或者改到 `PACK.md` 硬規則、`required_files`、或日期戳以外嘅精煉包正文之後，
+呢條路只改 pack-meta 嘅 `issued_on`，同正文「現行版本」括號入面嘅日期。唔升 `pack_version`。
 已拍板正文係官方記憶資料夾入面嘅 `MASTER_DESIGN.md`、`EDGE_CASES.md`、
 `DECISIONS.md`、`HARNESS.md`、`DISCORD_USAGE.md`、`REPLY_REFS.md`、
 `README.md`、`CODEOWNERS`、`scripts/check_memory_schema.py`。

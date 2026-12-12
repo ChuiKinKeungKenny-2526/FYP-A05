@@ -102,7 +102,7 @@ class ForumUsageTests(unittest.TestCase):
             config=self._cfg(),
             memory=memory,
         )
-        self.assertIn("已經退役", reply.text)
+        self.assertIn("#計劃討論", reply.text)
         self.assertIn("PACK.md", reply.text)
         self.assertIn("jiance檢測倉", reply.text)
         self.assertIn("CURRENT_STATUS.md", reply.text)
@@ -131,9 +131,10 @@ class ForumUsageTests(unittest.TestCase):
             config=self._cfg(),
             memory=self._memory(),
         )
-        self.assertIn("已經退役", reply.text)
-        self.assertIn("可行性初探", reply.text)
-        self.assertIn("提交改動建議", reply.text)
+        self.assertIn("#計劃討論", reply.text)
+        self.assertIn("泊車副駕 測試", reply.text)
+        self.assertNotIn("可行性初探", reply.text)
+        self.assertNotIn("提交改動建議", reply.text)
         self.assertIn("PACK.md", reply.text)
         self.assertNotIn("而家開帖只揀", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
@@ -153,7 +154,7 @@ class ForumUsageTests(unittest.TestCase):
             config=self._cfg(),
             memory=memory,
         )
-        self.assertIn("已經退役", feas.text)
+        self.assertIn("#計劃討論", feas.text)
         self.assertIn("PACK.md", feas.text)
         self.assertIn("jiance檢測倉", feas.text)
         self.assertNotIn("今次唔入待確認", feas.text)
@@ -167,9 +168,9 @@ class ForumUsageTests(unittest.TestCase):
             config=self._cfg(),
             memory=memory,
         )
-        self.assertIn("已經退役", sug.text)
+        self.assertIn("#計劃討論", sug.text)
         self.assertIn("PACK.md", sug.text)
-        self.assertNotIn("待確認", sug.text)
+        self.assertNotIn("今次唔入待確認", sug.text)
         self.assertFalse(sug.enter_pending)
 
     def test_retired_tag_question_redirects(self) -> None:
@@ -192,7 +193,7 @@ class ForumUsageTests(unittest.TestCase):
         )
         # Leftover QUERY shell (or status line) — must not advertise 查詢 as current entrance
         self.assertTrue(
-            "已經退役" in explain.text or "已唔係同學正式用法標籤" in explain.text
+            "#計劃討論" in explain.text or "已唔係同學正式用法標籤" in explain.text
         )
         self.assertNotIn("仍然保留", explain.text)
 
@@ -289,7 +290,7 @@ class ForumUsageTests(unittest.TestCase):
             config=local,
             memory=memory,
         )
-        self.assertIn("已經退役", feasibility.text)
+        self.assertIn("#計劃討論", feasibility.text)
         self.assertIn("PACK.md", feasibility.text)
         self.assertFalse(
             needs_vertex_enrich(

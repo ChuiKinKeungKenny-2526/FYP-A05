@@ -1003,7 +1003,7 @@ class OfficialSchemaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="jiance-schema-align-") as tmp:
             root = self._memory_copy(tmp)
             original = (root / "CURRENT_STATUS.md").read_text(encoding="utf-8")
-            live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+            live = "官方記憶確認係指定確認人自己改檔"
             self.assertIn(live, original)
             self.assertIn("精煉包日期戳寫入已上線", original)
             self.assertNotIn("寫入仍然尚未上線", original)
@@ -1027,7 +1027,7 @@ class OfficialSchemaTests(unittest.TestCase):
             self.assertTrue(ok, message)
             self.assertEqual((root / "PACK.md").read_bytes(), pack_before)
             self.assertEqual((root / "HARNESS.md").read_bytes(), harness_before)
-            self.assertIn("尚未上線", (root / "HARNESS.md").read_text(encoding="utf-8"))
+            self.assertIn("尚未建成", (root / "HARNESS.md").read_text(encoding="utf-8"))
 
 
 class AlignPollerDefaultOffTests(unittest.TestCase):

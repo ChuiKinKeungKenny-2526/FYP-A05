@@ -220,7 +220,7 @@ def needs_vertex_enrich(reply: Reply, event: ForumEvent, config: Config | None =
         return False
     if stripped.startswith("精煉包日期戳寫入已上線"):
         return False
-    if stripped.startswith("請喺論壇開帖時揀一個用法標籤"):
+    if stripped.startswith("討論去 #計劃討論") or stripped.startswith("請喺論壇開帖時揀一個用法標籤"):
         return False
     if stripped.startswith("官方問題請直接睇 GitHub 產品倉官方記憶"):
         return False
@@ -621,6 +621,7 @@ def reply_is_closed_programmatic_shell(reply: Reply) -> bool:
         "淨係一個號碼唔夠",
         "要喺同一張 pull request 更新分支",
         "審查寫喺該張 pull request 的 GitHub 留言",
+        "討論去 #計劃討論",
         "請喺論壇開帖時揀一個用法標籤",
         "官方問題請直接睇 GitHub 產品倉官方記憶",
         "論壇用法標籤已經退役",
@@ -1120,7 +1121,7 @@ def _confirmer_discussion_prompt(
     sha = (memory.commit_sha or "")[:8] or "未知commit"
     user = (
         f"精煉包：{memory.pack_version}；檢測倉 commit：{sha}。\n"
-        "你而家喺指定確認人嘅私人討論串回覆。請用自然粵語，只專注回答三件事：得唔得、點解、有咩影響。\n"
+        "你而家回覆討論。請用自然粵語，只專注回答三件事：得唔得、點解、有咩影響。\n"
         "回覆要似傾偈，唔好寫成文件。未問就唔好套出現況板成份清單。"
         "若確認人明確索取資料，表格或清單都得，並註明短索引依據；呢個唔係確認。"
         "亦唔好重複確認程序"
@@ -1213,7 +1214,7 @@ def _confirm_ready_enrich_prompt(
     sha = (memory.commit_sha or "")[:8] or "未知commit"
     user = (
         f"精煉包：{memory.pack_version}；檢測倉 commit：{sha}。\n"
-        "指定確認人喺私人討論串打咗固定句「呢個就係確認版」。"
+        "指定確認人打咗固定句「呢個就係確認版」。"
         "程式即將把正文標成確認稿；呢個仍然不是確認，更加不是已拍板，你亦唔可以寫 GitHub。\n"
         "只有當你要否決時先回覆：必須另起一節以「第一線反對：」開頭寫理由，並寫明確認暫停。"
         "若無需反對，只回一句「無需反對」即可，唔好補充得唔得判斷，唔好重複確認程序。\n"
@@ -1383,7 +1384,7 @@ def _forum_enrich_user_prompt(
     )
     if event.channel_kind == "confirmer_thread":
         tail += (
-            "呢度係指定確認人討論串。即使你反對，亦唔好叫人當 Discord 已確認，"
+            "呢度嘅傾偈不是確認。即使你反對，亦唔好叫人當 Discord 已確認，"
             "亦唔好要求另發待確認通知。你唔可以寫 GitHub。"
         )
     return data + "\n" + FORMAT_EXAMPLES + "\n" + question + "\n" + tail

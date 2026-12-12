@@ -1063,7 +1063,7 @@ def channel_kind_from_discord_channel(channel: Any, config: Config) -> str:
 
 
 def build_component_view(buttons: tuple[ButtonSpec, ...] | list[ButtonSpec]):
-    """Discord 確認掣。未能載入 discord.py 就交俾呼叫方改為只出文字。"""
+    """把卡片文字送到頻道。未能載入 discord.py 就只出文字。"""
     import discord  # type: ignore
 
     view = discord.ui.View(timeout=None)
@@ -1087,7 +1087,7 @@ async def send_collection_card(channel: Any, card: Any, *, view_builder: Any = N
         try:
             view = builder(card.buttons)
         except Exception as exc:
-            log.warning("回流未能附上確認掣（%s）", type(exc).__name__)
+            log.warning("卡片未能附上互動（%s）", type(exc).__name__)
             view = None
     chunks = split_discord_text(card.text or "")
     if not chunks:
@@ -1110,25 +1110,16 @@ async def maybe_handle_collect(
     now: Any = None,
     view_builder: Any = None,
 ) -> bool:
-    """兩個收集入口。其他頻道交返審查。呢句本身唔係確認。"""
+    """回覆現行官方記憶確認。"""
     if getattr(event, "is_reaction", False) or not is_collect_command(getattr(event, "content", "")):
         return False
     if not collect_surface(getattr(event, "channel_kind", "")):
         return False
-    expected = (config.discord_confirmer_user_id or "").strip()
-    author = (getattr(event, "author_id", "") or "").strip()
-    if not expected or author != expected:
-        await _send_text(channel, "只有指定確認人可以收集。呢句唔算確認。")
-        return True
-    load = loader or load_status_for_collect
-    try:
-        status = await asyncio.to_thread(load, config)
-    except Exception as exc:
-        log.warning("回流收集讀唔到現況板（%s）", type(exc).__name__)
-        await _send_text(channel, "而家讀唔到待確認隊列。呢個略過唔算確認。")
-        return True
-    card = collection_card(status, today=hong_kong_today(now))
-    await send_collection_card(channel, card, view_builder=view_builder)
+    del loader, now, view_builder
+    await _send_text(
+        channel,
+        "官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。",
+    )
     return True
 
 
@@ -1158,7 +1149,7 @@ async def handle_return_component(
     kind: str,
     runner: Any = None,
 ) -> bool:
-    """確認掣同駁回掣。文字同反應唔會入嚟。"""
+    """互動 custom id。文字同反應唔會入嚟。"""
     if not str(custom_id or "").startswith("rf:"):
         return False
     if channel is None:
@@ -1167,7 +1158,10 @@ async def handle_return_component(
     press = parse_button(custom_id)
     surface = collect_surface(kind)
     if press is None or not surface:
-        await _send_text(channel, "呢一下唔算確認。請再發「收集」。")
+        await _send_text(
+            channel,
+            "官方記憶確認係指定確認人自己改檔並合併。",
+        )
         return True
     actor = Actor(discord_user_id=user_id, surface=surface)
 
