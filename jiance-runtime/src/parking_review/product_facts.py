@@ -557,10 +557,7 @@ def usage_labels_from_memory(memory: OfficialMemory) -> list[str]:
 
 
 def _usage_rows(memory: OfficialMemory) -> list[tuple[str, str]]:
-    text = memory.text("DISCORD_USAGE.md")
     rows = [("DISCORD_USAGE.md", label) for label in usage_labels_from_memory(memory)]
-    if rows and "唔屬同學用法" in text:
-        rows.append(("DISCORD_USAGE.md", "收集／確認唔屬同學用法"))
     return rows
 
 
@@ -628,7 +625,7 @@ def fact_sheet_answer(
     if want_usage:
         rows = _usage_rows(memory)
         if rows:
-            blocks.append("用法標籤（檢測倉已拍板正文摘錄）：")
+            blocks.append("Discord 現行頻道（DISCORD_USAGE.md 摘錄）：")
             blocks.extend(_table(rows))
             blocks.append(f"依據：DISCORD_USAGE.md @ {memory_tip}。")
             if "DISCORD_USAGE.md" not in files:
@@ -646,7 +643,7 @@ def fact_sheet_answer(
                 if "DISCORD_USAGE.md" not in files:
                     files.append("DISCORD_USAGE.md")
             else:
-                blocks.append("今次未讀到 DISCORD_USAGE.md 入面嘅用法標籤，所以未另寫第二份清單。")
+                blocks.append("今次未讀到 DISCORD_USAGE.md，所以未另寫第二份清單。")
 
     if want_built:
         rows = _built_rows(docs, memory)

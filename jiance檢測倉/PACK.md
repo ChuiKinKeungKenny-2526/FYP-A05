@@ -27,7 +27,7 @@ required_files:
 - 產品倉：https://github.com/ChuiKinKeungKenny-2526/FYP-A05
 - 對齊產品官方 `main`：2026-12-06 15:05:10（香港時間）`043a242cae7d5b9042d32e09e16949959e2e71d8`（產品 PR #48 合併）。即時修訂名、digest、流量百分比唔寫喺呢個資料夾。
 
-閱讀時分清兩層：**現行已上線**先至係而家要跟嘅手續；**新版架構定案（隱藏測試中／待切換上線）** 只寫喺 [`HARNESS.md`](HARNESS.md) 第 11 節同 [`DISCORD_USAGE.md`](DISCORD_USAGE.md)，未切換之前唔好當成公開頻道已經改咗。
+Discord 現行用法係三個普通文字頻道：`#計劃討論`、`#檢查通知`、`#待確認通知`。機械人係「泊車副駕 測試」。全文見 [`HARNESS.md`](HARNESS.md) 第 11 節同 [`DISCORD_USAGE.md`](DISCORD_USAGE.md)。見 DEC-023。
 
 ## 去邊度睇
 
@@ -38,7 +38,7 @@ required_files:
 | 而家最新狀態 | [`CURRENT_STATUS.md`](CURRENT_STATUS.md)（每次做嘢前必睇） |
 | 已駁回、已被取代嘅決定 | [`DECISIONS.md`](DECISIONS.md) |
 | 審查、確認、程式閘口、機械人窄路 | [`HARNESS.md`](HARNESS.md) |
-| Discord：現行已上線，同新版未切換 | [`DISCORD_USAGE.md`](DISCORD_USAGE.md) |
+| Discord 用法 | [`DISCORD_USAGE.md`](DISCORD_USAGE.md) |
 | 已拍板文件確認人名單 | [`CODEOWNERS`](CODEOWNERS) |
 | 回覆引用索引 | [`REPLY_REFS.md`](REPLY_REFS.md) |
 | 用家功能、推薦／鎖位／釋放邊界 | 產品倉 [`docs/USER_FUNCTIONS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/USER_FUNCTIONS.md) |
@@ -56,7 +56,7 @@ required_files:
 3. **Emoji 反應、讚好、一句「OK」，永遠唔算確認。** 只有允許名單上嘅確認動作，先可以寫入已拍板。
 4. **Proposed ≠ 已拍板。** 建議、可行性、同學編程 AI 嘅計劃、尚未確認嘅暫行指引，一律不是已拍板。
 5. 若精煉包版本過期，先更新再做判斷。
-6. **官方記憶檔只可以由指定確認人編輯。** 同學同同學編程 AI 想改，只可以通知指定確認人。官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 pull request，跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉` 通過，由指定確認人睇過之後先確認／合併。確認人睇過嗰份正文一改，舊確認即作廢。第一線仍然唔可以合併、確認、或改已拍板正文。「合 PR #N」仍然只可以由指定確認人使用。產品功能 PR 唔好隨便改 `jiance檢測倉/`，亦永唔用「合」。日期戳窄路、待確認窄路、狀態欄自動寫入（預設關）見 [`HARNESS.md`](HARNESS.md) 第 2 節同 DEC-022。見 DEC-001。
+6. **官方記憶檔只可以由指定確認人編輯。** 同學同同學編程 AI 想改，只可以通知指定確認人。官方記憶 PR 係只改 `jiance檢測倉/` 嘅產品倉 pull request，跑 `python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉` 通過，由指定確認人睇過之後先確認／合併。確認人睇過嗰份正文一改，舊確認即作廢。第一線仍然唔可以合併、確認、或改已拍板正文。「合 PR #N」仍然只可以由指定確認人使用。產品功能 PR 唔好隨便改 `jiance檢測倉/`，亦永唔用「合」。日期戳窄路同狀態欄自動寫入（預設關）見 [`HARNESS.md`](HARNESS.md) 第 2 節、DEC-022 同 DEC-023。機械人唔再自動開 PEND／ALIGN PR。見 DEC-001。
 7. **要理解最新狀態，就去現況板。** 包括「代碼已入產品 `main`、官方記憶未確認」同「已正式上雲、官方記憶尚未對齊」。「狀態欄」定名為現況板「代碼已入、記憶未確認」，只限 `ALIGN-###`。狀態欄自動寫入 poller 維持預設關，唔開返。改動時要同步對齊，唔靠機械人另開 PR。見 DEC-001、DEC-022，手續見 [`HARNESS.md`](HARNESS.md) 第 2 節。
 
 補充（同樣有效）：雲端第一線唔可以自行確認，亦唔可以寫入已拍板正文。本系統唔寫入產品 App 嘅 Google Cloud 專案，亦唔自動 `terraform apply`。讀現況板唔等於把板上嘅即時雲端現況句子寫成已核實嘅當下事實；呢類問題只可以叫人睇現況板原文。

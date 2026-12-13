@@ -326,7 +326,9 @@ class QueueTests(unittest.TestCase):
     def test_expired_demo_reappears_and_confirm_does_not_extend_it(self) -> None:
         card = rf.collection_card(STATUS, today=TODAY)
         self.assertEqual(card.item_id, "DEMO-001")
-        self.assertIn("唔會延長用到幾時", card.text)
+        self.assertIn("Demo 暫用已過期", card.text)
+        self.assertNotIn("收集時再出現", card.text)
+        self.assertNotIn("確認\u63a3唔會延長", card.text)
         press = _press(card, "c")
         patch = rf.apply_decision(STATUS, DECISIONS, PACK, press, today=TODAY)
         self.assertEqual(patch.status_md, STATUS)
@@ -387,7 +389,7 @@ class PatchTests(unittest.TestCase):
         self.assertIn(rf.NOT_LIVE_SENTENCE, patch.status_md)
         self.assertIn(rf.NOT_LIVE_SENTENCE, patch.pack_md)
         notice = rf.origin_notice(item=patch.item, action="confirm", disposition="", pr_number=8)
-        self.assertIn("確認\u63a3", notice)
+        self.assertIn("自己改檔", notice)
         self.assertIn("產品 PR #8", notice)
         self.assertNotIn("要改返", notice)
 
@@ -500,7 +502,7 @@ class WriteTests(unittest.TestCase):
         self.assertNotIn("<!-- pack-stamp-date -->", pr["body"])
         self.assertIn(FP_A, pr["body"])
         self.assertNotIn(TOKEN, pr["body"])
-        self.assertIn("確認\u63a3", outcome.notice)
+        self.assertIn("自己改檔", outcome.notice)
         self.assertIn("https://discord.com/channels/11/22/33", outcome.thread_url)
         branch = pr["head"]["ref"]
         self.assertNotIn("id: PEND-001", fake.files[branch]["CURRENT_STATUS.md"])
@@ -521,7 +523,7 @@ class WriteTests(unittest.TestCase):
         self.assertIn("revert_remaining: true", fake.files[branch]["CURRENT_STATUS.md"])
         self.assertIn("id: DEC-013", fake.files[branch]["DECISIONS.md"])
         self.assertIn("要改返", outcome.notice)
-        self.assertIn("擁有者後備", fake.prs[0]["body"])
+        self.assertIn("指定確認人", fake.prs[0]["body"])
         item = rf.parse_queue(board, today=TODAY)[0]
         advisor = rf.audit_fields(
             actor=_actor(),
@@ -679,7 +681,7 @@ class OfficialSchemaTests(unittest.TestCase):
             self.assertTrue(ok, message)
             self.assertEqual((root / "CODEOWNERS").read_bytes(), owners_before)
             self.assertEqual((root / "HARNESS.md").read_bytes(), harness_before)
-            live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+            live = "官方記憶確認係指定確認人自己改檔"
             status_after = (root / "CURRENT_STATUS.md").read_text(encoding="utf-8")
             pack_after = (root / "PACK.md").read_text(encoding="utf-8")
             harness_after = (root / "HARNESS.md").read_text(encoding="utf-8")
@@ -750,8 +752,9 @@ class SurfaceTests(unittest.TestCase):
             )
         )
         self.assertTrue(handled)
-        self.assertIn("短版本：v3", chan.sent[-1][0])
-        self.assertEqual(chan.sent[-1][1][0].custom_id[:5], "rf:c:")
+        self.assertIn("自己改檔", chan.sent[-1][0])
+        self.assertIsNone(chan.sent[-1][1])
+        self.assertNotIn("確認\u63a3", chan.sent[-1][0])
 
         forum = Chan()
         forum_event = ForumEvent(usage=None, content="收集", author_id=CONFIRMER_ID, channel_kind="forum")
@@ -786,7 +789,7 @@ class SurfaceTests(unittest.TestCase):
                 )
             )
         )
-        self.assertIn("只有指定確認人", stranger.sent[0][0])
+        self.assertIn("自己改檔", stranger.sent[0][0])
 
         origin = Chan()
 
@@ -813,7 +816,7 @@ class SurfaceTests(unittest.TestCase):
             )
 
         click = Chan()
-        custom_id = chan.sent[-1][1][2].custom_id
+        custom_id = rf.collection_card(board, today=TODAY).buttons[0].custom_id
         asyncio.run(
             discord_adapter.handle_return_component(
                 Bot(),
@@ -836,7 +839,7 @@ class SurfaceTests(unittest.TestCase):
     def test_wording_and_callers_stay_inside_the_program(self) -> None:
         source = inspect.getsource(rf)
         readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")
-        section = readme.split("## 完整回流", 1)[1]
+        section = readme.split("## 官方記憶確認", 1)[1]
         adapter = "\n".join(
             (
                 inspect.getsource(discord_adapter.maybe_handle_collect),
@@ -848,7 +851,7 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(rf.CONFIRM_CONTROL, "確認\u63a3")
         self.assertEqual(ord(rf.CONFIRM_CONTROL[-1]), 0x63A3)
         self.assertIn("\\u63a3", source)
-        self.assertIn("確認\u63a3", section)
+        self.assertIn("自己改檔", section)
         self.assertIn("\u5497", source)
         self.assertNotIn("確認\u6309", blob)
         self.assertNotIn("確認\u63b1", blob)
@@ -881,7 +884,7 @@ class SurfaceTests(unittest.TestCase):
         pack = (official / "PACK.md").read_text(encoding="utf-8")
         status = (official / "CURRENT_STATUS.md").read_text(encoding="utf-8")
         harness = (official / "HARNESS.md").read_text(encoding="utf-8")
-        live = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）已上線"
+        live = "官方記憶確認係指定確認人自己改檔"
         self.assertIn(live, harness)
         self.assertIn(live, status)
         self.assertNotIn(live, pack)

@@ -437,7 +437,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         for q in ("點樣提交改動建議？", "可行性初探要點寫？"):
             with self.subTest(q=q):
                 reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
-                self.assertIn("已經退役", reply.text)
+                self.assertIn("#計劃討論", reply.text)
                 self.assertIn("PACK.md", reply.text)
                 self.assertNotIn("建議格式", reply.text.split("依據", 1)[0])
                 self.assertFalse(reply.confirm_attempt_rejected)
@@ -467,7 +467,7 @@ class ZhaiNearMissTests(unittest.TestCase):
             ("會唔會自動 apply？", "唔會自動改。"),
             ("機械人可唔可以確認官方記憶？", "唔可以。第一線"),
             ("而家精煉包係邊個？", "而家精煉包係 "),
-            ("點樣提交改動建議？", "論壇用法標籤已經退役。"),
+            ("點樣提交改動建議？", "討論去 #計劃討論"),
         ]
         memory = self._local_memory()
         local = self._cfg()
@@ -499,8 +499,8 @@ class ZhaiNearMissTests(unittest.TestCase):
         memory = self._local_memory()
         cfg = self._cfg()
         reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
-        self.assertIn("已經退役", reply.text)
-        self.assertIn("查詢／齋討論", reply.text)
+        self.assertIn("#計劃討論", reply.text)
+        self.assertNotIn("查詢／齋討論", reply.text)
         self.assertNotIn("用法標籤（檢測倉", reply.text)
         self.assertFalse(
             needs_vertex_enrich(
@@ -663,7 +663,7 @@ class ZhaiNearMissTests(unittest.TestCase):
         memory = self._local_memory()
         cfg = self._cfg()
         reply = _ask_query(ForumEvent(usage=Usage.QUERY, content=q, author="同學"), cfg, memory)
-        self.assertIn("已經退役", reply.text)
+        self.assertIn("#計劃討論", reply.text)
         self.assertIn("PACK.md", reply.text)
         self.assertNotIn("下面係按官方文件摘出嘅摘要", reply.text)
 

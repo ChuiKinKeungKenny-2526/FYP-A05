@@ -1,19 +1,7 @@
-"""完整回流：收集、確認掣、升精煉包版本、原討論通知。
+"""現況板同精煉包版本嘅程式路徑。
 
-指定確認人先發「收集」。系統列出待確認隊列，一次只處理一項。
-兩個入口共用允許名單、審計同版本指紋：
-（甲）顧問對話入面嘅「收集」；
-（乙）只有擁有者可用嘅後備私人頻道確認掣。
-私人頻道掣係後備入口嘅實作選擇，唔係第三個入口。細確認頁若日後要做，
-必須呼叫同一個 `sync_return_flow`，唔可以另立允許名單。而家唔開公開頁。
-
-撳確認掣或駁回之後，程式開一張對住產品 `main` 嘅 pull request：
-更新現況板、升 `pack_version`（唔係只改日期）、駁回時先寫可搜尋嘅已駁回決策。
-指定確認人合併之後先至算寫入。機械人拒絕推 `main`、拒絕合併、
-唔改硬規則、唔解除 `PACK.md` 嘅 CODEOWNERS 保護。
-
-官方記憶仍然寫完整回流尚未建成。呢個模組唔改嗰句。
-第一線、模型、Emoji、讚好、一句「OK」都唔可以確認。
+官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。
+機械人拒絕推 main、拒絕合併。寫入前跑格式檢查。唔改硬規則，唔解除 PACK.md 嘅 CODEOWNERS 保護。
 """
 
 from __future__ import annotations
@@ -55,6 +43,10 @@ SURFACE_BACKUP = "backup"
 MARKER = "<!-- return-flow -->"
 NOT_LIVE_SENTENCE = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）仍然尚未建成"
 CONFIRM_CONTROL = "確認\u63a3"
+CURRENT_CONFIRM = (
+    "官方記憶確認係指定確認人自己改檔，"
+    "開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。"
+)
 BLANK_NOTICE = sp.BLANK_NOTICE
 PROGRAM_PATHS = frozenset({"CURRENT_STATUS.md", "DECISIONS.md", "PACK.md"})
 
@@ -81,8 +73,8 @@ _DECISION_FENCE_RE = re.compile(r"(?ms)^###[^\n]*\n.*?^```\s*$")
 _LOCAL_URL_RE = re.compile(r"localhost|127\.0\.0\.1|0\.0\.0\.0", re.I)
 
 SURFACE_LABEL = {
-    SURFACE_ADVISOR: "顧問對話入面嘅收集",
-    SURFACE_BACKUP: "擁有者後備私人頻道" + CONFIRM_CONTROL,
+    SURFACE_ADVISOR: "顧問對話",
+    SURFACE_BACKUP: "指定確認人",
 }
 
 SchemaCheck = Callable[[dict[str, str], str, str], tuple[bool, str]]
@@ -248,7 +240,7 @@ def audit_fields(
 ) -> dict[str, str]:
     """兩個入口同一組審計欄。只係入口名稱唔同。"""
     if action == "confirm":
-        action_label = "撳咗" + CONFIRM_CONTROL
+        action_label = "指定確認人自己改檔並合併"
         disposition_label = "無"
     elif disposition == "keep":
         action_label = "駁回，保留已做"
@@ -299,17 +291,17 @@ def collection_card(status_md: str, *, today: str) -> CollectionCard:
         "正文：",
         item.body or "（呢項未有正文）",
         "",
-        f"撳{CONFIRM_CONTROL}先至算確認。打字「確認」、Emoji、讚好、一句「OK」都唔算。",
+        "官方記憶確認係指定確認人自己改檔並合併。打字「確認」、Emoji、讚好、一句「OK」唔算確認。",
         "顧問唔係必要閘口。唔會批量確認。",
-        "正文若已改過，舊確認作廢，要再收集嗰份新版本。指紋若有，會綁死確認人見過嗰份正文。",
+        "正文若已改過，舊確認作廢。官方記憶確認係指定確認人自己改檔並合併。指紋若有，會綁死確認人見過嗰份正文。",
     ]
     if item.kind == "demo":
-        lines.append(f"呢個 Demo 暫用已過期，所以收集時再出現。{CONFIRM_CONTROL}唔會延長用到幾時。")
+        lines.append("呢個 Demo 暫用已過期。官方記憶確認係指定確認人自己改檔並合併。")
     elif any(other.kind == "demo" for other in items[1:]):
         count = sum(1 for other in items if other.kind == "demo")
         lines.append(f"另外有 {count} 個已過期 Demo 暫用，排喺後面逐項再出現。")
     if len(items) > 1:
-        lines.append("其餘項目今次唔附掣。處理完呢一項先至可以收集下一項。")
+        lines.append("其餘項目排喺後面。官方記憶確認係指定確認人自己改檔並合併。")
     buttons = (
         ButtonSpec(CONFIRM_CONTROL, _custom_id("c", item)),
         ButtonSpec("駁回，保留", _custom_id("k", item)),
@@ -363,15 +355,15 @@ def origin_notice(
     version = item.short_version or "未編號"
     if action == "confirm":
         lines = [
-            f"回流通知：指定確認人已經對住短版本 {version}（{item.item_id}）撳咗{CONFIRM_CONTROL}。",
+            f"短版本 {version}（{item.item_id}）。官方記憶確認係指定確認人自己改檔，開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。",
         ]
         if item.kind == "demo":
-            lines.append("呢個已過期 Demo 暫用未延長用到幾時，下次收集仍然會再出現。")
+            lines.append("呢個已過期 Demo 暫用留喺現況板。官方記憶確認係指定確認人自己改檔並合併。")
         else:
             lines.append("呢項會喺現況板待確認隊列移除。")
     else:
         lines = [
-            f"回流通知：指定確認人已經駁回短版本 {version}（{item.item_id}）。",
+            f"指定確認人已經駁回短版本 {version}（{item.item_id}）。",
             disposition_sentence(disposition),
         ]
         if disposition == "revert":
@@ -447,16 +439,16 @@ def apply_decision(
     if not _DATE_RE.fullmatch(today or ""):
         raise ReturnFlowRefused("日期唔合法")
     if press.action == "confirm" and press.disposition:
-        raise ReturnFlowRefused(f"{CONFIRM_CONTROL}唔可以同時駁回")
+        raise ReturnFlowRefused(CURRENT_CONFIRM)
     if press.action == "reject" and press.disposition not in {"keep", "revert"}:
         raise ReturnFlowRefused("駁回必須講明保留定要改返")
     if press.action not in {"confirm", "reject"}:
         raise ReturnFlowRefused("只可以確認或駁回")
     item = _find_item(status_md, press.item_id, today)
     if item is None:
-        raise ReturnFlowRefused("隊列已經冇呢一項，請再收集")
+        raise ReturnFlowRefused("隊列已經冇呢一項。官方記憶確認係指定確認人自己改檔並合併。")
     if not _seen_text_matches(item, press):
-        raise ReturnFlowRefused("正文已經改過，舊確認作廢，請再發「收集」睇新版本")
+        raise ReturnFlowRefused("正文已經改過，舊確認作廢。官方記憶確認係指定確認人自己改檔並合併。")
 
     pack_after = bump_pack_version(pack_md)
     status_after = status_md
@@ -540,7 +532,7 @@ def assert_board_edit(
             if raw not in align_after:
                 raise ReturnFlowRefused("拒絕改現有代碼已入項目")
         if "align-pr:" in align_after[len(align_before.rstrip()) :]:
-            raise ReturnFlowRefused("回流唔可以佔用狀態欄嘅 align-pr 標記")
+            raise ReturnFlowRefused("狀態欄標記只可以由對齊寫入使用")
     elif align_before != align_after:
         raise ReturnFlowRefused("拒絕改代碼已入、記憶未確認")
 
@@ -555,7 +547,7 @@ def assert_board_edit(
             if raw not in demo_after:
                 raise ReturnFlowRefused("拒絕改其他 Demo")
     elif demo_before != demo_after:
-        raise ReturnFlowRefused(f"{CONFIRM_CONTROL}唔會延長或改寫 Demo")
+        raise ReturnFlowRefused(CURRENT_CONFIRM)
 
 
 def assert_decisions_append_only(before: str, after: str) -> str:
@@ -616,7 +608,7 @@ def github_write_guard(method: str, url: str, payload: dict[str, Any] | None = N
                 if key in payload:
                     raise ReturnFlowRefused("拒絕改產品倉 pull request 嘅合併狀態")
         return
-    raise ReturnFlowRefused("拒絕回流寫入範圍以外嘅請求")
+    raise ReturnFlowRefused("拒絕寫入範圍以外嘅請求")
 
 
 def check_patched_tree(root: Path, changed: dict[str, str]) -> tuple[bool, str]:
@@ -696,7 +688,7 @@ def sync_return_flow(
             return ReturnFlowOutcome(
                 skipped=True,
                 wrote=False,
-                reason="GITHUB_STATUS_TOKEN 未設定，略過回流寫入",
+                reason="GITHUB_STATUS_TOKEN 未設定，略過寫入",
             )
         return _sync(
             press,
@@ -786,7 +778,7 @@ def _sync_bound(
             skipped=True,
             wrote=False,
             reason=(
-                f"已有一張未合併嘅回流 pull request #{number}，"
+                f"已有一張未合併嘅官方記憶 pull request #{number}，"
                 "一次只處理一項，唔會批量確認"
             ),
             pr_number=number,
@@ -969,7 +961,7 @@ def _remove_memory_block(text: str, item_id: str) -> str:
         if _has_id(raw, item_id):
             updated = text[: match.start()] + text[match.end() :]
             return re.sub(r"\n{3,}", "\n\n", updated)
-    raise ReturnFlowRefused("隊列已經冇呢一項，請再收集")
+    raise ReturnFlowRefused("隊列已經冇呢一項。官方記憶確認係指定確認人自己改檔並合併。")
 
 
 def _ensure_pending_blank(text: str) -> str:
@@ -1173,19 +1165,14 @@ def _yaml_double(text: str) -> str:
 
 def _pr_title(patch: DecisionPatch) -> str:
     if patch.action == "confirm":
-        verb = CONFIRM_CONTROL
-    else:
-        verb = "駁回"
-    return f"回流：{verb} {patch.item.item_id}（未合併）"
+        return f"官方記憶確認：{patch.item.item_id}（未合併）"
+    return f"官方記憶駁回：{patch.item.item_id}（未合併）"
 
 
 def _pr_body(patch: DecisionPatch, audit: dict[str, str]) -> str:
     lines = [
-        "呢張係完整回流程式路徑，唔係機械人自行確認。",
-        f"指定確認人已經撳{CONFIRM_CONTROL}或駁回。寫入要等指定確認人合併先至算數。",
-        "官方記憶仍然寫完整回流尚未建成。呢張 pull request 唔改呢句。",
+        CURRENT_CONFIRM,
         "機械人拒絕合併，拒絕推產品 main，唔解除 CODEOWNERS，唔改硬規則。",
-        "新一版精煉包只升 pack_version，唔係只改日期。",
         "",
         "審計：",
     ]
@@ -1199,10 +1186,10 @@ def _pr_body(patch: DecisionPatch, audit: dict[str, str]) -> str:
 
 def _commit_message(name: str) -> str:
     if name == "PACK.md":
-        return "回流：升精煉包版本"
+        return "官方記憶：更新精煉包版本"
     if name == "DECISIONS.md":
-        return "回流：記下已駁回"
-    return "回流：更新現況板"
+        return "官方記憶：記下已駁回"
+    return "官方記憶：更新現況板"
 
 
 def _new_branch_name(item_id: str) -> str:

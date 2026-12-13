@@ -31,7 +31,7 @@ from parking_review.github_events import (
     _brief,
     github_api_get_json,
 )
-from parking_review.notifications import mention_user, safe_notice_text
+from parking_review.notifications import DISCUSS_LINE, mention_user, safe_notice_text
 from parking_review.reply_refs import is_official_public_url, short_github_index
 
 import logging
@@ -429,7 +429,7 @@ def format_post_confirm_inspect_notice(
     jump = (thread_url or "").strip()
     if jump.startswith("http") and ("discord.com" in jump or "discordapp.com" in jump):
         bits.append(f"討論帖：{jump}")
-    bits.append("要傾就去論壇開帖或喺原審查帖跟住傾，唔好喺本頻道開長討論。")
+    bits.append(DISCUSS_LINE)
     text = "\n".join(bits)
     mention = mention_user(author_id)
     if mention:
