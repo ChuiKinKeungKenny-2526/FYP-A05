@@ -43,6 +43,10 @@ SURFACE_BACKUP = "backup"
 MARKER = "<!-- return-flow -->"
 NOT_LIVE_SENTENCE = "完整回流（收集／確認\u63a3、出新一版精煉包、原帖通知）仍然尚未建成"
 CONFIRM_CONTROL = "確認\u63a3"
+CURRENT_CONFIRM = (
+    "官方記憶確認係指定確認人自己改檔，"
+    "開一張只改 jiance檢測倉/ 嘅產品倉 pull request，睇過之後先合併。"
+)
 BLANK_NOTICE = sp.BLANK_NOTICE
 PROGRAM_PATHS = frozenset({"CURRENT_STATUS.md", "DECISIONS.md", "PACK.md"})
 
@@ -435,7 +439,7 @@ def apply_decision(
     if not _DATE_RE.fullmatch(today or ""):
         raise ReturnFlowRefused("日期唔合法")
     if press.action == "confirm" and press.disposition:
-        raise ReturnFlowRefused(f"{CONFIRM_CONTROL}唔可以同時駁回")
+        raise ReturnFlowRefused(CURRENT_CONFIRM)
     if press.action == "reject" and press.disposition not in {"keep", "revert"}:
         raise ReturnFlowRefused("駁回必須講明保留定要改返")
     if press.action not in {"confirm", "reject"}:
@@ -528,7 +532,7 @@ def assert_board_edit(
             if raw not in align_after:
                 raise ReturnFlowRefused("拒絕改現有代碼已入項目")
         if "align-pr:" in align_after[len(align_before.rstrip()) :]:
-            raise ReturnFlowRefused("回流唔可以佔用狀態欄嘅 align-pr 標記")
+            raise ReturnFlowRefused("狀態欄標記只可以由對齊寫入使用")
     elif align_before != align_after:
         raise ReturnFlowRefused("拒絕改代碼已入、記憶未確認")
 
@@ -543,7 +547,7 @@ def assert_board_edit(
             if raw not in demo_after:
                 raise ReturnFlowRefused("拒絕改其他 Demo")
     elif demo_before != demo_after:
-        raise ReturnFlowRefused(f"{CONFIRM_CONTROL}唔會延長或改寫 Demo")
+        raise ReturnFlowRefused(CURRENT_CONFIRM)
 
 
 def assert_decisions_append_only(before: str, after: str) -> str:
@@ -604,7 +608,7 @@ def github_write_guard(method: str, url: str, payload: dict[str, Any] | None = N
                 if key in payload:
                     raise ReturnFlowRefused("拒絕改產品倉 pull request 嘅合併狀態")
         return
-    raise ReturnFlowRefused("拒絕回流寫入範圍以外嘅請求")
+    raise ReturnFlowRefused("拒絕寫入範圍以外嘅請求")
 
 
 def check_patched_tree(root: Path, changed: dict[str, str]) -> tuple[bool, str]:
@@ -684,7 +688,7 @@ def sync_return_flow(
             return ReturnFlowOutcome(
                 skipped=True,
                 wrote=False,
-                reason="GITHUB_STATUS_TOKEN 未設定，略過回流寫入",
+                reason="GITHUB_STATUS_TOKEN 未設定，略過寫入",
             )
         return _sync(
             press,
@@ -774,7 +778,7 @@ def _sync_bound(
             skipped=True,
             wrote=False,
             reason=(
-                f"已有一張未合併嘅回流 pull request #{number}，"
+                f"已有一張未合併嘅官方記憶 pull request #{number}，"
                 "一次只處理一項，唔會批量確認"
             ),
             pr_number=number,
@@ -1161,19 +1165,14 @@ def _yaml_double(text: str) -> str:
 
 def _pr_title(patch: DecisionPatch) -> str:
     if patch.action == "confirm":
-        verb = CONFIRM_CONTROL
-    else:
-        verb = "駁回"
-    return f"回流：{verb} {patch.item.item_id}（未合併）"
+        return f"官方記憶確認：{patch.item.item_id}（未合併）"
+    return f"官方記憶駁回：{patch.item.item_id}（未合併）"
 
 
 def _pr_body(patch: DecisionPatch, audit: dict[str, str]) -> str:
     lines = [
-        "呢張係完整回流程式路徑，唔係機械人自行確認。",
-        f"指定確認人已經撳{CONFIRM_CONTROL}或駁回。寫入要等指定確認人合併先至算數。",
-        "官方記憶仍然寫完整回流尚未建成。呢張 pull request 唔改呢句。",
+        CURRENT_CONFIRM,
         "機械人拒絕合併，拒絕推產品 main，唔解除 CODEOWNERS，唔改硬規則。",
-        "新一版精煉包只升 pack_version，唔係只改日期。",
         "",
         "審計：",
     ]
@@ -1187,10 +1186,10 @@ def _pr_body(patch: DecisionPatch, audit: dict[str, str]) -> str:
 
 def _commit_message(name: str) -> str:
     if name == "PACK.md":
-        return "回流：升精煉包版本"
+        return "官方記憶：更新精煉包版本"
     if name == "DECISIONS.md":
-        return "回流：記下已駁回"
-    return "回流：更新現況板"
+        return "官方記憶：記下已駁回"
+    return "官方記憶：更新現況板"
 
 
 def _new_branch_name(item_id: str) -> str:
