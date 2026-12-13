@@ -7,6 +7,8 @@ import io
 import json
 import os
 import sys
+import tempfile
+import time
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
@@ -231,6 +233,96 @@ class LineAAiExplainTests(unittest.TestCase):
         self.assertIn(ai_explain.VERTEX_EU_HOST, seen_urls[2])
         self.assertTrue(all("/locations/us" not in u and "us.rep" not in u for u in seen_urls))
 
+    def test_full_429_round_sleeps_30s_once_then_succeeds_on_second_round(self) -> None:
+        seen_urls: list[str] = []
+        sleeps: list[float] = []
+
+        def transport(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+            seen_urls.append(url)
+            if len(seen_urls) <= 3:
+                return 429, json.dumps({"error": {"status": "RESOURCE_EXHAUSTED"}}).encode("utf-8")
+            return 200, json.dumps(
+                {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"decision":"allow","short_comment":"可以入"}'}]}}]}
+            ).encode("utf-8")
+
+        started = time.monotonic()
+        client = ai_explain.VertexClient(
+            "fyp-a05-jiance-review",
+            "global",
+            "tok-not-logged",
+            transport,
+            standby_project="fyp-a05-jiance-standby",
+            sleep_fn=sleeps.append,
+        )
+        with redirect_stderr(io.StringIO()):
+            reply = client.generate(ai_explain.MODEL_HYDROGEN, "prompt")
+        elapsed = time.monotonic() - started
+        self.assertEqual(reply, '{"decision":"allow","short_comment":"可以入"}')
+        self.assertEqual(sleeps, [30])
+        self.assertEqual(len(seen_urls), 4)
+        self.assertIn("fyp-a05-jiance-review/locations/global", seen_urls[0])
+        self.assertIn("fyp-a05-jiance-standby/locations/global", seen_urls[1])
+        self.assertIn(ai_explain.VERTEX_EU_HOST, seen_urls[2])
+        self.assertIn("fyp-a05-jiance-review/locations/global", seen_urls[3])
+        self.assertTrue(all("/locations/us" not in u and "us.rep" not in u for u in seen_urls))
+        self.assertLess(elapsed, 2.0)
+
+    def test_two_full_429_rounds_sleep_only_once_then_fail_closed(self) -> None:
+        seen_urls: list[str] = []
+        sleeps: list[float] = []
+
+        def all_429(url: str, _body: dict[str, Any], _token: str, _timeout: int) -> tuple[int, bytes]:
+            seen_urls.append(url)
+            return 429, json.dumps({"error": {"status": "RESOURCE_EXHAUSTED"}}).encode("utf-8")
+
+        started = time.monotonic()
+        client = ai_explain.VertexClient(
+            "fyp-a05-jiance-review",
+            "global",
+            "tok-not-logged",
+            all_429,
+            standby_project="fyp-a05-jiance-standby",
+            sleep_fn=sleeps.append,
+        )
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(ai_explain.FailClosed) as ctx:
+                client.generate(ai_explain.MODEL_HYDROGEN, "prompt")
+        self.assertEqual(ctx.exception.message, ai_explain.REVIEW_UNAVAILABLE)
+        self.assertEqual(sleeps, [30])
+        self.assertEqual(len(seen_urls), 6)
+        self.assertTrue(all("/locations/us" not in u and "us.rep" not in u for u in seen_urls))
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_non_429_errors_do_not_sleep_or_retry(self) -> None:
+        for code, status_str in ((403, "PERMISSION_DENIED"), (400, "INVALID_ARGUMENT"), (500, "INTERNAL")):
+            calls: list[str] = []
+            sleeps: list[float] = []
+
+            def fail_transport(
+                url: str,
+                _body: dict[str, Any],
+                _token: str,
+                _timeout: int,
+                _code: int = code,
+                _status: str = status_str,
+            ) -> tuple[int, bytes]:
+                calls.append(url)
+                return _code, json.dumps({"error": {"code": _code, "status": _status}}).encode("utf-8")
+
+            client = ai_explain.VertexClient(
+                "fyp-a05-jiance-review",
+                "global",
+                "tok-not-logged",
+                fail_transport,
+                standby_project="fyp-a05-jiance-standby",
+                sleep_fn=sleeps.append,
+            )
+            with redirect_stderr(io.StringIO()):
+                with self.assertRaises(ai_explain.FailClosed):
+                    client.generate(ai_explain.MODEL_HYDROGEN, "prompt")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(sleeps, [])
+
     def test_hydrogen_prompt_tightens_needs_long_review(self) -> None:
         resolved = ai_explain.Resolved(42, "a" * 40, "b" * 40, "Docs tweak", "Fix typo")
         cs = ai_explain.ChangeSet("c" * 40, [Change("modified", "docs/README.md")], [], "diff")
@@ -357,37 +449,36 @@ class LineAAiExplainTests(unittest.TestCase):
 
         api = GateApi()
         git = Git()
-        state_dir = Path(os.environ.get("TMPDIR", "/tmp"))
-        state_path = state_dir / "line-a-high-risk-state.json"
-        output_path = state_dir / "line-a-high-risk-output.txt"
-        saved = os.environ.get("GITHUB_OUTPUT")
-        sent: list[str] = []
-        try:
-            os.environ["GITHUB_OUTPUT"] = str(output_path)
-            if output_path.exists():
-                output_path.unlink()
-            with redirect_stdout(io.StringIO()):
-                code = ai_explain.run_gate(event, api, git, details_url="https://example.test/run", state_path=str(state_path))
-            self.assertEqual(code, 0)
-            self.assertEqual(output_path.read_text(encoding="utf-8").strip(), "continue=true")
-            self.assertEqual(git.calls, 1)
-            state = ai_explain.load_state(str(state_path))
-            with redirect_stdout(io.StringIO()):
-                review = ai_explain.run_review(
-                    state,
-                    api,
-                    AllowModel(),
-                    webhook_url="https://discord.com/api/webhooks/111/abc",
-                    raw_map='{"ChuiKinKeungKenny-2526":"999888777666555444"}',
-                    webhook_sender=lambda _u, text: sent.append(text) or True,
-                )
-        finally:
-            if saved is None:
-                os.environ.pop("GITHUB_OUTPUT", None)
-            else:
-                os.environ["GITHUB_OUTPUT"] = saved
-            state_path.unlink(missing_ok=True)
-            output_path.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_dir = Path(tmp_dir)
+            state_path = state_dir / "line-a-high-risk-state.json"
+            output_path = state_dir / "line-a-high-risk-output.txt"
+            saved = os.environ.get("GITHUB_OUTPUT")
+            sent: list[str] = []
+            try:
+                os.environ["GITHUB_OUTPUT"] = str(output_path)
+                if output_path.exists():
+                    output_path.unlink()
+                with redirect_stdout(io.StringIO()):
+                    code = ai_explain.run_gate(event, api, git, details_url="https://example.test/run", state_path=str(state_path))
+                self.assertEqual(code, 0)
+                self.assertEqual(output_path.read_text(encoding="utf-8").strip(), "continue=true")
+                self.assertEqual(git.calls, 1)
+                state = ai_explain.load_state(str(state_path))
+                with redirect_stdout(io.StringIO()):
+                    review = ai_explain.run_review(
+                        state,
+                        api,
+                        AllowModel(),
+                        webhook_url="https://discord.com/api/webhooks/111/abc",
+                        raw_map='{"ChuiKinKeungKenny-2526":"999888777666555444"}',
+                        webhook_sender=lambda _u, text: sent.append(text) or True,
+                    )
+            finally:
+                if saved is None:
+                    os.environ.pop("GITHUB_OUTPUT", None)
+                else:
+                    os.environ["GITHUB_OUTPUT"] = saved
         self.assertEqual(review, 1)
         self.assertIn(ai_explain.NEEDS_CONFIRMER_LABEL, api.labels[42])
         self.assertEqual(len(sent), 1)
