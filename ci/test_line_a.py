@@ -526,6 +526,55 @@ class LineAAiExplainTests(unittest.TestCase):
         self.assertIn("<@999888777666555444>", auth_sent[0])
         self.assertIn("Vertex 身份驗證失敗", auth_sent[0])
 
+    def test_load_review_brief_reads_repo_file_handles_missing_and_truncates(self) -> None:
+        brief = ai_explain.load_review_brief()
+        self.assertTrue(brief)
+        self.assertLessEqual(len(brief), ai_explain.REVIEW_BRIEF_CAP)
+        self.assertIn("[FROZEN]", brief)
+        self.assertIn("[WIP]", brief)
+        self.assertIn("[AMBIGUITY]", brief)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_path = Path(tmp) / "missing.md"
+            self.assertEqual(ai_explain.load_review_brief(missing_path), "")
+
+            long_path = Path(tmp) / "long.md"
+            long_path.write_text("A" * (ai_explain.REVIEW_BRIEF_CAP + 500), encoding="utf-8")
+            capped = ai_explain.load_review_brief(long_path)
+            self.assertEqual(len(capped), ai_explain.REVIEW_BRIEF_CAP)
+
+    def test_prompts_embed_trusted_brief_before_untrusted_title_and_rules(self) -> None:
+        resolved = ai_explain.Resolved(42, "a" * 40, "b" * 40, "Add helper", "Desc")
+        cs = ai_explain.ChangeSet("c" * 40, [Change("modified", "lib/app.dart")], [], "diff")
+
+        hp = ai_explain.hydrogen_prompt(resolved, cs)
+        ap = ai_explain.argon_prompt(resolved, cs, ai_explain.DECISION_LONG)
+
+        brief_header = "受信任官方紅線摘要（來自 main 嘅 jiance檢測倉/AI_REVIEW_BRIEF.md）："
+        self.assertIn(brief_header, hp)
+        self.assertIn("[FROZEN]", hp)
+        self.assertIn(brief_header, ap)
+        self.assertIn("[FROZEN]", ap)
+
+        self.assertLess(hp.index("受信任官方紅線摘要"), hp.index("以下「未受信任」段落"))
+        self.assertLess(hp.index("以下「未受信任」段落"), hp.index("未受信任標題"))
+        self.assertLess(ap.index("受信任官方紅線摘要"), ap.index("未受信任標題"))
+
+        self.assertIn("漸進新增", hp)
+        self.assertIn("ordinary_high_risk", hp)
+        self.assertIn("[AMBIGUITY]", hp)
+        self.assertIn("腦補", hp)
+
+        self.assertIn("合併閘風險", ap)
+        self.assertIn("對照目標架構", ap)
+        self.assertIn("[AMBIGUITY]", ap)
+        self.assertIn("腦補", ap)
+
+        hp_empty = ai_explain.hydrogen_prompt(resolved, cs, review_brief="")
+        ap_empty = ai_explain.argon_prompt(resolved, cs, ai_explain.DECISION_LONG, review_brief="")
+        self.assertNotIn(brief_header, hp_empty)
+        self.assertNotIn(brief_header, ap_empty)
+
 
 class LineACiFailureWebhookTests(unittest.TestCase):
     def _event(self, conclusion: str = "failure") -> dict[str, Any]:
