@@ -11,12 +11,16 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
-# Exact repo-root files. Other *.tf, server/, workflows, and ci/ are not hits.
+# Exact repo-root files and critical deploy workflow.
+# Other *.tf (including cloud_run.tf), server/, ci/, and other workflows
+# (such as .github/workflows/ci.yml) are not hits.
 HIT_FILES = frozenset(
     {
         "ingestion.tf",
         "secret_backup.tf",
         "artifact_registry.tf",
+        "firestore.rules",
+        ".github/workflows/apply.yml",
     }
 )
 HIT_DIR = "jobs/secret_backup"
@@ -278,8 +282,45 @@ def _self_test() -> int:
         [Change("deleted", "jobs/secret_backup/backup.py")],
         "jobs/secret_backup/backup.py",
     )
+    expect_hit(
+        "firestore.rules",
+        [Change("modified", "firestore.rules")],
+        "firestore.rules",
+    )
+    expect_hit(
+        "deleted firestore.rules",
+        [Change("deleted", "firestore.rules")],
+        "firestore.rules",
+    )
+    expect_hit(
+        "rename keeps old firestore.rules",
+        [Change("renamed", "docs/rules.md", "firestore.rules")],
+        "firestore.rules",
+    )
+    expect_hit(
+        ".github/workflows/apply.yml",
+        [Change("modified", ".github/workflows/apply.yml")],
+        ".github/workflows/apply.yml",
+    )
+    expect_hit(
+        "deleted .github/workflows/apply.yml",
+        [Change("deleted", ".github/workflows/apply.yml")],
+        ".github/workflows/apply.yml",
+    )
+    expect_hit(
+        "rename keeps old .github/workflows/apply.yml",
+        [Change("renamed", ".github/workflows/old.yml", ".github/workflows/apply.yml")],
+        ".github/workflows/apply.yml",
+    )
     expect_miss("variables.tf is excluded", [Change("modified", "variables.tf")])
     expect_miss("cloud_run.tf is excluded", [Change("modified", "cloud_run.tf")])
+    expect_miss(
+        "other workflows miss",
+        [
+            Change("modified", ".github/workflows/ci.yml"),
+            Change("modified", ".github/workflows/ai-explain.yml"),
+        ],
+    )
     expect_miss(
         "ci/terraform-ci.tfvars is excluded",
         [Change("modified", "ci/terraform-ci.tfvars")],
@@ -310,6 +351,7 @@ def _self_test() -> int:
             Change("modified", "firestore.tf"),
             Change("added", "jobs/secret_backup_notes.txt"),
             Change("added", "foo/ingestion.tf"),
+            Change("added", "foo/firestore.rules"),
         ],
     )
     expect_hit(
