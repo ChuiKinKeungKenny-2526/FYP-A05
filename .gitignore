@@ -45,6 +45,7 @@ Thumbs.db
 # 環境與密鑰
 .env
 .env.*
+!.env.example
 
 # AI 協作：每回合臨時檔（其餘 .ai/ 檔案照常入庫）
 .ai/TASK.md

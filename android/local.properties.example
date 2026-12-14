@@ -1,0 +1,27 @@
+# 本機 Android / Flutter 建置與 API Key 範本檔
+# 請先複製為 `android/local.properties`（已被 .gitignore 忽略），再填入你嘅本機路徑同自己條 Key。
+# 嚴禁 commit 真嘅 `android/local.properties`，亦切勿將任何真 URL、API Key 或密鑰貼到公開對話或 PR。
+# 讀取優先次序（見 android/app/build.gradle.kts 嘅 hkpSetting()）：Gradle -P > android/local.properties > 環境變數。
+
+# --- SDK 與 Flutter 路徑／建置參數 ---
+# Windows 路徑範例（注意反斜線需雙寫或改用正斜線）：<ANDROID_SDK_DIR> / <FLUTTER_SDK_DIR>
+sdk.dir=
+flutter.sdk=
+flutter.buildMode=
+flutter.versionName=
+flutter.versionCode=
+
+# --- API 與 Google Maps ---
+# 後端 API 根網址（唔好加尾隨斜線；留空代表離線／預設不連線）同 X-API-Key
+HKP_API_BASE_URL=
+HKP_API_KEY=
+MAPS_API_KEY=
+
+# --- 除錯模式開關（只影響 debug；設為 true 啟用，留空或唔設代表 false）---
+HKP_USE_REAL_API=
+HKP_USE_REAL_NAVIGATION=
+HKP_USE_SIM_LOCATION=
+
+# --- 可選：驗收並行安裝身份（只限 debug；格式須符合 [a-z][a-z0-9]{0,15}）---
+HKP_ACCEPTANCE_TAG=
+HKP_ACCEPTANCE_LABEL=
