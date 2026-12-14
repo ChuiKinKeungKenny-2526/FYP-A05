@@ -4,6 +4,11 @@
 >
 > 下面幾處舊講法已被取代。行程狀態現況喺 Dart `TripRuntime`（`lib/app/trip_runtime.dart`、`lib/core/trip/`），唔係 `FloatingBubbleService.kt` 做行程宿主。CRITICAL NEVER 第 7 條「NEVER 喺 Flutter 放行車邏輯」已被 Dart `TripRuntime` 現況取代。新手教學現況係四頁（[`docs/USER_FUNCTIONS.md`](docs/USER_FUNCTIONS.md)：點樣用、數據同導航、權限、到步）。CRITICAL NEVER 第 10 條禁止離線補發佇列，係現行做法。目標設計 [`docs/TARGET_ARCHITECTURE.md`](docs/TARGET_ARCHITECTURE.md) 寫斷網時本機暫存行程事件同報告、有網絡再補傳。實作目標設計前仍跟現行做法。
 
+> **開 PR 拆單紀律（所有組員嘅編程 AI 必讀）。**
+> - 開 PR 前先用 `git diff --name-only origin/main` 檢查改動檔案清單。
+> - 如改動同時包含普通功能／測試／文件，以及高風險檔（`ci/high_risk_paths.py` 嘅 6 條硬路徑、正式雲端部署／密鑰、破壞現行公開 API 或已拍板架構），**必須主動幫組員拆成兩張 PR**：「安全功能 PR」（三綠可快速合併）同「高風險細 PR」（集中交指定確認人審核）。
+> - 切勿將普通功能同高風險改動一口氣塞入同一張 PR，亦唔好喺 PR 混入無關嘅大重構。
+
 > **現況（2026-11-09）以本段為準。** 行程唯一真實狀態喺 Dart `TripRuntime`（`lib/app/trip_runtime.dart`、`lib/core/trip/`）。Kotlin `TripStateMachine` 同 overlay channel 仲留喺度，但 `getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。下面 v2.9.1 段落保留；同現況衝突時以本段、`README.md`、`docs/USER_FUNCTIONS.md` 為準。`docs/HANDOFF_SHORT.md`、`docs/CODE_MAP.md`、`docs/REAL_MODE_HANDOFF.md` 只作歷史參考，唔再列入 AI 預設讀檔。
 >
 > 香港「**泊車副駕**」— 客戶端代理記憶。下面「行程期間全部車內邏輯於原生 Kotlin 執行」係 v2.9.1 原文，唔再係現況。  

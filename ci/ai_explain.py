@@ -72,7 +72,7 @@ HEADINGS = {
 LONG_CLEAR_LINE = "需要長評（唔擋合併）"
 NOT_REVIEWED = "未審查，因為 high-risk 未通過"
 MAXIMUM_RISK_LINE = "呢張原 pull request 唔可以合併。確認人會合併一個新版本。"
-REVIEW_UNAVAILABLE = "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
+REVIEW_UNAVAILABLE = "AI 審查服務暫時繁忙或故障（未必係你嘅程式碼問題）。請等 1–2 分鐘後喺 GitHub Actions 撳「Re-run failed jobs」（或 Close 再 Reopen PR）自助重跑；只有連試兩次仍失敗而且急住合併，先搵指定確認人。"
 BOT_LOGINS = frozenset({"github-actions[bot]", "github-actions"})
 STATE_VERSION = 1
 SHORT_LIMIT = 40
@@ -788,11 +788,26 @@ def argon_prompt(
     review_brief: str | None = None,
 ) -> str:
     heading = HEADINGS[decision]
+    no_merge_line = "" if decision == DECISION_LONG else "唔好叫人而家撳合併掣。"
     extra = ""
     if decision == DECISION_MAXIMUM:
         extra = "留言必須包含呢句，一個字都唔好改：「" + MAXIMUM_RISK_LINE + "」\n"
+    elif decision == DECISION_ORDINARY:
+        extra = (
+            "長評最尾必須附上一節「拆 PR 建議（可直接貼畀你嘅編程 AI）」：\n"
+            "- 分清「可先獨立合併嘅安全檔案」同「觸及紅線須拆出搵確認人嘅檔案」。\n"
+            "- 提供一段 3–4 行可直接複製貼畀編程 AI（如 Cursor／Antigravity）幫手拆開分支嘅指令。\n"
+            "- 若整張 PR 全部都係高風險檔，則註明無法拆開，直接搵指定確認人。\n"
+        )
+    elif decision == DECISION_LONG:
+        extra = (
+            "長評最尾必須清楚加上以下提示：\n"
+            "「此檢查為綠燈（唔擋合併）。如已細閱上述影響面並確認可控，請喺 PR 留言確認自負責任後直接合併，唔使另搵確認人。」\n"
+        )
     return (
-        "你係產品倉 pull request 嘅長評。用繁體中文。唔好輸出 JSON。唔好話風險較低。唔好叫人而家撳合併掣。\n"
+        "你係產品倉 pull request 嘅長評。用繁體中文。唔好輸出 JSON。唔好話風險較低。"
+        + no_merge_line
+        + "\n"
         "今次決定係 "
         + decision
         + "（"
@@ -3905,7 +3920,11 @@ def _self_test() -> int:
     check(
         "public model-call failure sentence is the retry line",
         public_sentence
-        == "AI 審查而家有問題。你可以先等幾分鐘再嘗試；如果好急，就搵指定確認人。"
+        == (
+            "AI 審查服務暫時繁忙或故障（未必係你嘅程式碼問題）。"
+            "請等 1–2 分鐘後喺 GitHub Actions 撳「Re-run failed jobs」（或 Close 再 Reopen PR）自助重跑；"
+            "只有連試兩次仍失敗而且急住合併，先搵指定確認人。"
+        )
         and public_sentence == REVIEW_UNAVAILABLE
         and "\u6435" in public_sentence
         and "\u6436" not in public_sentence
@@ -5326,6 +5345,23 @@ def _self_test() -> int:
         and "合併閘風險" in ap_brief
         and "對照目標架構" in ap_brief
         and "[AMBIGUITY]" in ap_brief,
+    )
+
+    ap_ordinary = argon_prompt(brief_resolved, brief_cs, DECISION_ORDINARY)
+    ap_maximum = argon_prompt(brief_resolved, brief_cs, DECISION_MAXIMUM)
+    check(
+        "argon_prompt enforces split guide on ordinary_high_risk and self-merge notice on needs_long_review",
+        "拆 PR 建議（可直接貼畀你嘅編程 AI）" in ap_ordinary
+        and "可先獨立合併嘅安全檔案" in ap_ordinary
+        and "觸及紅線須拆出搵確認人嘅檔案" in ap_ordinary
+        and "無法拆開" in ap_ordinary
+        and "唔好叫人而家撳合併掣" in ap_ordinary
+        and "此檢查為綠燈（唔擋合併）。如已細閱上述影響面並確認可控，請喺 PR 留言確認自負責任後直接合併，唔使另搵確認人。"
+        in ap_brief
+        and "拆 PR 建議" not in ap_brief
+        and "唔好叫人而家撳合併掣" not in ap_brief
+        and MAXIMUM_RISK_LINE in ap_maximum
+        and "唔好叫人而家撳合併掣" in ap_maximum,
     )
 
     if failed:
