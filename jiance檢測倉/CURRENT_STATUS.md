@@ -10,6 +10,8 @@ Discord 現行用法係 `#計劃討論`、`#檢查通知`、`#待確認通知`�
 
 產品目標設計對照已經喺 main：[產品倉 `docs/TARGET_ARCHITECTURE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/TARGET_ARCHITECTURE.md)、[產品倉 `docs/TARGET_VS_CURRENT.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/TARGET_VS_CURRENT.md)、[產品倉 `docs/TARGET_ARCHITECTURE_COMPONENTS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/TARGET_ARCHITECTURE_COMPONENTS.md)。呢三份只作目標設計對照，唔係現行已部署現況，亦唔係官方記憶。對照表語音行已寫本程熱詞：規格第 5 節寫咗本程、本機離線熱詞嘅大概做法，關鍵字偵測模型未揀；Release 仍然一次過聽。
 
+**近期 `main` 同步摘要（截至 `v2026.12-workflow-ready`，PR #129–#134）：** CI 補洞（`memory`、`discuss-bot`、`ci/test_line_a.py`）、`high-risk` 6 條硬路徑（新增 `firestore.rules`、`.github/workflows/apply.yml`）、[`AI_REVIEW_BRIEF.md`](AI_REVIEW_BRIEF.md)、`ai-explain` 讀取摘要＋拆 PR 建議＋自助重跑、本機 Key 範本（`android/local.properties.example`／`.env.example`），以及 `docs/TARGET_ARCHITECTURE.md` 4 項產品細則（`w_dist` 直線距離、全 `<= 0` 直接補位、現場即泊 1.5 km＋兩段式交換、去緊人數固定 30 分鐘到期）已全部合入 `main`。
+
 ## 編號同欄位
 
 編號全倉唯一，前綴代表分類：
