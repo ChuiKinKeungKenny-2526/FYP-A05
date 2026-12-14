@@ -575,6 +575,43 @@ class LineAAiExplainTests(unittest.TestCase):
         self.assertNotIn(brief_header, hp_empty)
         self.assertNotIn(brief_header, ap_empty)
 
+    def test_review_unavailable_includes_self_service_retry_guidance(self) -> None:
+        msg = ai_explain.REVIEW_UNAVAILABLE
+        self.assertIn("暫時繁忙或故障", msg)
+        self.assertIn("Re-run failed jobs", msg)
+        self.assertIn("Close 再 Reopen PR", msg)
+        self.assertIn("連試兩次", msg)
+        self.assertIn("指定確認人", msg)
+
+    def test_argon_prompt_ordinary_split_guide_and_long_review_self_merge_guidance(self) -> None:
+        resolved = ai_explain.Resolved(42, "a" * 40, "b" * 40, "Mixed change", "Desc")
+        cs = ai_explain.ChangeSet(
+            "c" * 40,
+            [Change("modified", "lib/app.dart"), Change("modified", "firestore.rules")],
+            ["firestore.rules"],
+            "diff",
+        )
+
+        ap_ord = ai_explain.argon_prompt(resolved, cs, ai_explain.DECISION_ORDINARY)
+        self.assertIn("拆 PR 建議（可直接貼畀你嘅編程 AI）", ap_ord)
+        self.assertIn("可先獨立合併嘅安全檔案", ap_ord)
+        self.assertIn("觸及紅線須拆出搵確認人嘅檔案", ap_ord)
+        self.assertIn("Cursor／Antigravity", ap_ord)
+        self.assertIn("無法拆開", ap_ord)
+        self.assertIn("唔好叫人而家撳合併掣", ap_ord)
+
+        ap_long = ai_explain.argon_prompt(resolved, cs, ai_explain.DECISION_LONG)
+        self.assertIn(
+            "此檢查為綠燈（唔擋合併）。如已細閱上述影響面並確認可控，請喺 PR 留言確認自負責任後直接合併，唔使另搵確認人。",
+            ap_long,
+        )
+        self.assertNotIn("拆 PR 建議", ap_long)
+        self.assertNotIn("唔好叫人而家撳合併掣", ap_long)
+
+        ap_max = ai_explain.argon_prompt(resolved, cs, ai_explain.DECISION_MAXIMUM)
+        self.assertIn(ai_explain.MAXIMUM_RISK_LINE, ap_max)
+        self.assertIn("唔好叫人而家撳合併掣", ap_max)
+
 
 class LineACiFailureWebhookTests(unittest.TestCase):
     def _event(self, conclusion: str = "failure") -> dict[str, Any]:
