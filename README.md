@@ -20,7 +20,7 @@ cloud infrastructure plus FastAPI backend.
 
 ## 開 App
 
-需要 Flutter、Android SDK、Java 17。路徑同開關放喺 `android/local.properties`（gitignore），經 `android/app/build.gradle.kts` 嘅 `hkpSetting()` 讀取：Gradle `-P`，然後 `local.properties`，然後環境變數。下面只係欄位名，唔好寫真值。
+需要 Flutter、Android SDK、Java 17。路徑同開關放喺 `android/local.properties`（gitignore），經 `android/app/build.gradle.kts` 嘅 `hkpSetting()` 讀取：Gradle `-P`，然後 `local.properties`，然後環境變數。首次設定可複製 `android/local.properties.example` 為 `android/local.properties` 再填入本機路徑同自己嘅 API Key（真檔已被 `.gitignore` 忽略，唔會上 Git）。下面只係欄位名，唔好寫真值。
 
 - SDK：`sdk.dir`、`flutter.sdk`、`flutter.buildMode`、`flutter.versionName`、`flutter.versionCode`
 - API／地圖：`HKP_API_BASE_URL`、`HKP_API_KEY`、`MAPS_API_KEY`
