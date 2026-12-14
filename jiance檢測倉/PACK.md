@@ -2,7 +2,7 @@
 
 ```pack-meta
 pack_version: PACK-v1.5
-issued_on: "2026-12-14"
+issued_on: "2026-12-15"
 required_files:
   - README.md
   - PACK.md
@@ -18,7 +18,7 @@ required_files:
   - CODEOWNERS
 ```
 
-**現行版本：PACK-v1.5**（2026-12-14）— 精煉包唔係最新就先更新再判斷。
+**現行版本：PACK-v1.5**（2026-12-15）— 精煉包唔係最新就先更新再判斷。
 
 - **官方記憶唯一 Git 來源**：`jiance檢測倉/`（[目錄](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉)），見 DEC-001。
 - **產品倉**：https://github.com/ChuiKinKeungKenny-2526/FYP-A05 （對齊產品 `main` 基準點 `043a242cae7d5b9042d32e09e16949959e2e71d8`，PR #48；即時 revision、digest、流量百分比唔寫喺呢度）。
@@ -44,7 +44,7 @@ required_files:
 
 ## 硬規則
 
-1. **高風險清單**（未確認前唔入產品倉 `main`；改動細唔等於低風險）：資料攝取／排程；密鑰；Artifact Registry `hkparking`；正式 Cloud Run 映像、流量或修訂；會破壞 API 或已拍板架構嘅改動；密鑰抹除類（表面睇落得，實非同一單）。
+1. **高風險清單**（未確認前唔入產品倉 `main`；改動細唔等於低風險）：資料攝取／排程；密鑰；Artifact Registry `hkparking`；正式 Cloud Run 映像、流量或修訂；`firestore.rules` 與官方部署流程 `.github/workflows/apply.yml`（對應 `ci/high_risk_paths.py` 6 條硬路徑：`ingestion.tf`、`secret_backup.tf`、`artifact_registry.tf`、`jobs/secret_backup/*`、`firestore.rules`、`.github/workflows/apply.yml`）；會破壞 API 或已拍板架構嘅改動；密鑰抹除類（表面睇落得，實非同一單）。
 2. **官方記憶以 Git 為準**：未確認建議、Discord 傾偈、暫行指引都唔係官方記憶，舊傾偈唔可蓋過 Git（DEC-001）。
 3. **Reaction 永遠唔算確認**：Emoji、讚好、一句「OK」唔觸發寫入；只有允許名單上嘅確認動作先寫得入已拍板。
 4. **Proposed ≠ 已拍板**：建議、可行性、同學編程 AI 計劃、尚未確認嘅暫行指引，一律唔算已拍板。

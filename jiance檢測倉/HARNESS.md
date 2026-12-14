@@ -70,13 +70,18 @@
 
 然後先至可以合併。
 
-- **需要長評同普通短評：** `ai-explain` 檢查成功。「需要長評」嘅第一行同檢查摘要寫「需要長評（唔擋合併）」。模型或整體失敗會自動再試一次。
-- **普通高風險：** `ai-explain` 檢查失敗，要經確認人。同學把確認人指向該張 pull request。該張 pull request 就係紀錄。若阻擋代表官方規則要改，通知確認人更新官方記憶。
+- **需要長評同普通短評：** `ai-explain` 檢查成功。「需要長評」（`needs_long_review`）嘅第一行同檢查摘要寫「需要長評（唔擋合併）」，長評最尾會附「綠燈自決確認提示」（提醒作者細閱影響面並確認可控後，喺 PR 留言確認自負責任即可直接合併，唔使另搵確認人）。模型或整體失敗會自動再試一次；若遇 429 或服務故障，會提示等 1–2 分鐘後自助 `Re-run failed jobs`（或 Close 再 Reopen PR），只有連試兩次仍失敗兼急合先搵指定確認人。
+- **普通高風險：** `ai-explain` 檢查失敗，要經確認人。`ordinary_high_risk` 長評最尾會附「拆 PR 建議（可直接貼畀編程 AI）」，區分可先獨立合併嘅安全檔案同須拆出交確認人嘅高風險檔（若整張 PR 全屬高風險檔則註明無法拆開）。同學把確認人指向該張 pull request。該張 pull request 就係紀錄。若阻擋代表官方規則要改，通知確認人更新官方記憶。
 - **最高風險：** `ai-explain` 檢查失敗。同學把確認人指向該張 pull request。該張 pull request 就係紀錄。封閉名單仍然空。
 - **淨係改 UI、唔涉及雲端改動：** 合併後唔使另外 official apply。
 - **合併產品 `main` 唔等於**更新官方記憶，亦唔等於已經上雲。
 
 **合併掣現況（2026-12-08）：** 產品倉 `main` 而家強制 `ci`、`high-risk` 同 `ai-explain` 呢三個 required status check。「CI + 高風險檢查 + AI 解釋」已經接到合併掣。`ai-explain` 要有 AI 留言先至可以合併。合併掣失敗即關閉（Fail-Closed）。
+
+**CI 與 `ai-explain` 運作細節同步（PR #129–#134）：**
+- `ci` 聚合閘現已自動覆蓋 `memory`（`python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉`）、`discuss-bot` 單元測試（`discord-discuss-bot/tests`），並於 `terraform` 檢查內加跑 `ci/test_line_a.py`。
+- `high-risk`（`ci/high_risk_paths.py`）現為 **6 條硬路徑**：`ingestion.tf`、`secret_backup.tf`、`artifact_registry.tf`、`jobs/secret_backup/*`，新增 `firestore.rules`、`.github/workflows/apply.yml`。
+- `ai-explain`（`ci/ai_explain.py`）現會讀取 `main` 嘅 [`AI_REVIEW_BRIEF.md`](AI_REVIEW_BRIEF.md)：容許喺唔破壞現行 `main` 公開 API 與正式基建前提下向目標架構漸進新增（綠燈：`allow`／`needs_long_review`）；灰色地帶標 `[AMBIGUITY]` 防腦補；`needs_long_review` 長評尾附「綠燈自決確認提示」；`ordinary_high_risk` 長評尾附「拆 PR 建議（可直接貼畀編程 AI）」；429／故障時提示等 1–2 分鐘自助 `Re-run failed jobs`（或 Close 再 Reopen PR），連試兩次仍失敗兼急合先搵指定確認人。
 
 ### 3B. 真正產品 PR 用 GitHub 留言（已經上線）
 
@@ -138,6 +143,7 @@
 - Secret Manager 外殼或版本、密鑰 reload 標記、任何密鑰檔
 - Artifact Registry `hkparking` 或正式服務映像釘值
 - 正式 Cloud Run 服務映像、流量、修訂
+- `firestore.rules` 與官方部署流程 `.github/workflows/apply.yml`（連同 `ingestion.tf`、`secret_backup.tf`、`artifact_registry.tf`、`jobs/secret_backup/*`，構成 `ci/high_risk_paths.py` 現行 6 條硬路徑）
 - 公開 API 契約、會破壞已拍板架構嘅改動
 - 密鑰抹除類，或同 [`EDGE_CASES.md`](EDGE_CASES.md) 對唔清嘅相似事件
 - Terraform 計劃會銷毀／重建上述資源，或漏咗 `ingestion_enabled = true` 而提出拆掉擷取
@@ -154,11 +160,11 @@
 
 `require_code_owner_reviews` 保持 false：而家只有一位指定確認人，官方記憶 PR 由確認人自己開出；GitHub 唔准作者批准自己嘅 PR。「合 PR #N」仍然只可以由指定確認人使用。
 
-`PACK.md` 硬規則受保護，仍然唔可以由機械人寫。精煉包日期戳窄路見第 2 節，唔解除 `PACK.md` 嘅 CODEOWNERS 保護。格式檢查仍然本地跑，唔係第四個必需要求狀態檢查。產品倉 `main` 要追上最新先可以合併，見第 9 節。
+`PACK.md` 硬規則受保護，仍然唔可以由機械人寫。精煉包日期戳窄路見第 2 節，唔解除 `PACK.md` 嘅 CODEOWNERS 保護。格式檢查除本地先跑外，現已納入 `ci` 嘅 `memory` 子工作自動執行，唔另外增設第四個必需要求狀態檢查。產品倉 `main` 要追上最新先可以合併，見第 9 節。
 
 ## 8. 格式檢查（而家就可以跑）
 
-格式檢查仍然本地跑，唔係產品倉必需要求狀態檢查。喺產品倉根目錄跑：
+格式檢查除本地先跑外，改動 `jiance檢測倉/` 時亦已納入產品倉 `ci` 嘅 `memory` 子工作自動執行（唔另設第四個必需要求狀態檢查）。喺產品倉根目錄跑：
 
 ```sh
 python3 jiance檢測倉/scripts/check_memory_schema.py --root jiance檢測倉
