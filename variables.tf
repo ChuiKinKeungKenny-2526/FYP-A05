@@ -17,8 +17,8 @@ variable "backend_image" {
 
 variable "backend_image_digest" {
   type        = string
-  description = "Official pin for hkparking/server in Artifact Registry (tag dest-ea9a7d6, built from main ea9a7d6). Already in the registry. Live Cloud Run is unchanged until a later official apply."
-  default     = "sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7"
+  description = "Official pin for hkparking/server in Artifact Registry (tag deploy/20261215-1431-3b496c0 / sha-3b496c0, built from main 3b496c0). Already in the registry. Live Cloud Run is unchanged until a later official apply."
+  default     = "sha256:6979c9b88ee146d0af424cebc9fb41cbe87648d5ad859b230ba50f2b541c6fe1"
 }
 
 variable "backend_max_concurrency" {
@@ -125,7 +125,7 @@ variable "firestore_enable_ttl" {
 variable "backend_traffic_revision" {
   type        = string
   description = "Git pin for the revision that receives 100% of traffic and the cand tag. A pin-only official apply cuts live traffic after the new revision is Ready, then a recording pull request updates this default. Reading this default is not a live Cloud Run probe."
-  default     = "backend-ai-service-00009-tfb"
+  default     = "backend-ai-service-00013-wuz"
 }
 
 variable "backend_traffic_tag" {
