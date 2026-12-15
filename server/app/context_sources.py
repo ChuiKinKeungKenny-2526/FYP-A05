@@ -52,7 +52,7 @@ HKO_WARNSUM_URL = os.environ.get(
 )
 TD_SPECIAL_TRAFFIC_URL = os.environ.get(
     "TD_SPECIAL_TRAFFIC_URL",
-    "https://resource.data.one.gov.hk/td/tc/special_news/trafficnews.xml",
+    "https://www.td.gov.hk/tc/special_news/trafficnews.xml",
 )
 EPD_EV_CHARGERS_URL = os.environ.get(
     "EPD_EV_CHARGERS_URL",
@@ -60,7 +60,7 @@ EPD_EV_CHARGERS_URL = os.environ.get(
 )
 
 HK_HOLIDAYS_TTL_SECONDS = 86400
-HKO_WEATHER_TTL_SECONDS = 900
+HKO_WEATHER_TTL_SECONDS = 4500
 TD_SPECIAL_TRAFFIC_TTL_SECONDS = 900
 EPD_EV_CHARGERS_TTL_SECONDS = 7 * 86400
 
