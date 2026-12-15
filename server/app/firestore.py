@@ -7,6 +7,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from .config import Settings
+from .context_tags import MAX_TRIP_REPORT_ISSUE_TAGS, IssueTagCode
 from .firestore_errors import LockFullError
 from . import lock_policy
 from .lock_policy import LockConflictError, SessionMissingError
@@ -441,7 +442,7 @@ class FirestoreRepository:
         if not isinstance(feedback, dict):
             raise ValueError("feedback must be a dictionary")
         normalized = dict(feedback)
-        allowed_keys = {"rating_tag", "perk_status_tag", "perk_notes"}
+        allowed_keys = {"rating_tag", "perk_status_tag", "perk_notes", "issue_tags"}
         unexpected_keys = set(normalized) - allowed_keys
         if unexpected_keys:
             raise ValueError(f"feedback contains unsupported keys: {sorted(unexpected_keys)}")
@@ -455,6 +456,31 @@ class FirestoreRepository:
         perk_notes = normalized["perk_notes"]
         if not isinstance(perk_notes, str) or len(perk_notes) > 140:
             raise ValueError("feedback.perk_notes must be a string with at most 140 characters")
+        if "issue_tags" not in normalized:
+            normalized["issue_tags"] = []
+        else:
+            raw_issue_tags = normalized["issue_tags"]
+            if not isinstance(raw_issue_tags, list):
+                raise ValueError("feedback.issue_tags must be a list")
+            if len(raw_issue_tags) > MAX_TRIP_REPORT_ISSUE_TAGS:
+                raise ValueError(
+                    f"feedback.issue_tags must contain at most {MAX_TRIP_REPORT_ISSUE_TAGS} items"
+                )
+            deduped_tags: list[str] = []
+            seen_tags: set[str] = set()
+            for item in raw_issue_tags:
+                if not isinstance(item, str):
+                    raise ValueError("feedback.issue_tags items must be strings")
+                try:
+                    code = IssueTagCode(item)
+                except ValueError as error:
+                    raise ValueError(
+                        f"feedback.issue_tags contains unsupported code: {item!r}"
+                    ) from error
+                if code.value not in seen_tags:
+                    seen_tags.add(code.value)
+                    deduped_tags.append(code.value)
+            normalized["issue_tags"] = deduped_tags
         await (
             self._client.collection("active_sessions")
             .document(session_id)
