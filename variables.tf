@@ -137,6 +137,6 @@ variable "backend_traffic_tag" {
 variable "context_jobs_image" {
   type        = string
   description = "Digest-pinned server/ image URI for J1 occupancy history capture and context polling Cloud Run jobs."
-  default     = "asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server@sha256:de00851ea545b97e072f9b3fd2c2190ff396a80c1e21724f88a8c96a49073994"
+  default     = "asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server@sha256:82c4ea89ab63ccdcf0979e3a317cf980a0c648fbf94bd092d4c52d51a4244b93"
   nullable    = false
 }
