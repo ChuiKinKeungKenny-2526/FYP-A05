@@ -157,6 +157,39 @@ TD_SPECIAL_TRAFFIC_XML_FIXTURE = """<?xml version="1.0" encoding="utf-8"?>
 </body>
 """.encode("utf-8")
 
+TD_SPECIAL_TRAFFIC_V2_XML_FIXTURE = """<?xml version="1.0" encoding="utf-8"?>
+<list>
+  <message>
+    <ID>425600</ID>
+    <INCIDENT_NUMBER>INC-20261215-001</INCIDENT_NUMBER>
+    <INCIDENT_HEADING_EN>Traffic Accident on Cross-Harbour Tunnel</INCIDENT_HEADING_EN>
+    <INCIDENT_HEADING_CN>紅磡海底隧道往香港方向交通意外</INCIDENT_HEADING_CN>
+    <INCIDENT_DETAIL_CN>部份行車線現已封閉。</INCIDENT_DETAIL_CN>
+    <CONTENT_EN>Some lanes of Cross-Harbour Tunnel (Hong Kong bound) are closed due to traffic accident.</CONTENT_EN>
+    <CONTENT_CN>因交通意外，紅磡海底隧道往香港方向的部份行車線現已封閉。駕駛人士請考慮改用其他道路。</CONTENT_CN>
+    <ANNOUNCEMENT_DATE>2026-12-15T18:12:00</ANNOUNCEMENT_DATE>
+    <INCIDENT_STATUS_EN>NEW</INCIDENT_STATUS_EN>
+    <INCIDENT_STATUS_CN>最新消息</INCIDENT_STATUS_CN>
+  </message>
+  <message>
+    <ID>425599</ID>
+    <INCIDENT_NUMBER>INC-20261215-000</INCIDENT_NUMBER>
+    <INCIDENT_HEADING_CN>東區走廊慢線重開</INCIDENT_HEADING_CN>
+    <CONTENT_CN>較早前因壞車而封閉的東區走廊往柴灣方向慢線現已重開。</CONTENT_CN>
+    <ANNOUNCEMENT_DATE>2026-12-15T17:40:00</ANNOUNCEMENT_DATE>
+    <INCIDENT_STATUS_EN>CLOSED</INCIDENT_STATUS_EN>
+    <INCIDENT_STATUS_CN>已完結</INCIDENT_STATUS_CN>
+  </message>
+  <message>
+    <ID>425601</ID>
+    <INCIDENT_HEADING_EN>Congestion on Princess Margaret Road</INCIDENT_HEADING_EN>
+    <INCIDENT_DETAIL_EN>Traffic is busy on Princess Margaret Road towards Cross-Harbour Tunnel.</INCIDENT_DETAIL_EN>
+    <ANNOUNCEMENT_DATE>2026-12-15T18:10:00</ANNOUNCEMENT_DATE>
+    <INCIDENT_STATUS_EN>UPDATE</INCIDENT_STATUS_EN>
+  </message>
+</list>
+""".encode("utf-8")
+
 EPD_EV_CHARGERS_FIXTURE = json.dumps(
     {
         "stations": [
@@ -455,6 +488,30 @@ class TdSpecialTrafficTests(unittest.TestCase):
         env = fetch_td_special_traffic(fake_fetch, now=NOW_HKT)
         self.assertEqual(seen_urls, [expected_url])
         self.assertEqual(env.status, ContextSourceStatus.OK)
+
+    def test_parse_td_v2_list_xml_tags(self) -> None:
+        v2_now = datetime(2026, 12, 15, 18, 15, 0, tzinfo=HKT)
+        env = parse_td_special_traffic(TD_SPECIAL_TRAFFIC_V2_XML_FIXTURE, now=v2_now)
+        self.assertEqual(env.source_id, SOURCE_TD_SPECIAL_TRAFFIC)
+        self.assertEqual(env.status, ContextSourceStatus.OK)
+        assert env.payload is not None
+        self.assertEqual(env.payload.incident_count, 2)
+
+        first, second = env.payload.incidents
+        self.assertEqual(first.msg_id, "INC-20261215-001")
+        self.assertEqual(first.headline, "紅磡海底隧道往香港方向交通意外")
+        self.assertIn("駕駛人士請考慮改用其他道路", first.text)
+        self.assertEqual(first.reference_date, datetime(2026, 12, 15, 18, 12, 0, tzinfo=HKT))
+        self.assertEqual(first.status, "NEW")
+
+        self.assertEqual(second.msg_id, "425601")
+        self.assertEqual(second.headline, "Congestion on Princess Margaret Road")
+        self.assertEqual(
+            second.text,
+            "Traffic is busy on Princess Margaret Road towards Cross-Harbour Tunnel.",
+        )
+        self.assertEqual(second.reference_date, datetime(2026, 12, 15, 18, 10, 0, tzinfo=HKT))
+        self.assertEqual(second.status, "UPDATE")
 
 
 class EpdEvChargersTests(unittest.TestCase):
