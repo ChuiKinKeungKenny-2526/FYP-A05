@@ -29,6 +29,14 @@ NOISY_KEYS = {
     "createTime",
     "updateTime",
     "lastModifiedTime",
+    "execution_count",
+    "latest_created_execution",
+    "num_rows",
+    "num_bytes",
+    "num_long_term_bytes",
+    "latest_created_revision",
+    "latest_ready_revision",
+    "traffic_statuses",
 }
 
 
@@ -140,11 +148,108 @@ def _self_test() -> int:
             }
         ]
     }
+    job_update_a = {
+        "resource_changes": [
+            {
+                "address": "google_cloud_run_v2_job.context_worker_poll",
+                "mode": "managed",
+                "type": "google_cloud_run_v2_job",
+                "name": "context_worker_poll",
+                "change": {
+                    "actions": ["update"],
+                    "after": {
+                        "name": "context-worker-poll",
+                        "execution_count": 42,
+                        "latest_created_execution": [
+                            {
+                                "name": "context-worker-poll-abcde",
+                                "create_time": "2026-12-15T09:00:00Z",
+                            }
+                        ],
+                        "template": {
+                            "template": {
+                                "containers": [
+                                    {"image": "asia-east2-docker.pkg.dev/proj/repo/worker:v1"}
+                                ]
+                            }
+                        },
+                    },
+                },
+            }
+        ]
+    }
+    job_update_noisy = {
+        "resource_changes": [
+            {
+                "address": "google_cloud_run_v2_job.context_worker_poll",
+                "mode": "managed",
+                "type": "google_cloud_run_v2_job",
+                "name": "context_worker_poll",
+                "change": {
+                    "actions": ["update"],
+                    "after": {
+                        "name": "context-worker-poll",
+                        "execution_count": 43,
+                        "latest_created_execution": [
+                            {
+                                "name": "context-worker-poll-fghij",
+                                "create_time": "2026-12-15T09:03:00Z",
+                            }
+                        ],
+                        "template": {
+                            "template": {
+                                "containers": [
+                                    {"image": "asia-east2-docker.pkg.dev/proj/repo/worker:v1"}
+                                ]
+                            }
+                        },
+                    },
+                },
+            }
+        ]
+    }
+    job_update_image_changed = {
+        "resource_changes": [
+            {
+                "address": "google_cloud_run_v2_job.context_worker_poll",
+                "mode": "managed",
+                "type": "google_cloud_run_v2_job",
+                "name": "context_worker_poll",
+                "change": {
+                    "actions": ["update"],
+                    "after": {
+                        "name": "context-worker-poll",
+                        "execution_count": 43,
+                        "latest_created_execution": [
+                            {
+                                "name": "context-worker-poll-fghij",
+                                "create_time": "2026-12-15T09:03:00Z",
+                            }
+                        ],
+                        "template": {
+                            "template": {
+                                "containers": [
+                                    {"image": "asia-east2-docker.pkg.dev/proj/repo/worker:v2"}
+                                ]
+                            }
+                        },
+                    },
+                },
+            }
+        ]
+    }
     cases = [
         ("two empty plans", no_change, no_change, False),
         ("same update ignores etag", update, update_noisy, False),
         ("different action fails", update, other_action, True),
         ("errored locked plan fails", no_change, {"errored": True}, True),
+        (
+            "cloud run v2 job ignores execution_count and latest_created_execution",
+            job_update_a,
+            job_update_noisy,
+            False,
+        ),
+        ("cloud run v2 job image change fails", job_update_a, job_update_image_changed, True),
     ]
     failed = 0
     for name, reviewed, locked, expect_fail in cases:
