@@ -136,21 +136,33 @@ class _TodayTripScreenState extends State<TodayTripScreen> {
       backgroundColor: AppColors.surface,
       appBar: AppBar(
         backgroundColor: AppColors.surface,
-        title: const Text('今日行程', style: TextStyle(color: AppColors.textPrimary)),
+        title: const Text('今日行程'),
         iconTheme: const IconThemeData(color: AppColors.textPrimary),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _trips.isEmpty
-              ? const Center(
-                  child: Text(
-                    '今日未有行程',
-                    key: ValueKey('empty_today_trips'),
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 18),
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 76,
+                        height: 76,
+                        decoration: const BoxDecoration(color: AppColors.surfaceContainerHigh, shape: BoxShape.circle),
+                        child: const Icon(Icons.local_parking_rounded, color: AppColors.textTertiary, size: 34),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        '今日未有行程',
+                        key: ValueKey('empty_today_trips'),
+                        style: TextStyle(color: AppColors.textSecondary, fontSize: 17, fontWeight: FontWeight.w600),
+                      ),
+                    ],
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                   itemCount: _trips.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
@@ -163,6 +175,33 @@ class _TodayTripScreenState extends State<TodayTripScreen> {
                     );
                   },
                 ),
+    );
+  }
+}
+
+class _TripStatusPill extends StatelessWidget {
+  const _TripStatusPill({required this.label, this.highlight = false});
+
+  final String label;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+      decoration: BoxDecoration(
+        color: highlight ? AppColors.amberSteady : AppColors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(AppColors.radiusPill),
+        border: highlight ? null : Border.all(color: AppColors.outlineVariant, width: 1),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: highlight ? AppColors.onAmber : AppColors.textSecondary,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     );
   }
 }
@@ -184,37 +223,66 @@ class _TripCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isCandidate = trip.status == 'CANDIDATE';
     final isConfirmed = trip.status == 'CONFIRMED';
+    final pillLabel = isCandidate ? '候選' : (trip.feedbackSubmitted ? '已提交' : '已泊妥');
     return Material(
-      color: AppColors.cardBackgroundSolid,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
+      color: AppColors.surfaceContainer,
+      borderRadius: BorderRadius.circular(AppColors.radiusCard),
+      clipBehavior: Clip.antiAlias,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppColors.radiusCard),
+          border: Border.all(color: AppColors.outlineVariant, width: 1),
+        ),
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: isCandidate
+                      ? Text(
+                          '可能已泊入 ${trip.carparkName}',
+                          key: ValueKey('candidate_${trip.sessionId}'),
+                          style: const TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700, height: 1.3),
+                        )
+                      : Text(
+                          trip.carparkName.isEmpty ? trip.carparkId : trip.carparkName,
+                          style: const TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700, height: 1.3),
+                        ),
+                ),
+                const SizedBox(width: 10),
+                _TripStatusPill(label: pillLabel, highlight: isCandidate),
+              ],
+            ),
+            const SizedBox(height: 12),
             if (isCandidate)
-              Text(
-                '可能已泊入 ${trip.carparkName}',
-                key: ValueKey('candidate_${trip.sessionId}'),
-                style: const TextStyle(color: AppColors.textPrimary, fontSize: 18),
-              )
-            else
-              Text(
-                trip.carparkName.isEmpty ? trip.carparkId : trip.carparkName,
-                style: const TextStyle(color: AppColors.textPrimary, fontSize: 18),
-              ),
-            const SizedBox(height: 8),
-            if (isCandidate)
-              FilledButton(
-                key: ValueKey('confirm_${trip.sessionId}'),
-                onPressed: onConfirm,
-                child: const Text('確認已泊妥'),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  key: ValueKey('confirm_${trip.sessionId}'),
+                  onPressed: onConfirm,
+                  child: const Text('確認已泊妥'),
+                ),
               ),
             if (isConfirmed && !trip.feedbackSubmitted && trip.confirmBlockText != null)
-              Text(
-                trip.confirmBlockText!,
-                key: ValueKey('feedback_blocked_${trip.sessionId}'),
-                style: const TextStyle(color: AppColors.textSecondary),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(Icons.error_outline_rounded, color: AppColors.alertBreathing, size: 18),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      trip.confirmBlockText!,
+                      key: ValueKey('feedback_blocked_${trip.sessionId}'),
+                      style: const TextStyle(color: AppColors.alertBreathing, fontSize: 13.5, height: 1.35),
+                    ),
+                  ),
+                ],
               ),
             if (isConfirmed && !trip.feedbackSubmitted && trip.confirmBlockText == null)
               QuickFeedbackBar(
@@ -226,9 +294,12 @@ class _TripCard extends StatelessWidget {
                 onSubmitted: onFeedbackSubmitted,
               ),
             if (isConfirmed && trip.feedbackSubmitted)
-              const Text(
-                '已提交反饋',
-                style: TextStyle(color: AppColors.textSecondary),
+              const Row(
+                children: [
+                  Icon(Icons.check_circle_rounded, color: AppColors.statusVacancyGreen, size: 18),
+                  SizedBox(width: 8),
+                  Text('已提交反饋', style: TextStyle(color: AppColors.textSecondary, fontSize: 14)),
+                ],
               ),
           ],
         ),

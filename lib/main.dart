@@ -1,8 +1,8 @@
 import 'package:copilot/app/trip_runtime.dart';
-import 'package:copilot/core/constants/app_colors.dart';
 import 'package:copilot/core/platform/overlay_channel.dart';
-import 'package:copilot/features/ignition/ignition_screen.dart';
 import 'package:copilot/features/trip_history/feedback_fixture_app.dart';
+import 'package:copilot/v2/cockpit_screen.dart';
+import 'package:copilot/v2/theme.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -52,34 +52,48 @@ class _CopilotAppState extends State<CopilotApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '泊車副駕',
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: AppColors.surface,
-        colorScheme: const ColorScheme.dark(
-          surface: AppColors.surface,
-          primary: AppColors.amberSteady,
-          onPrimary: AppColors.surface,
-          onSurface: AppColors.textPrimary,
+      title: V2.appTitle,
+      debugShowCheckedModeBanner: false,
+      theme: buildV2Theme(),
+      home: _error == null ? const CockpitScreen() : _AttachErrorScreen(error: _error!, onRetry: _retry),
+    );
+  }
+}
+
+class _AttachErrorScreen extends StatelessWidget {
+  const _AttachErrorScreen({required this.error, required this.onRetry});
+
+  final Object error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: V2.canvas,
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 84,
+                  height: 84,
+                  decoration: const BoxDecoration(color: V2.panel, shape: BoxShape.circle),
+                  child: const Icon(Icons.wifi_off_rounded, color: V2.signal, size: 34),
+                ),
+                const SizedBox(height: 22),
+                const Text('未能連接行程', style: TextStyle(color: V2.text, fontSize: 23, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                Text('$error', textAlign: TextAlign.center, style: const TextStyle(color: V2.textMuted, fontSize: 13, height: 1.45)),
+                const SizedBox(height: 26),
+                FilledButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh_rounded, size: 20), label: const Text('重試')),
+              ],
+            ),
+          ),
         ),
       ),
-      home: _error == null
-          ? const IgnitionScreen()
-          : Scaffold(
-              backgroundColor: AppColors.surface,
-              body: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('未能連接行程', style: TextStyle(color: AppColors.textPrimary, fontSize: 20)),
-                    const SizedBox(height: 12),
-                    Text('$_error', style: TextStyle(color: AppColors.textSecondary)),
-                    const SizedBox(height: 16),
-                    FilledButton(onPressed: _retry, child: const Text('重試')),
-                  ],
-                ),
-              ),
-            ),
     );
   }
 }

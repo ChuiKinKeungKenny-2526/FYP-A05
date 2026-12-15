@@ -249,6 +249,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('呢個 Android 版本唔使'), findsOneWidget, reason: 'sdk30 通知＝notApplicable');
     expect(find.byKey(const Key('perm_action_notifications')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('perm_action_bluetooth')));
+    await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const Key('perm_action_bluetooth')));
       await Future<void>.delayed(const Duration(milliseconds: 30));

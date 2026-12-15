@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_navigation_flutter/google_navigation_flutter.dart';
 
@@ -51,6 +54,17 @@ class NavSdk {
           : NavigationAudioGuidanceType.silent,
     ),
   );
+
+  /// 剩餘時間／距離事件；App 自己畫 ETA overlay，唔用 SDK 底部 footer。
+  StreamSubscription<RemainingTimeOrDistanceChangedEvent> watchRemaining(
+    OnRemainingTimeOrDistanceChangedEventCallback listener,
+  ) {
+    return GoogleMapsNavigator.setOnRemainingTimeOrDistanceChangedListener(
+      listener,
+      remainingTimeThresholdSeconds: 1,
+      remainingDistanceThresholdMeters: 1,
+    );
+  }
 }
 
 /// 地圖 view controller 用到嘅操作（測試可換）。
@@ -76,7 +90,26 @@ class _ControllerOps implements NavViewOps {
     await c.setReportIncidentButtonEnabled(false);
     await c.setRecenterButtonEnabled(true);
     await c.setNavigationHeaderEnabled(true);
-    await c.setNavigationFooterEnabled(true);
+    // 底部 ETA 由 Flutter overlay 自己畫（預計到達 XX:XX）；SDK 原生 footer 收起。
+    await c.setNavigationFooterEnabled(false);
+    // 頂部指示條保留（轉向／距離照顯示），但背景改成透明、字同圖示轉白色，
+    // 令預設嗰條實心黑欄「消失」喺地圖上面。想再淡／深色只改下面兩個常數。
+    await c.setNavigationHeaderStylingOptions(
+      const NavigationHeaderStylingOptions(
+        primaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        secondaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        primaryNightModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        secondaryNightModeBackgroundColor:
+            GoogleNavEngine.headerBackgroundColor,
+        largeManeuverIconColor: Colors.white,
+        smallManeuverIconColor: Colors.white,
+        nextStepTextColor: Colors.white,
+        distanceValueTextColor: Colors.white,
+        distanceUnitsTextColor: Colors.white,
+        instructionsTextColor: Colors.white,
+        guidanceRecommendedLaneColor: Colors.white,
+      ),
+    );
   }
 
   @override
@@ -112,6 +145,10 @@ class GoogleNavEngine extends NavEngine {
 
   static const int navigationNotificationId = 42;
 
+  /// 頂部指示條背景色。`Colors.transparent` = 完全睇唔到條欄（會直接見到地圖）；
+  /// 如果白色字喺淺色地圖上面唔夠清楚，改成 `Color(0x99000000)` 之類嘅半透明黑。
+  static const Color headerBackgroundColor = Color(0x00000000);
+
   final NavSdk _sdk;
   bool _audioWanted = true;
   bool _audioSuspended = false;
@@ -125,9 +162,39 @@ class GoogleNavEngine extends NavEngine {
   bool myLocationOn = false;
   bool navUiOn = false;
   EdgeInsets _mapPadding = EdgeInsets.zero;
+  final ValueNotifier<NavEta?> _eta = ValueNotifier<NavEta?>(null);
+  StreamSubscription<RemainingTimeOrDistanceChangedEvent>? _etaSub;
 
   @override
   String? get lastRouteStatus => _lastRouteStatus;
+
+  @override
+  ValueListenable<NavEta?>? get eta => _eta;
+
+  void _watchRemaining() {
+    if (_etaSub != null) return;
+    try {
+      _etaSub = _sdk.watchRemaining((event) {
+        final seconds = event.remainingTime.isFinite ? event.remainingTime.round() : 0;
+        final meters = event.remainingDistance.isFinite ? event.remainingDistance.round() : 0;
+        if (seconds < 0 || meters < 0) return;
+        _eta.value = NavEta(remainingSeconds: seconds, remainingMeters: meters);
+      });
+    } catch (error) {
+      debugPrint('HKP_NAV eta listener failed: ${sanitizeNavError(error)}');
+    }
+  }
+
+  Future<void> _stopWatchingRemaining() async {
+    final sub = _etaSub;
+    _etaSub = null;
+    _eta.value = null;
+    if (sub != null) {
+      try {
+        await sub.cancel();
+      } catch (_) {}
+    }
+  }
 
   @override
   Widget buildNavView({Key? key}) {
@@ -272,7 +339,19 @@ class GoogleNavEngine extends NavEngine {
       debugPrint('HKP_NAV route status=${status.name} $target');
       if (status != NavigationRouteStatus.statusOk) return false;
       await _sdk.startGuidance();
+      _eta.value = null;
+      _watchRemaining();
+      // r10：view 喺 session 未 ready 前建立（例如首次開 App 先批定位）時，SDK 會將
+      // navigation UI 重設做關，之後淨係開一次都唔夠；每次開 guidance 後再明確開一次，
+      // 確保有藍線／頂部指示。navUiOn 清零等 _applyViewState 真係再 call。
+      navUiOn = false;
       await _applyViewState(_viewGeneration);
+      if (!navUiOn) {
+        // 再試一次（view 可能啱啱 attach 完）：等下一 frame 再開。
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        navUiOn = false;
+        await _applyViewState(_viewGeneration);
+      }
       return true;
     } catch (error) {
       _lastRouteStatus = 'exception';
@@ -329,6 +408,7 @@ class GoogleNavEngine extends NavEngine {
 
   @override
   Future<void> stopGuidance() async {
+    await _stopWatchingRemaining();
     try {
       if (await _sdk.isInitialized()) await _sdk.stopGuidance();
     } catch (error) {

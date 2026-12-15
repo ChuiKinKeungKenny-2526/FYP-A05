@@ -1,4 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+
+/// 導航剩餘時間／距離（SDK 事件）。行程中 ETA overlay 用。
+class NavEta {
+  const NavEta({required this.remainingSeconds, required this.remainingMeters});
+
+  final int remainingSeconds;
+  final int remainingMeters;
+}
 
 abstract class NavEngine {
   Widget buildNavView({Key? key});
@@ -33,4 +42,7 @@ abstract class NavEngine {
 
   /// 最近一次路線結果（只作診斷／顯示；冇就 null）。
   String? get lastRouteStatus => null;
+
+  /// 導航剩餘時間／距離（SDK 回報）；未開導航／未收到事件＝null。冇提供 ETA 嘅引擎回 null。
+  ValueListenable<NavEta?>? get eta => null;
 }

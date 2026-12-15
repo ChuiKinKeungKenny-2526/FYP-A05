@@ -34,7 +34,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.hkparking.copilot"
+        // 泊得住 2.0：獨立 applicationId，可以同 1.x（com.hkparking.copilot）並存。
+        applicationId = "com.hkparking.copilot.v2"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 33
@@ -52,7 +53,7 @@ android {
         buildConfigField("boolean", "HKP_USE_REAL_API", hkpSetting("HKP_USE_REAL_API").equals("true", ignoreCase = true).toString())
         buildConfigField("boolean", "HKP_USE_REAL_NAVIGATION", hkpSetting("HKP_USE_REAL_NAVIGATION").equals("true", ignoreCase = true).toString())
         manifestPlaceholders["MAPS_API_KEY"] = hkpSetting("MAPS_API_KEY")
-        manifestPlaceholders["HKP_APP_LABEL"] = "泊車副駕"
+        manifestPlaceholders["HKP_APP_LABEL"] = "泊得住 2.0"
         // debug 橋模式：true = SimLocationSource；預設 false = 模擬器真 GPS。JVM 單測強制 true。
         buildConfigField("boolean", "HKP_USE_SIM_LOCATION", hkpSetting("HKP_USE_SIM_LOCATION").equals("true", ignoreCase = true).toString())
     }

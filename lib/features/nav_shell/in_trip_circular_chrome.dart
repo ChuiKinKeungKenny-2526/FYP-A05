@@ -1,6 +1,7 @@
 import 'package:copilot/core/constants/app_colors.dart';
 import 'package:flutter/material.dart';
 
+/// 行程中五個圓形 FAB（Google Maps 風格）：52dp 深色圓、白 icon、右上 pill badge。
 class InTripCircularChrome extends StatelessWidget {
   const InTripCircularChrome({
     super.key,
@@ -26,39 +27,39 @@ class InTripCircularChrome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           _CircleButton(
             buttonKey: const Key('chrome_compass'),
             tooltip: '羅盤',
-            icon: Icons.explore,
+            icon: Icons.explore_outlined,
             onTap: onCompass,
           ),
           _CircleButton(
             buttonKey: const Key('chrome_park'),
             tooltip: '搵位',
-            icon: Icons.local_parking,
+            icon: Icons.local_parking_rounded,
             onTap: onPark,
           ),
           _CircleButton(
             buttonKey: const Key('chrome_cards'),
             tooltip: '車場',
-            icon: cardsOpen ? Icons.expand_more : Icons.expand_less,
+            icon: cardsOpen ? Icons.expand_more_rounded : Icons.expand_less_rounded,
             badge: cardCount,
             onTap: onCards,
           ),
           _CircleButton(
             buttonKey: const Key('chrome_mute'),
             tooltip: muted ? '轉彎聲' : '靜音',
-            icon: muted ? Icons.volume_off : Icons.volume_up,
+            icon: muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
             onTap: onMute,
           ),
           _CircleButton(
             buttonKey: const Key('chrome_exit'),
             tooltip: '結束',
-            icon: Icons.close,
+            icon: Icons.close_rounded,
             onTap: onExit,
           ),
         ],
@@ -85,37 +86,42 @@ class _CircleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 48,
-      height: 48,
+      width: 52,
+      height: 52,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
           Material(
-            color: AppColors.cardBackground,
-            shape: const CircleBorder(),
+            color: AppColors.surfaceContainer,
+            elevation: 4,
+            shadowColor: Colors.black,
+            shape: const CircleBorder(side: BorderSide(color: AppColors.outlineVariant, width: 1)),
             child: IconButton(
               key: buttonKey,
               tooltip: tooltip,
               onPressed: onTap,
+              padding: EdgeInsets.zero,
+              iconSize: 24,
               icon: Icon(icon, color: AppColors.textPrimary),
             ),
           ),
           if (badge != null && badge! > 0)
             Positioned(
-              right: -2,
-              top: -2,
+              right: -4,
+              top: -4,
               child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
                     color: AppColors.amberSteady,
-                    shape: BoxShape.circle,
+                    borderRadius: BorderRadius.circular(AppColors.radiusPill),
+                    border: Border.all(color: AppColors.surfaceContainer, width: 2),
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Text(
-                      '$badge',
-                      style: const TextStyle(color: AppColors.surface, fontSize: 10),
-                    ),
+                  child: Text(
+                    '$badge',
+                    style: const TextStyle(color: AppColors.onAmber, fontSize: 11, fontWeight: FontWeight.w800, height: 1.1),
                   ),
                 ),
               ),

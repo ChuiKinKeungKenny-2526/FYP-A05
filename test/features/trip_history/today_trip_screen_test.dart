@@ -117,8 +117,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: TodayTripScreen(store: store, sync: TodayTripSync(store, _RecordingSync(), _Online()))));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('feedback_s1')), findsOneWidget);
-    expect(find.text('GOOD'), findsOneWidget);
-    expect(find.text('NONE'), findsOneWidget);
+    expect(find.text('好'), findsOneWidget);
+    expect(find.text('冇優惠'), findsOneWidget);
     expect(find.text('提交反饋'), findsOneWidget);
   });
 

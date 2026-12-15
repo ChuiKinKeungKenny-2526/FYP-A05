@@ -2,12 +2,7 @@ import 'package:copilot/core/constants/app_colors.dart';
 import 'package:copilot/core/net/recommendation_card.dart';
 import 'package:flutter/material.dart';
 
-const _consentButtonStyle = ButtonStyle(
-  visualDensity: VisualDensity.compact,
-  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-  padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
-);
-
+/// Google Maps place-card 風格：圓角 20 浮卡、pill 掣；第 3 次換場只改原本嗰張卡做「確認／取消」。
 class RecommendCardsStrip extends StatelessWidget {
   const RecommendCardsStrip({
     super.key,
@@ -30,12 +25,12 @@ class RecommendCardsStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     if (cards.isEmpty) return const SizedBox.shrink();
     return SizedBox(
-      height: 200,
+      height: 204,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         scrollDirection: Axis.horizontal,
         itemCount: cards.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
         itemBuilder: (context, index) {
           final card = cards[index];
           final staleMeter = card.type == 'METER' && card.isStale;
@@ -45,84 +40,102 @@ class RecommendCardsStrip extends StatelessWidget {
               : staleKnown
                   ? '最後已知空位 ${card.vacancies}（未更新，唔保證）'
                   : switch (card.availability) {
-            CardAvailability.noAvailability => '暫時冇位（只供參考）',
-            CardAvailability.lastKnownZero => '最後已知冇位（而家未知）',
-            CardAvailability.unconfirmed when card.type != 'METER' =>
-              '空位未確認，唔保證有位',
-            _ =>
-              staleMeter || card.vacancies < 0
-                  ? '咪錶空位未確認，唔保證有位'
-                  : '空位 ${card.vacancies}',
-          };
+                      CardAvailability.noAvailability => '暫時冇位（只供參考）',
+                      CardAvailability.lastKnownZero => '最後已知冇位（而家未知）',
+                      CardAvailability.unconfirmed when card.type != 'METER' => '空位未確認，唔保證有位',
+                      _ =>
+                        staleMeter || card.vacancies < 0 ? '咪錶空位未確認，唔保證有位' : '空位 ${card.vacancies}',
+                    };
           return Material(
             key: Key('recommend_card_$index'),
-            color: AppColors.cardBackgroundSolid,
-            child: SizedBox(
-              width: 240,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      card.name.isEmpty ? card.carparkId : card.name,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 16,
-                      ),
+            color: AppColors.surfaceContainer,
+            elevation: 4,
+            shadowColor: Colors.black,
+            borderRadius: BorderRadius.circular(AppColors.radiusCard),
+            clipBehavior: Clip.antiAlias,
+            child: Container(
+              width: 248,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppColors.radiusCard),
+                border: Border.all(color: AppColors.outlineVariant, width: 1),
+              ),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    card.name.isEmpty ? card.carparkId : card.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(AppColors.radiusPill),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
+                    child: Text(
                       vacancy,
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                    Text(
-                      [
-                        '${card.distanceMeters} m',
-                        if (card.isFallback) '咪錶後備',
-                      ].join('・'),
-                      style: const TextStyle(color: AppColors.textSecondary),
-                    ),
-                    Text(
-                      card.feeSummary,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: AppColors.textSecondary),
+                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w600),
                     ),
-                    if (card.isStale || card.legacyContract)
-                      Text(
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    ['${card.distanceMeters} m', if (card.isFallback) '咪錶後備'].join('・'),
+                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                  ),
+                  Text(
+                    card.feeSummary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                  ),
+                  if (card.isStale || card.legacyContract)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
                         [if (card.isStale) '資料未更新', if (card.legacyContract) '舊版伺服器'].join('・'),
-                        style: const TextStyle(color: AppColors.alertBreathing),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.alertBreathing, fontSize: 12, fontWeight: FontWeight.w600),
                       ),
-                    const Spacer(),
-                    SizedBox(
-                      height: 40,
-                      width: double.infinity,
-                      child: card.carparkId == pendingCarparkId
-                          ? Row(
-                              children: [
-                                Expanded(
-                                  child: FilledButton(
-                                    key: const Key('switch_consent_confirm'),
-                                    style: _consentButtonStyle,
-                                    onPressed: onAcceptPending,
-                                    child: const Text('確認'),
-                                  ),
+                    ),
+                  const Spacer(),
+                  SizedBox(
+                    height: 40,
+                    width: double.infinity,
+                    child: card.carparkId == pendingCarparkId
+                        ? Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton(
+                                  key: const Key('switch_consent_confirm'),
+                                  style: _filledCardButton,
+                                  onPressed: onAcceptPending,
+                                  child: const FittedBox(fit: BoxFit.scaleDown, child: Text('確認')),
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: OutlinedButton(
-                                    key: const Key('switch_consent_cancel'),
-                                    style: _consentButtonStyle,
-                                    onPressed: onRejectPending,
-                                    child: const Text('取消'),
-                                  ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton(
+                                  key: const Key('switch_consent_cancel'),
+                                  style: _outlinedCardButton,
+                                  onPressed: onRejectPending,
+                                  child: const FittedBox(fit: BoxFit.scaleDown, child: Text('取消')),
                                 ),
-                              ],
-                            )
-                          : FilledButton(
-                              key: Key('confirm_card_$index'),
-                              onPressed: card.commitAllowed ? () => onConfirm(index) : null,
+                              ),
+                            ],
+                          )
+                        : FilledButton(
+                            key: Key('confirm_card_$index'),
+                            style: _filledCardButton,
+                            onPressed: card.commitAllowed ? () => onConfirm(index) : null,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
                               child: Text(
                                 card.demonstrationSupply
                                     ? '示範數據，唔可以預留'
@@ -133,9 +146,9 @@ class RecommendCardsStrip extends StatelessWidget {
                                             : '只供參考，唔可以預留',
                               ),
                             ),
-                    ),
-                  ],
-                ),
+                          ),
+                  ),
+                ],
               ),
             ),
           );
@@ -144,3 +157,19 @@ class RecommendCardsStrip extends StatelessWidget {
     );
   }
 }
+
+final ButtonStyle _filledCardButton = FilledButton.styleFrom(
+  minimumSize: const Size(0, 40),
+  padding: const EdgeInsets.symmetric(horizontal: 12),
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  shape: const StadiumBorder(),
+  textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+);
+
+final ButtonStyle _outlinedCardButton = OutlinedButton.styleFrom(
+  minimumSize: const Size(0, 40),
+  padding: const EdgeInsets.symmetric(horizontal: 12),
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  shape: const StadiumBorder(),
+  textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+);
