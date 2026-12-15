@@ -39,14 +39,22 @@
 - `history/` 階梯不變（30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除）。`raw/` 擷取原文嘅 Delete age 90 已於 2026-11-29 19:21（香港時間）由官方 apply [`46256716961`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46256716961)（`main` `03a488a`）套用，覆蓋 `raw/td_carpark/` 同 `raw/td_meters/`。當時已存在嘅 raw 物件全部未滿 90 日，所以第一次 apply 冇即時刪走佢哋。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。
 - 兩條 Secret Manager 密鑰（`hkparking-internal-api-key`、`hkparking-crowd-ip-hash-secret`）嘅備份資源已經套用。每日香港時間 02:00（`hkparking-secret-backup`），桶 `gs://total-velocity-507606-q2-secret-backups`（asia-east2）。第一次成功備份係 2026-11-29 19:07（香港時間），execution `hkparking-secret-backup-hsgtb`；兩條密鑰嘅 disabled version 1 被跳過，唔喺桶入面。物件名、還原、格式規則同已經授予嘅桶層角色見 [`OFFICIAL_HANDOFF.md`](OFFICIAL_HANDOFF.md)。
 - 官方 `main` 嘅經典分支保護同官方 apply 路徑已經生效。`enforce_admins` 係 true。必須狀態檢查係 `ci`（app_id 15368）。2026-12-01 指定確認人目視確認 Settings「Require branches to be up to date before merging」已經開啟。呢句係目視確認，唔係 API 讀到 `strict`；API 仍然核實唔到呢個旗標。`allow_auto_merge` 係 false。呢個勾選只關合併，唔守護 `apply.yml`。必須 1 次批准審查，`dismiss_stale_reviews` 係 true。GitHub Environment `gcp-apply` 嘅 `can_admins_bypass` 係 false，`prevent_self_review` 係 false，現有四位 reviewer 維持不變。Cloud Agent 開出嘅 pull request 會顯示成倉庫擁有者，所以 1 次審查閘門會擋住普通合併；`enforce_admins` 係 true 時，管理員合併亦唔可以繞過。已授權嘅操作路徑係短暫解開：只將 `enforce_admins` 設成 false，由管理員合併一張已經獨立審查、`ci` 綠燈、而且已經點名嘅 pull request，然後即刻再鎖（`enforce_admins` 設返 true）。留言或腳本失效時嘅後備，同密鑰還原，見 [`OFFICIAL_HANDOFF.md`](OFFICIAL_HANDOFF.md)。
+- 2026-12-15 BigQuery 歷史資料集與冷路徑工作已經套用（PR #136–#151）：
+  - BigQuery 資料集 `hkparking_history`（`asia-east2`）及三張按日分區表（`grid_occupancy_history`、`context_history`、`report_tags_history`）已建立，三張表均開啟 `deletion_protection = true`。
+  - Cloud Run Jobs `history-occupancy-capture`（15 條排程均比 `parking-data-ingest` 遲 1 分鐘，確保記低當輪新快照）同 `context-worker-poll`（每 3 分鐘輪詢，寫入 `history/context/`、`state/context_latest.json`、`state/context_polling_state.json`）已上線。
+  - `parking-data-ingest` 已獲專案層 `roles/bigquery.jobUser`（由 Terraform 管理）。
+  - `server/` 已合併 Context Signals（含 HKO 4500s TTL 同運輸署 v2 XML 標籤解析）、3-Tier Semi-Open Tags（`issue_tags` 向下兼容可選欄位）以及 J2／J3 決定性模組（`context_bq.py`、`context_insights.py`）。
 
 ## 未整好，所以最後一步做唔到
 
 - 官方入口冇 Cloud Armor 或同等邊緣限流。客戶端收到 429 時會等候後只重試一次，呢個只係客戶端行為。
 - 行程反饋冇香港時間午夜截止；body 亦冇 `target_carpark_id`。
 - 原文欄位精簡仍待研究。
-- 而家範圍唔包括 history workers、官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
+- 而家範圍仍未包括官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
+- J2 每晚 GCS→BigQuery 自動入庫未加排程。
+- J3（`context_insights.py`）未接上即時搵位路徑。
+- 手機端計分遷移同 Context／標籤 UI 卡片留待基本 Flutter UI 完成後接手。
 
 ## 有咗，但未驗證
 
