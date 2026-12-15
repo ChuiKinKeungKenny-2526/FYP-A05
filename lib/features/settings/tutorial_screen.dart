@@ -32,38 +32,87 @@ class _TutorialScreenState extends State<TutorialScreen> {
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: AppBar(title: Text('新手教學 ${_index + 1}/${tutorialPages.length}')),
-      body: PageView(
-        key: const Key('tutorial_pages'),
-        controller: _pages,
-        onPageChanged: (i) => setState(() => _index = i),
-        children: [
-          for (final page in tutorialPages)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(page.$1, style: TextStyle(color: AppColors.textPrimary, fontSize: 22)),
-                  const SizedBox(height: 16),
-                  Text(page.$2, style: TextStyle(color: AppColors.textSecondary, fontSize: 16)),
-                ],
+      body: SafeArea(
+        bottom: false,
+        child: PageView(
+          key: const Key('tutorial_pages'),
+          controller: _pages,
+          onPageChanged: (i) => setState(() => _index = i),
+          children: [
+            for (var i = 0; i < tutorialPages.length; i++)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(AppColors.radiusPill),
+                        border: Border.all(color: AppColors.outlineVariant, width: 1),
+                      ),
+                      child: Text(
+                        '第 ${i + 1} 步',
+                        style: const TextStyle(color: AppColors.amberSteady, fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      tutorialPages[i].$1,
+                      style: const TextStyle(color: AppColors.textPrimary, fontSize: 26, fontWeight: FontWeight.w700, height: 1.25),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      tutorialPages[i].$2,
+                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 16, height: 1.6),
+                    ),
+                  ],
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: FilledButton(
-            key: const Key('tutorial_next'),
-            onPressed: () {
-              if (last) {
-                Navigator.of(context).pop();
-              } else {
-                _pages.nextPage(duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-              }
-            },
-            child: Text(last ? '完成' : '下一頁'),
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < tutorialPages.length; i++)
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOut,
+                      width: i == _index ? 24 : 8,
+                      height: 8,
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      decoration: BoxDecoration(
+                        color: i == _index ? AppColors.amberSteady : AppColors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: FilledButton(
+                  key: const Key('tutorial_next'),
+                  onPressed: () {
+                    if (last) {
+                      Navigator.of(context).pop();
+                    } else {
+                      _pages.nextPage(duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+                    }
+                  },
+                  child: Text(last ? '完成' : '下一頁'),
+                ),
+              ),
+            ],
           ),
         ),
       ),

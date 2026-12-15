@@ -69,12 +69,10 @@ class _InTripOverlayState extends State<InTripOverlay> {
 
   void _reportBottomObstruction() {
     if (!mounted) return;
-    final box =
-        _bottomStackKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = _bottomStackKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final bottom = box.size.height + MediaQuery.paddingOf(context).bottom;
-    if (_reportedMapBottom != null &&
-        (bottom - _reportedMapBottom!).abs() < 0.5) {
+    if (_reportedMapBottom != null && (bottom - _reportedMapBottom!).abs() < 0.5) {
       return;
     }
     _reportedMapBottom = bottom;
@@ -104,93 +102,44 @@ class _InTripOverlayState extends State<InTripOverlay> {
             ? null
             : '${data.lastOriginLat!.toStringAsFixed(5)}, ${data.lastOriginLng!.toStringAsFixed(5)}';
         final showCards = data.cardsOpen && data.cards.isNotEmpty;
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => _reportBottomObstruction(),
-        );
+        final routeFailed = widget.controller.navTarget?.state == NavTargetState.failed;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _reportBottomObstruction());
         return SafeArea(
           child: Column(
             children: [
-              DestinationInputBar(
-                onSubmit: widget.controller.submitDestinationText,
-              ),
-              if (origin != null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 4,
-                    ),
-                    child: Text(
-                      '起點 $origin',
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                ),
-              if (data.destinationName != null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Text(
-                      '終點 ${data.destinationName}',
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    _statusLine(data),
-                    key: const Key('trip_status_line'),
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ),
+              DestinationInputBar(onSubmit: widget.controller.submitDestinationText),
               Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 2,
-                ),
-                child: Text(
-                  navTargetLine(widget.controller),
-                  key: const Key('nav_target_line'),
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                  ),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: _TripInfoPanel(
+                  origin: origin,
+                  destinationName: data.destinationName,
+                  statusLine: _statusLine(data),
+                  navTargetLine: navTargetLine(widget.controller),
                 ),
               ),
-              if (widget.controller.navTarget?.state == NavTargetState.failed)
+              if (routeFailed)
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                   child: Material(
                     key: const Key('route_failed_banner'),
-                    color: AppColors.cardBackgroundSolid,
+                    color: const Color(0xFF3A2600),
+                    borderRadius: BorderRadius.circular(AppColors.radiusControl),
                     child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Text(
-                        '去「${widget.controller.navTarget!.title}」嘅路線計算失敗'
-                        '${widget.navEngine.lastRouteStatus == null ? '' : '（${widget.navEngine.lastRouteStatus}）'}'
-                        '。請檢查網絡／定位，再撳去或者確認一次。',
-                        style: const TextStyle(
-                          color: AppColors.amberSteady,
-                          fontSize: 13,
-                        ),
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.warning_amber_rounded, color: AppColors.amberSteady, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '去「${widget.controller.navTarget!.title}」嘅路線計算失敗'
+                              '${widget.navEngine.lastRouteStatus == null ? '' : '（${widget.navEngine.lastRouteStatus}）'}'
+                              '。請檢查網絡／定位，再撳去或者確認一次。',
+                              style: const TextStyle(color: AppColors.amberSteady, fontSize: 13, height: 1.35),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -231,10 +180,7 @@ class _InTripOverlayState extends State<InTripOverlay> {
                         unawaited(widget.controller.abortTripByUser());
                       },
                     ),
-                    const SizedBox(
-                      key: Key('nav_sdk_footer_clearance'),
-                      height: AppConfig.inTripNavFooterClearance,
-                    ),
+                    const SizedBox(key: Key('nav_sdk_footer_clearance'), height: AppConfig.inTripNavFooterClearance),
                   ],
                 ),
               ),
@@ -242,6 +188,105 @@ class _InTripOverlayState extends State<InTripOverlay> {
           ),
         );
       },
+    );
+  }
+}
+
+/// 浮喺地圖上面嘅行程資訊卡：起點／終點、狀態 pill、導航目標行。
+class _TripInfoPanel extends StatelessWidget {
+  const _TripInfoPanel({
+    required this.origin,
+    required this.destinationName,
+    required this.statusLine,
+    required this.navTargetLine,
+  });
+
+  final String? origin;
+  final String? destinationName;
+  final String statusLine;
+  final String navTargetLine;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainer,
+        borderRadius: BorderRadius.circular(AppColors.radiusCard),
+        border: Border.all(color: AppColors.outlineVariant, width: 1),
+        boxShadow: AppColors.floatingShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (origin != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                children: [
+                  const Icon(Icons.trip_origin_rounded, color: AppColors.textTertiary, size: 14),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '起點 $origin',
+                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 13.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (destinationName != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                children: [
+                  const Icon(Icons.place_rounded, color: AppColors.amberSteady, size: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '終點 $destinationName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: AppColors.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (origin != null || destinationName != null) const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(AppColors.radiusPill),
+            ),
+            child: Text(
+              statusLine,
+              key: const Key('trip_status_line'),
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.3),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 1.5),
+                child: Icon(Icons.navigation_rounded, color: AppColors.textTertiary, size: 14),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  navTargetLine,
+                  key: const Key('nav_target_line'),
+                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, height: 1.35),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -266,9 +311,7 @@ String _statusLine(TripSnapshot data) {
     LockReleaseState.failed => '｜舊車位未釋放（會重試）',
     LockReleaseState.unsupported => '｜舊車位：伺服器唔支援即時釋放',
   };
-  final voice = data.voiceInputBlocked == null
-      ? ''
-      : '｜語音停用（${data.voiceInputBlocked}），用手動掣';
+  final voice = data.voiceInputBlocked == null ? '' : '｜語音停用（${data.voiceInputBlocked}），用手動掣';
   final issue = data.serverIssue == null ? '' : '｜${data.serverIssue!.message}';
   return '$ready｜$vacancy$release$voice$issue';
 }

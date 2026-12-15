@@ -77,6 +77,24 @@ class _ControllerOps implements NavViewOps {
     await c.setRecenterButtonEnabled(true);
     await c.setNavigationHeaderEnabled(true);
     await c.setNavigationFooterEnabled(true);
+    // 頂部指示條保留（轉向／距離照顯示），但背景改成透明、字同圖示轉白色，
+    // 令預設嗰條實心黑欄「消失」喺地圖上面。想再淡／深色只改下面兩個常數。
+    await c.setNavigationHeaderStylingOptions(
+      const NavigationHeaderStylingOptions(
+        primaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        secondaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        primaryNightModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        secondaryNightModeBackgroundColor:
+            GoogleNavEngine.headerBackgroundColor,
+        largeManeuverIconColor: Colors.white,
+        smallManeuverIconColor: Colors.white,
+        nextStepTextColor: Colors.white,
+        distanceValueTextColor: Colors.white,
+        distanceUnitsTextColor: Colors.white,
+        instructionsTextColor: Colors.white,
+        guidanceRecommendedLaneColor: Colors.white,
+      ),
+    );
   }
 
   @override
@@ -111,6 +129,10 @@ class GoogleNavEngine extends NavEngine {
   bool _simCleared = false;
 
   static const int navigationNotificationId = 42;
+
+  /// 頂部指示條背景色。`Colors.transparent` = 完全睇唔到條欄（會直接見到地圖）；
+  /// 如果白色字喺淺色地圖上面唔夠清楚，改成 `Color(0x99000000)` 之類嘅半透明黑。
+  static const Color headerBackgroundColor = Color(0x00000000);
 
   final NavSdk _sdk;
   bool _audioWanted = true;
@@ -272,7 +294,17 @@ class GoogleNavEngine extends NavEngine {
       debugPrint('HKP_NAV route status=${status.name} $target');
       if (status != NavigationRouteStatus.statusOk) return false;
       await _sdk.startGuidance();
+      // r10：view 喺 session 未 ready 前建立（例如首次開 App 先批定位）時，SDK 會將
+      // navigation UI 重設做關，之後淨係開一次都唔夠；每次開 guidance 後再明確開一次，
+      // 確保有藍線／頂部指示。navUiOn 清零等 _applyViewState 真係再 call。
+      navUiOn = false;
       await _applyViewState(_viewGeneration);
+      if (!navUiOn) {
+        // 再試一次（view 可能啱啱 attach 完）：等下一 frame 再開。
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        navUiOn = false;
+        await _applyViewState(_viewGeneration);
+      }
       return true;
     } catch (error) {
       _lastRouteStatus = 'exception';

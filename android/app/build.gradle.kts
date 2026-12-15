@@ -52,7 +52,7 @@ android {
         buildConfigField("boolean", "HKP_USE_REAL_API", hkpSetting("HKP_USE_REAL_API").equals("true", ignoreCase = true).toString())
         buildConfigField("boolean", "HKP_USE_REAL_NAVIGATION", hkpSetting("HKP_USE_REAL_NAVIGATION").equals("true", ignoreCase = true).toString())
         manifestPlaceholders["MAPS_API_KEY"] = hkpSetting("MAPS_API_KEY")
-        manifestPlaceholders["HKP_APP_LABEL"] = "泊車副駕"
+        manifestPlaceholders["HKP_APP_LABEL"] = "泊得住"
         // debug 橋模式：true = SimLocationSource；預設 false = 模擬器真 GPS。JVM 單測強制 true。
         buildConfigField("boolean", "HKP_USE_SIM_LOCATION", hkpSetting("HKP_USE_SIM_LOCATION").equals("true", ignoreCase = true).toString())
     }
