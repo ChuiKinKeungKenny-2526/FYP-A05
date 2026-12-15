@@ -9,11 +9,13 @@ from datetime import UTC, date, datetime, timedelta
 from pydantic import ValidationError
 
 from app.context_sources import (
+    HKO_WEATHER_TTL_SECONDS,
     HKT,
     SOURCE_EPD_EV_CHARGERS,
     SOURCE_HK_HOLIDAYS,
     SOURCE_HKO_WEATHER,
     SOURCE_TD_SPECIAL_TRAFFIC,
+    TD_SPECIAL_TRAFFIC_URL,
     ContextSourceEnvelope,
     ContextSourceStatus,
     EpdEvChargersPayload,
@@ -365,6 +367,26 @@ class HkoWeatherTests(unittest.TestCase):
         self.assertEqual(env.status, ContextSourceStatus.UNAVAILABLE)
         self.assertIsNone(env.payload)
 
+    def test_default_ttl_covers_hourly_update_cycle(self) -> None:
+        self.assertEqual(HKO_WEATHER_TTL_SECONDS, 4500)
+
+        env = parse_hko_weather(
+            HKO_RHRREAD_RAIN_FIXTURE,
+            "{}",
+            now=datetime.fromisoformat("2026-12-15T12:25:00+08:00"),
+        )
+        self.assertEqual(env.status, ContextSourceStatus.OK)
+        self.assertEqual(env.observed_at, datetime.fromisoformat("2026-12-15T11:20:00+08:00"))
+        self.assertEqual(env.expires_at, datetime.fromisoformat("2026-12-15T12:35:00+08:00"))
+        self.assertEqual(
+            resolve_status(env, datetime.fromisoformat("2026-12-15T12:34:59+08:00")),
+            ContextSourceStatus.OK,
+        )
+        self.assertEqual(
+            resolve_status(env, datetime.fromisoformat("2026-12-15T12:35:00+08:00")),
+            ContextSourceStatus.STALE,
+        )
+
 
 class TdSpecialTrafficTests(unittest.TestCase):
     def test_parse_active_and_filter_ended_incidents(self) -> None:
@@ -419,6 +441,20 @@ class TdSpecialTrafficTests(unittest.TestCase):
         env = fetch_td_special_traffic(lambda _url: FetchResult(status=500, body=b"err"), now=NOW_HKT)
         self.assertEqual(env.status, ContextSourceStatus.UNAVAILABLE)
         self.assertIsNone(env.payload)
+
+    def test_default_url_points_to_official_td_xml(self) -> None:
+        expected_url = "https://www.td.gov.hk/tc/special_news/trafficnews.xml"
+        self.assertEqual(TD_SPECIAL_TRAFFIC_URL, expected_url)
+
+        seen_urls: list[str] = []
+
+        def fake_fetch(url: str) -> FetchResult:
+            seen_urls.append(url)
+            return FetchResult(status=200, body=TD_SPECIAL_TRAFFIC_XML_FIXTURE)
+
+        env = fetch_td_special_traffic(fake_fetch, now=NOW_HKT)
+        self.assertEqual(seen_urls, [expected_url])
+        self.assertEqual(env.status, ContextSourceStatus.OK)
 
 
 class EpdEvChargersTests(unittest.TestCase):

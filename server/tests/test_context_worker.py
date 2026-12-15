@@ -25,6 +25,7 @@ from app.context_sources import (
     HK_HOLIDAYS_URL,
     HKO_RHRREAD_URL,
     HKO_WARNSUM_URL,
+    HKO_WEATHER_TTL_SECONDS,
     HKT,
     SOURCE_EPD_EV_CHARGERS,
     SOURCE_HK_HOLIDAYS,
@@ -254,8 +255,8 @@ class ContextWorkerTests(unittest.TestCase):
                 SOURCE_EPD_EV_CHARGERS: 604800,
             },
         )
-        # Observed 12m before BASE_HKT with 15m TTL -> expires at BASE_HKT + 3m.
-        observed = BASE_HKT - timedelta(minutes=12)
+        # Observed 3m before HKO weather TTL expiry -> expires at BASE_HKT + 3m.
+        observed = BASE_HKT - timedelta(seconds=HKO_WEATHER_TTL_SECONDS - 180)
         router = FakeHttpRouter(observed_at=observed)
 
         first = run_context_worker_once(
@@ -286,7 +287,10 @@ class ContextWorkerTests(unittest.TestCase):
         # Original timestamps are preserved on STALE without fabrication.
         weather_env = second.latest_snapshot.context_sources.hko_weather
         self.assertEqual(weather_env.observed_at, observed)
-        self.assertEqual(weather_env.expires_at, observed + timedelta(minutes=15))
+        self.assertEqual(
+            weather_env.expires_at,
+            observed + timedelta(seconds=HKO_WEATHER_TTL_SECONDS),
+        )
         # Immutable history slot 412 gracefully skipped; original bytes preserved.
         self.assertEqual(second.history_write_outcome, "exists")
         self.assertEqual(store.objects[first.history_object_name], first_slot_bytes)
