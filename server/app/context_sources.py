@@ -15,6 +15,7 @@ This module is standalone and performs no writes to GCS, Firestore, or BigQuery.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import re
@@ -67,6 +68,12 @@ EPD_EV_CHARGERS_TTL_SECONDS = 7 * 86400
 DEFAULT_FETCH_TIMEOUT_SECONDS = 8.0
 DEFAULT_FETCH_MAX_ATTEMPTS = 2
 DEFAULT_FETCH_BACKOFF_SECONDS = 1.0
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+logger = logging.getLogger(__name__)
 
 # HK bounding box (lat_min, lat_max, lng_min, lng_max)
 HK_BBOX = (22.153, 22.563, 113.835, 114.441)
@@ -232,7 +239,7 @@ def http_fetch(
 ) -> FetchResult:
     """Fetch ``url`` via stdlib urllib with bounded retries on transient errors."""
     headers = {
-        "User-Agent": "fyp-a05-context-sources/1",
+        "User-Agent": DEFAULT_USER_AGENT,
         "Accept": accept,
     }
     last_error: Exception | None = None
@@ -782,6 +789,10 @@ def fetch_td_special_traffic(
     try:
         result = fetcher(url)
         if result.status != 200:
+            logger.warning(
+                "td_special_traffic fetch returned non-200 status=%s; returning UNAVAILABLE",
+                result.status,
+            )
             return unavailable_envelope(SOURCE_TD_SPECIAL_TRAFFIC)
         return parse_td_special_traffic(
             result.body,
@@ -789,7 +800,11 @@ def fetch_td_special_traffic(
             observed_at=result.last_modified,
             ttl_seconds=ttl_seconds,
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "td_special_traffic fetch failed with %s; returning UNAVAILABLE",
+            type(exc).__name__,
+        )
         return unavailable_envelope(SOURCE_TD_SPECIAL_TRAFFIC)
 
 

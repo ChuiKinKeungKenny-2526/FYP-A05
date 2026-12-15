@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
 
 from pydantic import ValidationError
 
@@ -28,6 +29,7 @@ from app.context_sources import (
     fetch_hk_holidays,
     fetch_hko_weather,
     fetch_td_special_traffic,
+    http_fetch,
     is_holiday,
     parse_epd_ev_chargers,
     parse_hk_holidays,
@@ -260,6 +262,39 @@ class MethodBEnvelopeTests(unittest.TestCase):
             resolve_status(unavail, datetime(2026, 12, 15, 11, 30))
 
 
+class HttpFetchTests(unittest.TestCase):
+    def test_http_fetch_sends_browser_compatible_user_agent(self) -> None:
+        captured_requests: list[object] = []
+
+        class FakeResponse:
+            status = 200
+            headers: dict[str, str] = {}
+
+            def __enter__(self) -> "FakeResponse":
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+            def read(self) -> bytes:
+                return b"ok"
+
+        def fake_urlopen(request: object, timeout: float = 0.0) -> FakeResponse:
+            captured_requests.append(request)
+            return FakeResponse()
+
+        with patch("app.context_sources.urllib.request.urlopen", side_effect=fake_urlopen):
+            result = http_fetch("https://example.invalid/feed")
+
+        self.assertEqual(result.status, 200)
+        self.assertEqual(result.body, b"ok")
+        self.assertEqual(len(captured_requests), 1)
+        req = captured_requests[0]
+        headers = {k.lower(): v for k, v in req.header_items()}  # type: ignore[attr-defined]
+        self.assertIn("user-agent", headers)
+        self.assertIn("Mozilla/5.0", headers["user-agent"])
+
+
 class HkHolidaysTests(unittest.TestCase):
     def test_parse_1823_vcalendar_json_and_is_holiday(self) -> None:
         env = parse_hk_holidays(HK_HOLIDAYS_1823_FIXTURE, now=NOW_HKT)
@@ -471,9 +506,25 @@ class TdSpecialTrafficTests(unittest.TestCase):
         self.assertEqual(parse_td_special_traffic(missing_id, now=NOW_HKT).status, ContextSourceStatus.UNAVAILABLE)
 
     def test_fetch_td_special_traffic_error_safe(self) -> None:
-        env = fetch_td_special_traffic(lambda _url: FetchResult(status=500, body=b"err"), now=NOW_HKT)
+        with self.assertLogs("app.context_sources", level="WARNING") as non_200_logs:
+            env = fetch_td_special_traffic(
+                lambda _url: FetchResult(status=500, body=b"secret_raw_body_should_not_log"),
+                now=NOW_HKT,
+            )
         self.assertEqual(env.status, ContextSourceStatus.UNAVAILABLE)
         self.assertIsNone(env.payload)
+        non_200_output = "\n".join(non_200_logs.output)
+        self.assertIn("500", non_200_output)
+        self.assertNotIn("secret_raw_body_should_not_log", non_200_output)
+
+        def fail_fetch(_url: str) -> FetchResult:
+            raise FetchError("timeout")
+
+        with self.assertLogs("app.context_sources", level="WARNING") as exc_logs:
+            exc_env = fetch_td_special_traffic(fail_fetch, now=NOW_HKT)
+        self.assertEqual(exc_env.status, ContextSourceStatus.UNAVAILABLE)
+        self.assertIsNone(exc_env.payload)
+        self.assertIn("FetchError", "\n".join(exc_logs.output))
 
     def test_default_url_points_to_official_td_xml(self) -> None:
         expected_url = "https://www.td.gov.hk/tc/special_news/trafficnews.xml"
