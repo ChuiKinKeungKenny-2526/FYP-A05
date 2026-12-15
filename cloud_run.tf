@@ -256,6 +256,10 @@ resource "google_cloud_run_v2_service" "backend" {
       # Live template carries the auto-generated revision name (00008-vef); TF has none.
       # Ignoring it avoids a no-op redeploy at import. New images still roll new revisions.
       template[0].revision,
+      # Routine image deployments and traffic shifts are managed by .github/workflows/deploy-backend.yml,
+      # keeping Terraform Apply decoupled from backend release drift.
+      template[0].containers[0].image,
+      traffic,
     ]
   }
 
