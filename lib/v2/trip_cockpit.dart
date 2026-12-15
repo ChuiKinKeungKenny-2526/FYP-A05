@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 
 import 'package:copilot/app/trip_runtime.dart';
 import 'package:copilot/core/nav/nav_engine.dart';
