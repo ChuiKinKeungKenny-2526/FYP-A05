@@ -54,8 +54,61 @@ resource "google_cloud_run_v2_job_iam_member" "history_capture_scheduler" {
   member   = "serviceAccount:${google_service_account.ingestion_scheduler[0].email}"
 }
 
+# J1 occupancy capture schedules: identical 15 keys to local.ingestion_scheduler_jobs
+# so Terraform updates schedules in-place without destroy/recreate, shifted +1 minute
+# to run after parking-data-ingest publishes the current slot snapshot.
+locals {
+  history_capture_scheduler_jobs = {
+    daytime = {
+      schedule = "1,16,31,46 10-16 * * *"
+    }
+    overnight = {
+      schedule = "1 1-6 * * *"
+    }
+    peak_am_7 = {
+      schedule = "31,36,41,46,51,56 7 * * *"
+    }
+    peak_am_8 = {
+      schedule = "1,6,11,16,21,26,31,36,41,46,51,56 8 * * *"
+    }
+    peak_am_9 = {
+      schedule = "1,6,11,16,21,26,31 9 * * *"
+    }
+    peak_pm_17 = {
+      schedule = "31,36,41,46,51,56 17 * * *"
+    }
+    peak_pm_18_19 = {
+      schedule = "1,6,11,16,21,26,31,36,41,46,51,56 18-19 * * *"
+    }
+    peak_pm_20 = {
+      schedule = "1 20 * * *"
+    }
+    offpeak_6 = {
+      schedule = "16,31,46 6 * * *"
+    }
+    offpeak_7 = {
+      schedule = "1,16 7 * * *"
+    }
+    offpeak_9 = {
+      schedule = "46 9 * * *"
+    }
+    offpeak_17 = {
+      schedule = "1,16 17 * * *"
+    }
+    offpeak_20 = {
+      schedule = "16,31,46 20 * * *"
+    }
+    offpeak_21_23 = {
+      schedule = "1,16,31,46 21-23 * * *"
+    }
+    offpeak_0 = {
+      schedule = "1,16,31,46 0 * * *"
+    }
+  }
+}
+
 resource "google_cloud_scheduler_job" "history_capture" {
-  for_each = var.ingestion_enabled ? local.ingestion_scheduler_jobs : {}
+  for_each = var.ingestion_enabled ? local.history_capture_scheduler_jobs : {}
 
   name             = "history-occupancy-capture-${replace(each.key, "_", "-")}"
   description      = "Capture immutable J1 occupancy history slot from published snapshots (${each.key} schedule)."

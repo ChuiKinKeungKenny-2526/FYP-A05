@@ -25,6 +25,13 @@ resource "google_bigquery_dataset_iam_member" "history_ingestion_editor" {
   member     = "serviceAccount:${google_service_account.ingestion[0].email}"
 }
 
+resource "google_project_iam_member" "history_ingestion_job_user" {
+  count   = var.ingestion_enabled ? 1 : 0
+  project = var.project_id
+  role    = "roles/bigquery.jobUser"
+  member  = "serviceAccount:${google_service_account.ingestion[0].email}"
+}
+
 resource "google_bigquery_table" "grid_occupancy_history" {
   project             = var.project_id
   dataset_id          = google_bigquery_dataset.history.dataset_id
