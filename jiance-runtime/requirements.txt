@@ -1,0 +1,4 @@
+# Runtime for Project B. Do not bake secret values into the image.
+PyYAML>=6.0
+discord.py>=2.4
+google-genai>=1.0

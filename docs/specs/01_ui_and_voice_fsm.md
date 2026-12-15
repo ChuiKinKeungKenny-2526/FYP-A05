@@ -9,7 +9,7 @@
 
 ## 現況產品規則（2026-11-09）
 
-下面係現有 App 規則。有模擬器證據先寫已驗；冇證據唔當已驗。細節見 `docs/REAL_MODE_HANDOFF.md` 第 0 節。
+下面係現有 App 規則。有模擬器證據先寫已驗；冇證據唔當已驗。用家邊界見 `docs/USER_FUNCTIONS.md`。`docs/REAL_MODE_HANDOFF.md` 只作歷史參考，唔再列入 AI 預設讀檔。
 
 - 第三次唔同停車場要明確確認。等待、逾時、殺 App 都唔會偷偷轉線。明確確認後只 commit／轉線一次。畫面「確認／取消」、逾時不轉、同意只一次，上一輪模擬器已見。真咪「好／唔好」未驗。殺 App 對「第三次待確認」呢個狀態本身冇另列新證據。
 - 冇 `canListen` 時唔可以叫人開口答，改用畫面確認／取消。
@@ -194,7 +194,7 @@ STT 不可用（播報＋手動／純手動）：
 
 - 經 bridge `getTodayTrips()` 讀原生 `TodayTripStore`；`onTodayTripsChanged()` 時刷新。**已停用（2026-11-09）**：`getTodayTrips` 回 `LEGACY_ENTRY_DISABLED`。現況今日行程讀 Dart `TodayTripStore`。
 - 候選「可能已泊入 X」→ 司機一撳確認（`confirmParkedCandidate(sessionId)`）→ 原生送 `/v1/sync/outbox`（`DRIVER_CONFIRMED`），伺服器設 `ratable = true`，先開放 3 格反饋（`submitTripReport`）。**已停用（2026-11-09）**：呢兩個 method 唔再轉交 Kotlin，不發 sync 或 trip-report。現況確認同反饋走 Dart `TodayTripSync`。反饋 HTTP 係 nested `{session_id, trip_timestamp, feedback:{rating_tag, perk_status_tag, perk_notes}}`。
-- 確認時離線：原生本機保留，網絡恢復自動送出；香港時間 00:00（`AppConfig.todayTripsResetTimeHkt`）與今日行程一併清除。確認同步嘅本機保留仍然係現況；反饋冇自動補送。雲端未擋重複提交、未驗內容、未做午夜截止、未檢查 `target_carpark_id`。
+- 確認時離線：原生本機保留，網絡恢復自動送出；香港時間 00:00（`AppConfig.todayTripsResetTimeHkt`）與今日行程一併清除。確認同步嘅本機保留仍然係現況；反饋冇自動補送。`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。香港午夜截止仍然未做。trip-report 仍然冇 `target_carpark_id`。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 
 ## 11. 資料新鮮度（stale／degraded）
 

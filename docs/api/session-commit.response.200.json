@@ -1,3 +1,9 @@
 {
-  "status": "OK"
+  "status": "COMMITTED",
+  "session_id": "sess-demo-0001",
+  "contract_version": 2,
+  "lock_id": "sess-demo-0001:1",
+  "lock_revision": 1,
+  "destination_epoch": 3,
+  "replayed": false
 }

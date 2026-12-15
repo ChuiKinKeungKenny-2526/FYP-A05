@@ -1,4 +1,6 @@
 {
   "session_id": "sess-demo-0001",
-  "target_carpark_id": "CP_LANGHAM"
+  "target_carpark_id": "CP_LANGHAM",
+  "destination_epoch": 3,
+  "idempotency_key": "c3-CP_LANGHAM"
 }

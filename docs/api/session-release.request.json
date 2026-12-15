@@ -1,5 +1,6 @@
 {
   "session_id": "sess-demo-0001",
   "target_carpark_id": "CP_LANGHAM",
-  "reason": "PARKED_CONFIRMED"
+  "reason": "PARKED_CONFIRMED",
+  "lock_revision": 1
 }

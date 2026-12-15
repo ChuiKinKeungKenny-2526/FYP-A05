@@ -2,18 +2,22 @@
 title: "[v2.9.1 AI 全局知識] 香港泊車語音副駕 — 開發 Agent 總綱"
 ---
 
-> **現況（2026-11-09）以 `README.md` 同 `docs/HANDOFF_SHORT.md` 為準。** 行程唯一真實狀態喺 Dart `TripRuntime`。下面「`TripStateMachine.kt` 為唯一擁有者」係 v2.9.1 原文，已更正見各段標註。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。雲端未擋重複提交、未驗 feedback 內容、未做香港午夜截止、未檢查 `target_carpark_id`。
+> **呢份唔係 apply／基建真理。** 入口、限流、映像同 env flag 以 `cloud_run.tf`、`variables.tf`、`docs/TERRAFORM_LIVE_SYNC.md`、`README.md` 同 `docs/CICD_DESIGN.md` 為準。下面正文係 v2.9.1 歷史規格，包括 Cloud Armor 同「Cloud Run 只收負載平衡器流量」（`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER`）嘅段落。官方 pin 係公開 `run.app`、`ingress = INGRESS_TRAFFIC_ALL`、冇 Cloud Armor（`cloud_run.tf`、`README.md`）。`.github/workflows/apply.yml` 尚未喺 `main`。本輪冇打 GCP 覆核 Cloud Run。
+>
+> **現況（客戶端，2026-11-09）以 `README.md` 同 `docs/USER_FUNCTIONS.md` 為準。** `docs/HANDOFF_SHORT.md`、`docs/CODE_MAP.md`、`docs/REAL_MODE_HANDOFF.md` 只作歷史參考，唔再列入 AI 預設讀檔。 行程唯一真實狀態喺 Dart `TripRuntime`。下面「`TripStateMachine.kt` 為唯一擁有者」係 v2.9.1 原文，已更正見各段標註。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`。
+>
+> 雲端合約以 `main` 嘅 `server/` 為準，唔係本檔正文。`server/main.py` 嘅 `2.11.0` 係 API 字串，唔係文件版號。`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin `dest-15aab20`（commit `15aab20`）未有呢兩項檢查。trip-report 仍然冇香港午夜截止，body 亦冇 `target_carpark_id`。commit 成功（有 `destination_epoch`）會回 `contract_version`、`lock_id`、`lock_revision`、`destination_epoch`。release／confirm 會對 `lock_revision`；confirm 亦對 `destination_epoch`／`contract_version`。release 回應冇 `lock_id`。commit／release 要求 `target_carpark_id`。正文 §10.8 寫「`15aab20` 未驗 feedback／未擋重複提交／未檢查 `target_carpark_id`」係講緊嗰個映像，唔係講緊而家 `main` 嘅 trip-report 檢查。本輪冇打 GCP，唔宣稱正在跑嘅 revision 已經係 `main` tip。
 
 # 0. 文件定位與同步
 
-> 本文件由實作版 v2.9.1 生成。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。
+> 本文件由實作版 v2.9.1 生成。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）為準。docs/HANDOFF_SHORT.md、docs/CODE_MAP.md、docs/REAL_MODE_HANDOFF.md 只作歷史參考，唔再列入 AI 預設讀檔。
 
 > **罕用參考。** 日常改客戶端讀 `AGENTS.md` + `docs/specs/*` + 源碼常數。本檔保留雲端／跨層硬規格；§4.1–4.2 不再內嵌常數表。
 
 
 文件版本：v2.9.1｜生成日期：2026-10-20（香港時間）｜用途：AI coding agent 單一去重全局知識檔（Markdown 友善）。
 
-本文件只收錄當時設計之硬規格與鐵律。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。客戶端（Android 原生 Kotlin＋Flutter App 畫面）細節見客戶端資料包：`hk_parking_client_context/AGENTS.md`（舊包路徑；現況檔係 repo 根目錄 `AGENTS.md`）（NEVER／ALWAYS 鐵律）、`docs/specs/01_ui_and_voice_fsm.md`、`docs/specs/02_native_bridge_and_fgs.md`、`docs/specs/03_api_and_local_trie.md`、`docs/specs/04_mock_and_sim_shell.md`、`docs/testing/01_test_plan.md`、`docs/reference/android_manifest_notes.md`，常數檔 `android/app/src/main/kotlin/com/hkparking/copilot/NativeConfig.kt` 及 `lib/core/constants/app_config.dart`（命名見 `docs/reference/native_config_glossary.md`）。
+本文件只收錄當時設計之硬規格與鐵律。v2.9.1 Google Doc 已失效，唔再作準；現況以 repo（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）為準。docs/HANDOFF_SHORT.md、docs/CODE_MAP.md、docs/REAL_MODE_HANDOFF.md 只作歷史參考，唔再列入 AI 預設讀檔。客戶端（Android 原生 Kotlin＋Flutter App 畫面）細節見客戶端資料包：`hk_parking_client_context/AGENTS.md`（舊包路徑；現況檔係 repo 根目錄 `AGENTS.md`）（NEVER／ALWAYS 鐵律）、`docs/specs/01_ui_and_voice_fsm.md`、`docs/specs/02_native_bridge_and_fgs.md`、`docs/specs/03_api_and_local_trie.md`、`docs/specs/04_mock_and_sim_shell.md`、`docs/testing/01_test_plan.md`、`docs/reference/android_manifest_notes.md`，常數檔 `android/app/src/main/kotlin/com/hkparking/copilot/NativeConfig.kt` 及 `lib/core/constants/app_config.dart`（命名見 `docs/reference/native_config_glossary.md`）。
 
 ## 0.1 其餘八份文件
 
@@ -69,7 +73,7 @@ title: "[v2.9.1 AI 全局知識] 香港泊車語音副駕 — 開發 Agent 總�
 26. `RECORD_AUDIO` 只屬全語音模式之必要權限；播報＋手動／純手動模式不以 RECORD_AUDIO 作開程條件、不升級 microphone 類型。
 27. 系統「大概位置」視為未授權精確位置。
 28. 原生 `sim/` 只限 debug 建置，位於 debug source set `android/app/src/debug/kotlin/com/hkparking/copilot/sim/`，fixtures 位於 `android/app/src/debug/assets/mock/`；`src/main` 只引用 `di/Bindings.kt`（debug／release 各一份），無執行期旗標；`// MOCK:`／`// SIM:` 註解只准出現於 `sim/` 與 `mock/`；生產路徑不留 TODO。
-29. MethodChannel／REST 欄位變更寫入 repo 現況文件（README／HANDOFF_SHORT／CODE_MAP）。v2.9.1 Google Doc 已失效，唔再回寫。
+29. MethodChannel／REST 欄位變更寫入 repo 現況文件（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）。唔好再寫入三份歷史交接檔當現況。v2.9.1 Google Doc 已失效，唔再回寫。
 
 # 2. 產品定位與核心原則
 
@@ -257,10 +261,10 @@ PERKS_VERIFIED_THRESHOLD=0.8
 |---|---|---|
 | 現場即泊 GPS 水平精度 | ≤ 100m（GPS 不可用或 ＞100m 視作失敗） | 現場即泊、B-1 現場講法 |
 | Cloud Armor 限流 | 約 60 次／60 秒／IP，可調（Terraform 變數 cloud_armor_rate_limit_per_ip_per_minute），超限回 429 | LB 入口 |
-| recommend-and-route 目標延遲 | p95 ＜ 500ms | W-B.1 |
-| API SLA 告警 | p95 連續 5 分鐘 ＞ 500ms 或 5xx 錯誤率 ＞ 5% | Cloud Monitoring |
+| recommend-and-route 延遲 | 歷史設計目標 p95 ＜ 500ms；未量度，唔係現行 SLA | W-B.1 歷史規格 |
+| API 延遲／錯誤告警 | 歷史設計門檻（p95 連續 5 分鐘 ＞ 500ms 或 5xx 錯誤率 ＞ 5%）；官方未裝呢啲告警，唔當現行 SLA | 當時 Cloud Monitoring 構想 |
 | Ingestion 告警 | Ingestion Job 連續 3 次執行失敗，或 manifest source_status = degraded 持續逾 10 分鐘 | Cloud Monitoring |
-| 每日預算熔斷 | 每日 $5 美元預算警報＋Cloud Billing 預算告警（正常每日約 $1.3 美元，細項待試點量測） | 維運 |
+| 每日預算熔斷 | 歷史設計構想：每日 $5 美元預算警報＋Cloud Billing 預算告警（當時估正常每日約 $1.3 美元，細項待量測）；官方未裝，唔當現行支出上限 | 當時維運構想 |
 | 深夜節流時段 | 01:00–06:00（香港時間），抓取間隔 INGEST_NIGHT_INTERVAL_SECONDS | Ingestion |
 | 優惠仲裁排程 | 每日 04:00（job-perks-arbitration） | perks_worker |
 | 水牌相片暫存 | GCS_TEMP_PHOTOS_BUCKET，7 天 TTL 自動銷毀 | trip-report 相片 |
@@ -480,6 +484,7 @@ B-1 語句三支：
 - 低水位例：「APM 只剩兩個位，隨時會滿，後備可以去 XX 停車場。」
 - 眾包黃旗口播：「近期有司機回報疑似霸位，請留意現場」；單人回報卡片黃色標籤：「⚠️ 近期有司機回報疑似霸位」；慣性黑點卡片：「⚠️ 常有雪糕筒霸位」。
 - 數據過期（室內場，15–25 分鐘）：「某場十五分鐘前剩 X 個位，數據未即時刷新，建議留意現場水牌」；咪錶過期／degraded：「附近可能有咪錶，資料暫時未更新」（UI：「咪錶資料暫時未更新」）。
+- 上一句室內場 15–25 分鐘口播係 v2.9.1 歷史口播。目標規則由上次成功快照起計過咗 7.5 分鐘就轉未知。目標計分用未知；15–25 分鐘扣 5 分、超過 25 分鐘扣 20 分只屬於現時 main 雲端計分。
 - 通知文案：「🅿️ 需要搵車位就撳我」；動作按鈕：「開始泊車助手（啟用語音）」。
 
 ## 6.8 Google Maps 導航通知解析（模式 A，MapsNotificationListener.kt）
@@ -621,7 +626,7 @@ S_i = W_dist * (1 - D_i / D_max) + W_vac * min((V_i - L_i) / 15, 1.0) + M_i - P_
 ## 9.7 資源匱乏區（稀缺區）總量覆蓋加權
 
 1. 觸發：SEARCH_RADIUS_METERS 粗篩後候選池總數 ＜ SCARCITY_POOL_MIN_COUNT。
-2. 總量覆蓋：咪錶聚合門檻放寬至 ≥ 1 支即可推薦；候選最多 1–2 個；本地字典帶大區標籤，跨海與繞路比超標自動剔除。
+2. 總量覆蓋：咪錶聚合門檻放寬至 ≥ 1 支即可推薦；候選最多 1–2 個；本地字典帶大區標籤。跨海場排除；兜路超出門檻只扣分、排後啲，仍留喺候選。
 3. 打分翻轉：豁免痛點懲罰，給予 B_scarcity。
 4. 全區 0 位兩步處理：唯一場已滿時 recommend-and-route 回 SUCCESS，附稀缺已滿 spoken_cue（麥克風 FGS 尚未升級時句尾加「請拍一拍膠囊答我」）與 await_voice_reply = true；客戶端按收音計時聆聽（STT 不可用時不聆聽，按無回應處理）。
 5. 司機答「好」→ 同一 session 重發 expand_scarcity = true，後端以 SCARCITY_EXPAND_MULTIPLIER 將搜尋半徑擴大（SEARCH_RADIUS_METERS × SCARCITY_EXPAND_MULTIPLIER）；「唔使／等等」＝排隊等候；超時無回應維持首選已滿狀態；畫面不自動彈卡、不設進度條倒數。
@@ -713,7 +718,7 @@ Response（200 OK）：
 - 「不入快取」只適用於虛擬鎖計數：L_i、最終分數與 cards 每次請求即時計算；GCS 快照與 manifest.json 則必須按 generation 快取。
 - 兩部車可同時讀到剩 1 位：防超賣由 commit 負責。
 - 改目的地與鎖：Request 之目的地（dest_lat／dest_lng／dest_name）與 active_sessions 所記導航目標不一致時，於算分前刪除 virtual_locks/{session_id}；同目的地重查保留鎖；commit 改選覆蓋鎖之行為不變。
-- 目標 p95 見 §4.4；cards 為已排序候選，客戶端只口播首選，追問時先逐一出卡。
+- 延遲目標見 §4.4（歷史設計，未量度，唔係現行 SLA）；cards 為已排序候選，客戶端只口播首選，追問時先逐一出卡。
 
 ## 10.4 POST /v1/session/commit（虛擬鎖定）
 
@@ -866,8 +871,8 @@ allow read, write: if false;
 
 - Terraform（W-F.1）：Cloud Run v2 Service（min_instance_count = 0、startup_cpu_boost = true、ingress = INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER）；Ingestion Cloud Run Job；External Application Load Balancer（Serverless NEG 指向 Cloud Run）＋Cloud Armor 安全策略（1 條 throttle 規則，enforce_on_key = IP）；Cloud Scheduler；BigQuery Dataset 與按日期分區表；Firestore TTL Policies；GCS 暫存相片桶（7 天生命週期）與狀態快照桶；Cloud Billing 預算告警；IAM。
 - Cloud Scheduler：job-ingestion-peak（日間車位／咪錶）、job-ingestion-night（深夜）、job-meters-static-daily（每日 parkingspaces.csv）、job-history-daily-load（BQ_DAILY_LOAD_TIME_HKT）、job-perks-arbitration（§4.4）；靜態／慢變數據另表排程；虛擬鎖清理不設排程器（由 TTL 負責）。
-- Cloud Monitoring 告警：API SLA 與 Ingestion 告警門檻見 §4.4。
-- 每日預算熔斷見 §4.4；BigQuery 儲存與查詢、GCS 操作與 ALB 數據處理等細項成本待試點量測。
+- Cloud Monitoring 告警：§4.4 嘅 API 延遲／錯誤同 Ingestion 門檻係當時設計構想，官方未裝，唔當現行 SLA。
+- 每日預算熔斷見 §4.4（歷史設計構想，官方未裝，唔當現行支出上限）；BigQuery 儲存與查詢、GCS 操作與 ALB 數據處理等細項成本待試點量測。
 - 試點量測（1–2 週）：按每活躍用戶每日量度 Firestore 讀／寫／刪、BigQuery 儲存與查詢位元組、Cloud Run CPU／記憶體／執行時間、來源檔大小／失敗率／延遲，之後再調 TTL、抓取與歷史間隔及快取；實作前以 GCP 配額頁覆核。
 
 # 16. 專案目錄樹（每檔一行職責；邏輯見對應章節）
@@ -993,7 +998,7 @@ server/
 
 # 19. PART 3 路線圖任務表
 
-全專案 4 個階段、19 步、44 項工程任務（以任務編號計；W-E.2 與 W-F.2 各拆 Part 1／Part 2，合共 46 條任務項），按「依賴優先、垂直切片」編排。v2.9.1 Google Doc 同工作重要度排行 Doc 已失效，唔再作準；現況以 repo（README／HANDOFF_SHORT／CODE_MAP）為準。狀態欄 [ ] 供逐項剔選。
+全專案 4 個階段、19 步、44 項工程任務（以任務編號計；W-E.2 與 W-F.2 各拆 Part 1／Part 2，合共 46 條任務項），按「依賴優先、垂直切片」編排。v2.9.1 Google Doc 同工作重要度排行 Doc 已失效，唔再作準；現況以 repo（README／docs/USER_FUNCTIONS.md／docs/OFFICIAL_STATUS.md）為準。docs/HANDOFF_SHORT.md、docs/CODE_MAP.md、docs/REAL_MODE_HANDOFF.md 只作歷史參考，唔再列入 AI 預設讀檔。狀態欄 [ ] 供逐項剔選。
 
 ## 19.1 Phase 1 — 垂直骨幹與端雲閉環（第 1–3 步）
 

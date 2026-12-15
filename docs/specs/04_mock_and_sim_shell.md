@@ -35,7 +35,7 @@ android/app/src/debug/assets/mock/
   recommend_crowd_yellow_flag.json # ≥2 來源：排序封頂＋「近期有司機回報疑似霸位，請留意現場」
   recommend_meter_stale.json      # 咪錶卡 is_stale=true、vacancies=-1、spoken_cue 保守講法
   recommend_source_degraded.json  # source_status=degraded；室內場照常、咪錶不報數字
-  recommend_rate_limited_429.json # HTTP 429（Cloud Armor 超限；可選 Retry-After header）
+  recommend_rate_limited_429.json # HTTP 429／速率限制（可選 Retry-After header）
   commit_lock_full_409.json       # 409 LOCK_FULL
   commit_ok.json
   release_parked_confirmed.json   # reason = PARKED_CONFIRMED

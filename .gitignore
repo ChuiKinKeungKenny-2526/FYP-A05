@@ -45,6 +45,7 @@ Thumbs.db
 # 環境與密鑰
 .env
 .env.*
+!.env.example
 
 # AI 協作：每回合臨時檔（其餘 .ai/ 檔案照常入庫）
 .ai/TASK.md
@@ -59,8 +60,10 @@ repomix*.md
 # Python（tools/stub_server 等本地工具）
 __pycache__/
 *.pyc
+*.py[cod]
 .venv/
 venv/
+.pytest_cache/
 
 # 日誌與落地包（*_drop/、*_drop.zip 只喺本機用，唔入庫）
 *.log
@@ -69,3 +72,12 @@ venv/
 
 # Widget Preview related
 .widget_preview/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!ci/terraform-ci.tfvars
