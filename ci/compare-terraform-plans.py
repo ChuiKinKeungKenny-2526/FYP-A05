@@ -31,6 +31,12 @@ NOISY_KEYS = {
     "lastModifiedTime",
     "execution_count",
     "latest_created_execution",
+    "num_rows",
+    "num_bytes",
+    "num_long_term_bytes",
+    "latest_created_revision",
+    "latest_ready_revision",
+    "traffic_statuses",
 }
 
 
