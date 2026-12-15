@@ -1,0 +1,303 @@
+name: Deploy Backend
+
+"on":
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "執行動作（deploy：建置並發布新版本；rollback：30 秒切換流量至指定舊 Revision）"
+        required: true
+        type: choice
+        default: deploy
+        options:
+          - deploy
+          - rollback
+      note:
+        description: "發布或回溯備註（選填，例如：更新問卷欄位）"
+        required: false
+        type: string
+        default: ""
+      rollback_revision:
+        description: "回溯目標 Revision 名稱（只於 action=rollback 時必填，例如：backend-ai-service-00009-tfb）"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  deploy-backend:
+    name: deploy-backend
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      PROJECT_ID: total-velocity-507606-q2
+      REGION: asia-east2
+      AR_REPO: hkparking
+      SERVICE: backend-ai-service
+      IMAGE_BASE: asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server
+    steps:
+      - name: Validate inputs and WIF configuration (fail closed)
+        env:
+          ACTION: ${{ inputs.action }}
+          ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [[ "${ACTION}" != "deploy" && "${ACTION}" != "rollback" ]]; then
+            echo "::error::Invalid action '${ACTION}'. Must be 'deploy' or 'rollback'."
+            exit 1
+          fi
+          if [[ -z "${WIF_PROVIDER}" || -z "${DEPLOY_SA}" ]]; then
+            echo "::error::GitHub Actions variables GCP_WORKLOAD_IDENTITY_PROVIDER and/or GCP_DEPLOY_SERVICE_ACCOUNT are not set. Failing closed."
+            exit 1
+          fi
+          if [[ "${ACTION}" == "rollback" ]]; then
+            if [[ -z "${ROLLBACK_REVISION}" ]]; then
+              echo "::error::inputs.rollback_revision is required when action is 'rollback'."
+              exit 1
+            fi
+            if [[ ! "${ROLLBACK_REVISION}" =~ ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+              echo "::error::Invalid rollback_revision format '${ROLLBACK_REVISION}'."
+              exit 1
+            fi
+          fi
+          echo "Inputs and WIF repository variables validated for action=${ACTION}."
+
+      - name: Checkout
+        if: inputs.action == 'deploy'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Authenticate to Google Cloud (WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Read current serving revision
+        id: current
+        run: |
+          set -euo pipefail
+          SERVICE_JSON="$(gcloud run services describe "${SERVICE}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --format=json)"
+          OLD_REV="$(python3 -c '
+          import json, sys
+          data = json.loads(sys.stdin.read())
+          traffic = (data.get("status") or {}).get("traffic") or []
+          serving = [t for t in traffic if (t.get("percent") or 0) > 0 and t.get("revisionName")]
+          if serving:
+              best = max(serving, key=lambda t: t.get("percent") or 0)
+              print(best["revisionName"])
+          ' <<< "${SERVICE_JSON}")"
+          echo "old_rev=${OLD_REV}" >> "${GITHUB_OUTPUT}"
+          echo "Current serving revision: ${OLD_REV:-<none>}"
+
+      - name: Build, push, and resolve immutable digest
+        id: build
+        if: inputs.action == 'deploy'
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker asia-east2-docker.pkg.dev --quiet
+          SHA7="${GITHUB_SHA:0:7}"
+          IMAGE_TAG="${IMAGE_BASE}:sha-${SHA7}"
+          docker build -t "${IMAGE_TAG}" server
+          docker push "${IMAGE_TAG}"
+          DIGEST="$(gcloud artifacts docker images describe "${IMAGE_TAG}" \
+            --project="${PROJECT_ID}" \
+            --format='value(image_summary.digest)')"
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to resolve immutable sha256 digest for ${IMAGE_TAG} (got '${DIGEST}')."
+            exit 1
+          fi
+          IMAGE_DIGEST="${IMAGE_BASE}@${DIGEST}"
+          echo "sha7=${SHA7}" >> "${GITHUB_OUTPUT}"
+          echo "image_digest=${IMAGE_DIGEST}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved immutable image digest: ${IMAGE_DIGEST}"
+
+      - name: Deploy candidate revision (--no-traffic) and verify /health
+        id: candidate
+        if: inputs.action == 'deploy'
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest }}
+          OLD_REV: ${{ steps.current.outputs.old_rev }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy "${SERVICE}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --image="${IMAGE_DIGEST}" \
+            --no-traffic \
+            --tag=cand
+
+          SERVICE_JSON="$(gcloud run services describe "${SERVICE}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --format=json)"
+
+          CAND_PAIR="$(python3 -c '
+          import json, sys
+          data = json.loads(sys.stdin.read())
+          traffic = (data.get("status") or {}).get("traffic") or []
+          for t in traffic:
+              if t.get("tag") == "cand":
+                  rev = t.get("revisionName") or ""
+                  url = t.get("url") or ""
+                  print(f"{rev} {url}")
+                  sys.exit(0)
+          sys.exit(1)
+          ' <<< "${SERVICE_JSON}")" || {
+            echo "::error::Could not find traffic entry with tag 'cand' on ${SERVICE}. 100% traffic remains on ${OLD_REV:-previous}."
+            exit 1
+          }
+          read -r NEW_REV CAND_URL <<< "${CAND_PAIR}"
+
+          if [[ ! "${NEW_REV}" =~ ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || [[ "${CAND_URL}" != https://* ]]; then
+            echo "::error::Invalid candidate revision ('${NEW_REV}') or URL ('${CAND_URL}'). 100% traffic remains on ${OLD_REV:-previous}."
+            exit 1
+          fi
+
+          HEALTH_URL="${CAND_URL%/}/health"
+          echo "Checking candidate health endpoint: ${HEALTH_URL}"
+          HEALTH_OK=false
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 15 "${HEALTH_URL}"; then
+              echo ""
+              echo "Health check passed on attempt ${attempt}/6."
+              HEALTH_OK=true
+              break
+            fi
+            echo "Health check attempt ${attempt}/6 failed."
+            if [[ "${attempt}" -lt 6 ]]; then
+              sleep 5
+            fi
+          done
+
+          if [[ "${HEALTH_OK}" != "true" ]]; then
+            echo "::error::Health check failed for ${NEW_REV} (${HEALTH_URL}) after 6 attempts. Aborting traffic cut; 100% traffic remains on ${OLD_REV:-previous}."
+            exit 1
+          fi
+
+          echo "new_rev=${NEW_REV}" >> "${GITHUB_OUTPUT}"
+          echo "cand_url=${CAND_URL}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cut 100% traffic to new revision and sync cand tag
+        if: inputs.action == 'deploy'
+        env:
+          NEW_REV: ${{ steps.candidate.outputs.new_rev }}
+        run: |
+          set -euo pipefail
+          gcloud run services update-traffic "${SERVICE}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --to-revisions="${NEW_REV}=100" \
+            --set-tags="cand=${NEW_REV}"
+
+      - name: Push annotated deploy tag and write summary
+        if: inputs.action == 'deploy'
+        env:
+          ACTOR: ${{ github.actor }}
+          GITHUB_SHA: ${{ github.sha }}
+          SHA7: ${{ steps.build.outputs.sha7 }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest }}
+          NEW_REV: ${{ steps.candidate.outputs.new_rev }}
+          OLD_REV: ${{ steps.current.outputs.old_rev }}
+          CAND_URL: ${{ steps.candidate.outputs.cand_url }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          set -euo pipefail
+          TS_HKT="$(TZ=Asia/Hong_Kong date +%Y%m%d-%H%M)"
+          TAG_NAME="deploy/${TS_HKT}-${SHA7}"
+          SAFE_NOTE="${NOTE//$'\r'/ }"
+          SAFE_NOTE="${SAFE_NOTE//$'\n'/ }"
+          SAFE_NOTE="${SAFE_NOTE//|/\\|}"
+
+          TAG_MSG="$(printf 'Deploy %s (%s)\n\nActor: %s\nTime (HKT): %s\nNew Revision: %s\nOld Revision: %s\nImage Digest: %s\nNote: %s\n' \
+            "${SERVICE}" "${TAG_NAME}" "${ACTOR}" "${TS_HKT}" "${NEW_REV}" "${OLD_REV:-無}" "${IMAGE_DIGEST}" "${NOTE:-無}")"
+
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "${TAG_NAME}" -m "${TAG_MSG}" "${GITHUB_SHA}"
+          git push origin "refs/tags/${TAG_NAME}"
+
+          {
+            echo "## 後端部署成功摘要"
+            echo ""
+            echo "| 項目 | 內容 |"
+            echo "|---|---|"
+            echo "| 觸發者 | \`${ACTOR}\` |"
+            echo "| 執行時間 (HKT) | \`${TS_HKT}\` |"
+            echo "| Git Tag | \`${TAG_NAME}\` |"
+            echo "| 新 Revision | \`${NEW_REV}\` |"
+            echo "| 舊 Revision | \`${OLD_REV:-無}\` |"
+            echo "| Image Digest | \`${IMAGE_DIGEST}\` |"
+            echo "| 備註 | ${SAFE_NOTE:-（無）} |"
+            echo ""
+            if [[ -n "${OLD_REV}" ]]; then
+              echo "> **秒速回溯提示**：如需回溯至上一版本，請重新執行此 workflow，選擇 \`action = rollback\` 並於 \`rollback_revision\` 填入 \`${OLD_REV}\`。"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Verify target revision, cut 100% traffic (rollback), and write summary
+        if: inputs.action == 'rollback'
+        env:
+          ACTOR: ${{ github.actor }}
+          TARGET_REV: ${{ inputs.rollback_revision }}
+          OLD_REV: ${{ steps.current.outputs.old_rev }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          set -euo pipefail
+          REV_JSON="$(gcloud run revisions describe "${TARGET_REV}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --format=json)"
+
+          python3 -c '
+          import json, os, sys
+          data = json.loads(sys.stdin.read())
+          expected = os.environ["SERVICE"]
+          target = os.environ["TARGET_REV"]
+          labels = (data.get("metadata") or {}).get("labels") or {}
+          actual = labels.get("serving.knative.dev/service")
+          if actual != expected:
+              print(f"::error::Revision {target} belongs to service {actual!r}, expected {expected!r}.", file=sys.stderr)
+              sys.exit(1)
+          ' <<< "${REV_JSON}"
+
+          gcloud run services update-traffic "${SERVICE}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --to-revisions="${TARGET_REV}=100" \
+            --set-tags="cand=${TARGET_REV}"
+
+          TS_HKT="$(TZ=Asia/Hong_Kong date +%Y%m%d-%H%M)"
+          SAFE_NOTE="${NOTE//$'\r'/ }"
+          SAFE_NOTE="${SAFE_NOTE//$'\n'/ }"
+          SAFE_NOTE="${SAFE_NOTE//|/\\|}"
+
+          {
+            echo "## 後端秒速回溯完成摘要"
+            echo ""
+            echo "| 項目 | 內容 |"
+            echo "|---|---|"
+            echo "| 觸發者 | \`${ACTOR}\` |"
+            echo "| 執行時間 (HKT) | \`${TS_HKT}\` |"
+            echo "| 已切返嘅 Revision | \`${TARGET_REV}\` |"
+            echo "| 回溯前嘅 Revision | \`${OLD_REV:-無}\` |"
+            echo "| 備註 | ${SAFE_NOTE:-（無）} |"
+          } >> "${GITHUB_STEP_SUMMARY}"
