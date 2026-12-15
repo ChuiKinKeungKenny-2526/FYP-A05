@@ -133,3 +133,10 @@ variable "backend_traffic_tag" {
   description = "Traffic tag that exists live on the same revision."
   default     = "cand"
 }
+
+variable "context_jobs_image" {
+  type        = string
+  description = "Digest-pinned server/ image URI for J1 occupancy history capture and context polling Cloud Run jobs."
+  default     = "asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server@sha256:a2209fe529288098e36fec458332d88db41d38e3cfc720c6eb2401da75d0bb91"
+  nullable    = false
+}
