@@ -5,6 +5,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .context_tags import MAX_TRIP_REPORT_ISSUE_TAGS, IssueTagCode
+
 
 class Preference(StrEnum):
     INDOOR_ONLY = "INDOOR_ONLY"
@@ -116,6 +118,15 @@ class TripReportFeedback(StrictModel):
     rating_tag: Literal["GOOD", "OK", "BAD"]
     perk_status_tag: Literal["VALID", "INVALID", "NONE"]
     perk_notes: str = Field(default="", max_length=140)
+    issue_tags: list[IssueTagCode] = Field(
+        default_factory=list,
+        max_length=MAX_TRIP_REPORT_ISSUE_TAGS,
+    )
+
+    @field_validator("issue_tags", mode="after")
+    @classmethod
+    def deduplicate_issue_tags(cls, value: list[IssueTagCode]) -> list[IssueTagCode]:
+        return list(dict.fromkeys(value))
 
 
 class TripReportRequest(StrictModel):
