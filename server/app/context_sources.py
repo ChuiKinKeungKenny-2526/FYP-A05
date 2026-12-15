@@ -604,12 +604,18 @@ def _local_tag(tag: str) -> str:
 
 
 def _child_text(element: ET.Element, *names: str) -> str:
-    wanted = {name.lower() for name in names}
+    by_tag: dict[str, str] = {}
     for child in element:
-        if _local_tag(child.tag).lower() in wanted:
-            text = (child.text or "").strip()
-            if text:
-                return text
+        tag = _local_tag(child.tag).lower()
+        if tag in by_tag:
+            continue
+        text = (child.text or "").strip()
+        if text:
+            by_tag[tag] = text
+    for name in names:
+        text = by_tag.get(name.lower())
+        if text:
+            return text
     return ""
 
 
@@ -704,24 +710,35 @@ def parse_td_special_traffic(
         for elem in root.iter():
             if _local_tag(elem.tag).lower() != "message":
                 continue
-            msg_id = _child_text(elem, "msgID", "msg_id")
+            msg_id = _child_text(elem, "msgID", "msg_id", "INCIDENT_NUMBER", "ID")
             if not msg_id:
                 raise ValueError("message missing msgID")
 
-            raw_headline = _child_text(elem, "Headline", "headline")
-            chin_text = _child_text(elem, "ChinText", "chintext")
-            eng_text = _child_text(elem, "EngText", "engtext")
+            raw_headline = _child_text(
+                elem,
+                "Headline",
+                "headline",
+                "INCIDENT_HEADING_CN",
+                "INCIDENT_HEADING_EN",
+            )
+            chin_text = _child_text(elem, "ChinText", "chintext", "CONTENT_CN", "INCIDENT_DETAIL_CN")
+            eng_text = _child_text(elem, "EngText", "engtext", "CONTENT_EN", "INCIDENT_DETAIL_EN")
             text = chin_text or eng_text or raw_headline
             headline = raw_headline or text
             if not headline or not text:
                 raise ValueError(f"message {msg_id} missing headline/text")
 
-            incident_status = _child_text(elem, "IncidentStatus")
-            current_status = _child_text(elem, "CurrentStatus")
+            incident_status = _child_text(
+                elem,
+                "IncidentStatus",
+                "INCIDENT_STATUS_EN",
+                "INCIDENT_STATUS_CN",
+            )
+            current_status = _child_text(elem, "CurrentStatus", "INCIDENT_STATUS_CN")
             if _is_ended_incident(incident_status, current_status):
                 continue
 
-            raw_ref_date = _child_text(elem, "ReferenceDate")
+            raw_ref_date = _child_text(elem, "ReferenceDate", "ANNOUNCEMENT_DATE")
             reference_date = _parse_td_reference_date(raw_ref_date) if raw_ref_date else None
             status_value = incident_status or current_status or "ACTIVE"
 
