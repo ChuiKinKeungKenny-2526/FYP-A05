@@ -1,4 +1,6 @@
 // r6：GoogleNavEngine 生命週期（用 adapter 假 SDK／view；唔代表真 Navigation SDK 行為已驗證）。
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:copilot/core/nav/google_nav_engine.dart';
@@ -44,6 +46,25 @@ class FakeSdk extends NavSdk {
   Future<void> startGuidance() async => calls.add('start');
   @override
   Future<void> stopGuidance() async => calls.add('stop');
+
+  final etaController = StreamController<RemainingTimeOrDistanceChangedEvent>.broadcast();
+  @override
+  StreamSubscription<RemainingTimeOrDistanceChangedEvent> watchRemaining(
+    OnRemainingTimeOrDistanceChangedEventCallback listener,
+  ) {
+    calls.add('watchRemaining');
+    return etaController.stream.listen(listener);
+  }
+
+  void emitEta({required double seconds, required double meters}) {
+    etaController.add(
+      RemainingTimeOrDistanceChangedEvent(
+        remainingDistance: meters,
+        remainingTime: seconds,
+        delaySeverity: TrafficDelaySeverity.light,
+      ),
+    );
+  }
 }
 
 class FakeView implements NavViewOps {
@@ -205,5 +226,31 @@ void main() {
     await engine.syncUserLocation(22.33, 114.17);
     expect(sdk.calls, isNot(contains('loc')));
     expect(sdk.calls, isNot(contains('unsetLoc')));
+  });
+
+  test('R10-1 remaining time/distance events feed engine.eta and clear on stopGuidance', () async {
+    final sdk = FakeSdk()..locationGranted = true;
+    final engine = GoogleNavEngine(sdk: sdk);
+    final view = FakeView(sdk);
+    await engine.attachView(view);
+    expect(engine.eta, isNotNull);
+    expect(engine.eta!.value, isNull);
+    expect(await engine.startGuidanceTo(title: '朗豪坊', lat: 22.31, lng: 114.16), isTrue);
+    expect(sdk.calls, contains('watchRemaining'));
+    sdk.emitEta(seconds: 95, meters: 820);
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.eta!.value?.remainingSeconds, 95);
+    expect(engine.eta!.value?.remainingMeters, 820);
+    await engine.stopGuidance();
+    expect(engine.eta!.value, isNull);
+  });
+
+  test('R10-2 re-starting guidance keeps one listener', () async {
+    final sdk = FakeSdk()..locationGranted = true;
+    final engine = GoogleNavEngine(sdk: sdk);
+    await engine.attachView(FakeView(sdk));
+    await engine.startGuidanceTo(title: 'A', lat: 22.31, lng: 114.16);
+    await engine.startGuidanceTo(title: 'B', lat: 22.32, lng: 114.17);
+    expect(sdk.calls.where((c) => c == 'watchRemaining'), hasLength(1));
   });
 }
