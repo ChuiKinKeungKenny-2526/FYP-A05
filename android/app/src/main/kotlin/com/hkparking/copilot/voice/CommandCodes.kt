@@ -135,11 +135,27 @@ object CommandCodes {
     if (dest != null) {
       return cleanName(dest.groupValues[1])
     }
+    val natural = NATURAL_DESTINATION.find(text.trim())
+    if (natural != null) {
+      return cleanName(natural.groupValues[1])
+    }
     return null
   }
 
-  private fun cleanName(raw: String): String {
-    return raw.trim().trimEnd('。', '！', '!', '？', '?', '，', ',')
+  private fun cleanName(raw: String): String? {
+    var current = raw.trim().trimEnd(*TRAILING_PUNCTUATION)
+    while (current.isNotEmpty()) {
+      val suffix = TRAILING_SUFFIXES.firstOrNull { current.endsWith(it) }
+      if (suffix != null) {
+        current = current.dropLast(suffix.length).trim().trimEnd(*TRAILING_PUNCTUATION)
+        continue
+      }
+      break
+    }
+    if (current.isEmpty() || current in NON_DESTINATION_TOKENS) {
+      return null
+    }
+    return current
   }
 
   private fun isConfirm(text: String): Boolean {
@@ -158,6 +174,18 @@ object CommandCodes {
   private val FIND_TOKENS = listOf("我要泊車", "泊車", "搵位", "出發")
   private val GO_DESTINATION = Regex("""泊車助手[，,]\s*去\s*(.+)""")
   private val DESTINATION = Regex("""目的地\s*(.+)""")
+  private val NATURAL_DESTINATION = Regex(
+    """^(?:(?:泊車助手|泊得住)[，,、\s]*)?(?:想轉去|幫我轉去|幫我改去|幫我去|帶我去|我想去|轉去|改去|兜去|想去|去)\s*(.+)$""",
+  )
+  private val TRAILING_PUNCTUATION = charArrayOf('。', '！', '!', '？', '?', '，', ',', '、', '…')
+  private val TRAILING_SUFFIXES = listOf(
+    "停車場", "停車塲", "睇吓", "睇下", "嗰邊", "嗰頭", "附近", "泊車", "搵位", "呀", "啦", "囉", "吖", "先",
+  )
+  private val NON_DESTINATION_TOKENS = setOf(
+    "附近", "呢度", "而家位置", "呢個", "嗰個", "邊度", "邊度好", "邊到",
+    "泊車", "搵位", "出發", "我要泊車", "停車場", "停車塲",
+    "下一個", "第二個", "轉場", "取消", "唔使", "唔好", "收埋", "等等",
+  )
 }
 
 // FROZEN Step1 — NOT SoT; behavior mirror for FBS compile only; do not edit; delete after Step3 FBS removal

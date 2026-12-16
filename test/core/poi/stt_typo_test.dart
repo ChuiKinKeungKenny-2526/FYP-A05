@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:copilot/core/poi/local_poi_trie.dart';
@@ -8,7 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final trie = LocalPoiTrie.fromJsonString(File('assets/poi/hk_poi_master.json').readAsStringSync());
-  final typo = SttTypoCorpus.fromJsonString(File('assets/poi/stt_typo_corpus.json').readAsStringSync());
+  final corpusText = File('assets/poi/stt_typo_corpus.json').readAsStringSync();
+  final typo = SttTypoCorpus.fromJsonString(corpusText);
   final resolver = PoiNameResolver(trie: trie, typo: typo);
 
   test('normalize already resolves spaced latin', () {
@@ -36,6 +38,70 @@ void main() {
       expect(result, isA<Hit>(), reason: entry.key);
       expect((result as Hit).poi.id, entry.value, reason: entry.key);
     }
-    expect(typo.entries.length, greaterThanOrEqualTo(11));
+    expect(typo.entries.length, greaterThanOrEqualTo(40));
+  });
+
+  test('all corpus entries are valid, unique, and resolve to Hit POIs', () {
+    final decoded = jsonDecode(corpusText);
+    expect(decoded, isA<List>());
+    final list = decoded as List;
+    expect(list.length, inInclusiveRange(40, 55));
+
+    final seenFrom = <String>{};
+    for (final item in list) {
+      final map = item as Map<String, Object?>;
+      final from = map['from'] as String;
+      final to = map['to'] as String;
+      final normFrom = LocalPoiTrie.normalize(from);
+      expect(seenFrom.add(normFrom), isTrue, reason: 'duplicate from: $from');
+
+      final targetResult = resolver.resolve(to);
+      expect(targetResult, isA<Hit>(), reason: 'to=$to');
+      final fromResult = resolver.resolve(from);
+      expect(fromResult, isA<Hit>(), reason: 'from=$from -> to=$to');
+      expect((fromResult as Hit).poi.id, (targetResult as Hit).poi.id, reason: '$from vs $to');
+    }
+  });
+
+  test('expanded homophones and major mall aliases hit exact POIs', () {
+    const expected = {
+      '狼毫坊': 'ig:560878',
+      '原方': 'ig:541705',
+      '尖沙嘴': 'pn:2423',
+      '銅羅灣': 'pn:95',
+      '網角': 'pn:1132',
+      '官塘': 'pn:783',
+      '全灣': 'pn:2474',
+      '少田': 'pn:1717',
+      '希順': 'ig:555531',
+      '希慎': 'ig:555531',
+      'Hysan': 'ig:555531',
+      '新世紀': 'ig:541225',
+      'MOKO': 'ig:541225',
+      'Elements': 'ig:541705',
+      'FW': 'ig:530276',
+      'HC': 'ig:530031',
+      'LP': 'ig:560878',
+      'PP': 'ig:563812',
+      '太古廣場': 'ig:563812',
+      '太古廣塲': 'ig:563812',
+      '太古城': 'ig:533687',
+      'K11': 'ig:21137900',
+      '新城市廣塲': 'ig:539328',
+      'YOHO': 'ig:21138105',
+      '形點': 'ig:21138105',
+      '國金': 'ig:548350',
+      'a p m': 'ig:558653',
+      'i f c': 'ig:548350',
+    };
+    for (final entry in expected.entries) {
+      final result = resolver.resolve(entry.key);
+      expect(result, isA<Hit>(), reason: entry.key);
+      expect((result as Hit).poi.id, entry.value, reason: entry.key);
+    }
+
+    final cityplaza = resolver.resolve('太古城') as Hit;
+    final pacificPlace = resolver.resolve('太古廣場') as Hit;
+    expect(cityplaza.poi.id, isNot(pacificPlace.poi.id));
   });
 }
