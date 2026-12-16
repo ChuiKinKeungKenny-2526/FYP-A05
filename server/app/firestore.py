@@ -8,6 +8,12 @@ from google.cloud.firestore_v1.async_transaction import async_transactional
 
 from .config import Settings
 from .context_tags import MAX_TRIP_REPORT_ISSUE_TAGS, IssueTagCode
+from .demo import (
+    DEFAULT_DEMO_SCENARIO_ID,
+    DEMO_REPORTS_COLLECTION,
+    DEMO_SCENARIOS_COLLECTION,
+    validate_scenario_id,
+)
 from .firestore_errors import LockFullError
 from . import lock_policy
 from .lock_policy import LockConflictError, SessionMissingError
@@ -495,6 +501,54 @@ class FirestoreRepository:
                 merge=True,
             )
         )
+
+    async def get_demo_scenario(
+        self,
+        scenario_id: str = DEFAULT_DEMO_SCENARIO_ID,
+    ) -> dict[str, Any] | None:
+        """Read ``demo_scenarios/{scenario_id}`` without touching production collections."""
+        clean_id = validate_scenario_id(scenario_id)
+        snapshot = await (
+            self._client.collection(DEMO_SCENARIOS_COLLECTION)
+            .document(clean_id)
+            .get()
+        )
+        if not snapshot.exists:
+            return None
+        data = snapshot.to_dict() or {}
+        return data if data else None
+
+    async def create_demo_report(self, report: dict[str, Any]) -> dict[str, Any]:
+        """Write an isolated demo report to ``demo_reports`` with server-enforced ``is_demo=True``.
+
+        Never touches ``carpark_pain_points``, ``reports``, ``active_sessions``,
+        ``virtual_locks``, ``carpark_capacity``, or BigQuery.
+        """
+        scenario_id = validate_scenario_id(
+            report.get("scenario_id") or DEFAULT_DEMO_SCENARIO_ID
+        )
+        raw_perk_notes = report.get("perk_notes")
+        perk_notes = "" if raw_perk_notes is None else str(raw_perk_notes)
+        raw_issue_tags = report.get("issue_tags") or []
+        record: dict[str, Any] = {
+            "session_id": str(report["session_id"]),
+            "carpark_id": str(report["carpark_id"]),
+            "scenario_id": scenario_id,
+            "trip_timestamp": int(report["trip_timestamp"]),
+            "rating_tag": str(report["rating_tag"]),
+            "perk_status_tag": str(report["perk_status_tag"]),
+            "perk_notes": perk_notes,
+            "issue_tags": [str(tag) for tag in raw_issue_tags],
+            "is_demo": True,
+            "created_at": datetime.now(UTC),
+        }
+        doc_ref = self._client.collection(DEMO_REPORTS_COLLECTION).document()
+        await doc_ref.set(record)
+        return {
+            "status": "ok",
+            "report_id": doc_ref.id,
+            "is_demo": True,
+        }
 
 
 def _end_of_hkt_day(now: datetime) -> datetime:

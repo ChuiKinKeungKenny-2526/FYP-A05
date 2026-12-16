@@ -3,15 +3,17 @@ import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.config import Settings
+from app.demo import DEFAULT_DEMO_SCENARIO_ID, SCENARIO_ID_PATTERN, resolve_demo_scenario
 from app.firestore import ContentionError, FirestoreRepository, LockFullError
 from app.lock_policy import LockConflictError
 from app.models import (
     CommitRequest,
     CrowdReportRequest,
+    DemoReportRequest,
     RecommendRequest,
     ReleaseRequest,
     SyncOutboxRequest,
@@ -213,6 +215,31 @@ def create_app(
         except PermissionError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         return {"status": "ACCEPTED", "session_id": body.session_id}
+
+    @app.get("/v1/demo/scenarios")
+    async def demo_scenarios(
+        request: Request,
+        scenario_id: str = Query(
+            default=DEFAULT_DEMO_SCENARIO_ID,
+            min_length=1,
+            max_length=64,
+            pattern=SCENARIO_ID_PATTERN,
+        ),
+    ):
+        try:
+            doc = await request.app.state.repository.get_demo_scenario(scenario_id)
+            return resolve_demo_scenario(scenario_id, doc)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @app.post("/v1/demo/reports", status_code=201)
+    async def demo_reports(body: DemoReportRequest, request: Request):
+        try:
+            return await request.app.state.repository.create_demo_report(
+                body.model_dump()
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
 
     return app
 
