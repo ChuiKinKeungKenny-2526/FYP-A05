@@ -9,11 +9,17 @@ class ConfirmOutcome {
 }
 
 class ReportOutcome {
-  const ReportOutcome({required this.ok, required this.posted, this.reason});
+  const ReportOutcome({
+    required this.ok,
+    required this.posted,
+    this.reason,
+    this.demoIsolated = false,
+  });
 
   final bool ok;
   final bool posted;
   final String? reason;
+  final bool demoIsolated;
 }
 
 abstract class SyncApi {
@@ -25,6 +31,17 @@ abstract class SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
+  });
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
   });
 }
 

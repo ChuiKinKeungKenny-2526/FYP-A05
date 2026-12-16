@@ -71,8 +71,9 @@ object TripPlatformBridge {
 
   private var appContext: android.content.Context? = null
 
-  /** TripRuntime.modePrefKey。今日行程以外，只多呢個 App 模式 key。 */
+  /** TripRuntime.modePrefKey / tagDemoPrefKey。今日行程以外，只多呢兩個 App 模式 key。 */
   internal const val APP_MODE_PREFS_KEY = "hkp_app_mode"
+  internal const val TAG_DEMO_PREFS_KEY = "hkp_tag_demo_enabled"
 
   /** JVM 測試注入；正式路徑用 SharedPreferences。 */
   internal var prefsOverride: com.hkparking.copilot.trip.PrefsPort? = null
@@ -320,6 +321,7 @@ object TripPlatformBridge {
       NativeConfig.TODAY_TRIPS_JSON_KEY to prefs.getString(NativeConfig.TODAY_TRIPS_JSON_KEY),
       NativeConfig.TODAY_TRIPS_HKT_DATE_KEY to prefs.getString(NativeConfig.TODAY_TRIPS_HKT_DATE_KEY),
       APP_MODE_PREFS_KEY to prefs.getString(APP_MODE_PREFS_KEY),
+      TAG_DEMO_PREFS_KEY to prefs.getString(TAG_DEMO_PREFS_KEY),
     )
   }
 
@@ -327,7 +329,8 @@ object TripPlatformBridge {
     val key = args["key"] as? String ?: ""
     if (key != NativeConfig.TODAY_TRIPS_JSON_KEY &&
       key != NativeConfig.TODAY_TRIPS_HKT_DATE_KEY &&
-      key != APP_MODE_PREFS_KEY
+      key != APP_MODE_PREFS_KEY &&
+      key != TAG_DEMO_PREFS_KEY
     ) {
       return com.hkparking.copilot.BridgeResult(ok = false, errorCode = "PREF_KEY", message = key)
     }

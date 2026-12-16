@@ -80,6 +80,7 @@ class _CountingSync implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async {
     tripPosts += 1;
     debugPrint('HKP_FEEDBACK_FIXTURE trip_report posts=$tripPosts session=$sessionId');
@@ -94,6 +95,27 @@ class _CountingSync implements SyncApi {
       shouldTurnReady: false,
     );
   }
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) =>
+      submitTripReport(
+        sessionId: sessionId,
+        carparkId: carparkId,
+        ratingTag: ratingTag,
+        perkStatusTag: perkStatusTag,
+        perkNotes: perkNotes,
+        tripTimestampSec: tripTimestampSec,
+        issueTags: issueTags,
+      );
 }
 
 class _AlwaysOnline implements NetworkStatusProvider {

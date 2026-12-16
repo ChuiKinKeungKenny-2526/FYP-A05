@@ -219,4 +219,88 @@ void main() {
     expect(emojiNotes.endsWith(emoji), isTrue);
     expect(emojiNotes.codeUnitAt(emojiNotes.length - 1), inInclusiveRange(0xDC00, 0xDFFF));
   });
+
+  test('trip report includes up to 3 valid issue_tags and rejects invalid or >3 tags', () async {
+    final transport = FakeApiTransport([
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+    ]);
+    final client = ApiClient(transport, sleeper: (_) async {});
+
+    final okOutcome = await client.submitTripReport(
+      sessionId: 's1',
+      carparkId: 'cp1',
+      ratingTag: 'GOOD',
+      perkStatusTag: 'VALID',
+      tripTimestampSec: 1700000000,
+      issueTags: ['NARROW_ENTRANCE', 'TIGHT_BAYS', 'TIGHT_BAYS', 'EXIT_QUEUE_SLOW'],
+    );
+    expect(okOutcome.succeeded, isTrue);
+    final sent = jsonDecode(transport.calls.single.body) as Map<String, Object?>;
+    final feedback = sent['feedback'] as Map<String, Object?>;
+    expect(feedback['issue_tags'], ['NARROW_ENTRANCE', 'TIGHT_BAYS', 'EXIT_QUEUE_SLOW']);
+
+    final tooMany = await client.submitTripReport(
+      sessionId: 's1',
+      carparkId: 'cp1',
+      ratingTag: 'GOOD',
+      perkStatusTag: 'VALID',
+      tripTimestampSec: 1700000000,
+      issueTags: ['NARROW_ENTRANCE', 'TIGHT_BAYS', 'EXIT_QUEUE_SLOW', 'LOW_HEIGHT_LIMIT'],
+    );
+    expect(tooMany.attempts, 0);
+
+    final invalidCode = await client.submitTripReport(
+      sessionId: 's1',
+      carparkId: 'cp1',
+      ratingTag: 'GOOD',
+      perkStatusTag: 'VALID',
+      tripTimestampSec: 1700000000,
+      issueTags: ['UNKNOWN_TAG'],
+    );
+    expect(invalidCode.attempts, 0);
+    expect(transport.calls, hasLength(1));
+  });
+
+  test('submitDemoReport posts 8-key payload to /v1/demo/reports and accepts 201', () async {
+    final transport = FakeApiTransport([
+      const HttpResult(statusCode: 201, bodyJson: '{"status":"ACCEPTED","is_demo":true}'),
+    ]);
+    final client = ApiClient(transport, sleeper: (_) async {});
+
+    final out = await client.submitDemoReport(
+      sessionId: 'demo-s1',
+      carparkId: 'CP_LANGHAM',
+      scenarioId: 'default',
+      ratingTag: 'OK',
+      perkStatusTag: 'VALID',
+      perkNotes: '示範備註',
+      tripTimestampSec: 1700000000,
+      issueTags: ['TIGHT_BAYS', 'EXIT_QUEUE_SLOW'],
+    );
+    expect(out.succeeded, isTrue);
+    expect(out.httpStatus, 201);
+    expect(transport.calls.single.path, ApiClient.DEMO_REPORT);
+    final sent = jsonDecode(transport.calls.single.body) as Map<String, Object?>;
+    expect(sent, {
+      'session_id': 'demo-s1',
+      'carpark_id': 'CP_LANGHAM',
+      'scenario_id': 'default',
+      'trip_timestamp': 1700000000,
+      'rating_tag': 'OK',
+      'perk_status_tag': 'VALID',
+      'perk_notes': '示範備註',
+      'issue_tags': ['TIGHT_BAYS', 'EXIT_QUEUE_SLOW'],
+    });
+
+    final badScenario = await client.submitDemoReport(
+      sessionId: 'demo-s1',
+      carparkId: 'CP_LANGHAM',
+      scenarioId: '../escape',
+      ratingTag: 'OK',
+      perkStatusTag: 'VALID',
+      tripTimestampSec: 1700000000,
+    );
+    expect(badScenario.attempts, 0);
+    expect(transport.calls, hasLength(1));
+  });
 }

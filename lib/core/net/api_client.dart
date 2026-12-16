@@ -13,6 +13,27 @@ import 'api_transport.dart';
 import 'http_result.dart';
 import 'recommend_response.dart';
 
+final RegExp _demoScenarioIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
+
+bool isValidDemoScenarioId(String value) {
+  if (value.isEmpty || value.contains('/') || value.contains('..')) {
+    return false;
+  }
+  return _demoScenarioIdPattern.hasMatch(value);
+}
+
+/// 驗證並去重 `issue_tags`（最多 3 個合法 `IssueTagCode`）。不合法即回 null。
+List<String>? sanitizeIssueTags(List<String> raw) {
+  final out = <String>[];
+  for (final item in raw) {
+    final code = item.trim();
+    if (!AppConfig.tripIssueTagCodes.contains(code)) return null;
+    if (!out.contains(code)) out.add(code);
+    if (out.length > AppConfig.tripIssueTagsMaxCount) return null;
+  }
+  return out;
+}
+
 /// 備註上限係 UTF-16 code unit。截斷如果會切開 emoji 的高位代理，就退一格。
 String truncatePerkNotes(String value, int maxChars) {
   if (maxChars <= 0) return '';
@@ -24,16 +45,19 @@ String truncatePerkNotes(String value, int maxChars) {
   return value.substring(0, end);
 }
 
-/// 雲端 TripReportRequest 只收這三個頂層欄。枚舉不合法就回 null，呼叫方不得送出。
+/// 雲端 TripReportRequest 只收這三個頂層欄；`issue_tags` 只有非空先放入 `feedback`。枚舉不合法就回 null，呼叫方不得送出。
 Map<String, Object?>? tripReportWirePayload({
   required String sessionId,
   required String ratingTag,
   required String perkStatusTag,
   required String perkNotes,
   required int tripTimestampSec,
+  List<String> issueTags = const [],
 }) {
   if (!AppConfig.tripRatingTags.contains(ratingTag)) return null;
   if (!AppConfig.tripPerkStatusTags.contains(perkStatusTag)) return null;
+  final cleanTags = sanitizeIssueTags(issueTags);
+  if (cleanTags == null) return null;
   return {
     'session_id': sessionId,
     'trip_timestamp': tripTimestampSec,
@@ -41,7 +65,38 @@ Map<String, Object?>? tripReportWirePayload({
       'rating_tag': ratingTag,
       'perk_status_tag': perkStatusTag,
       'perk_notes': truncatePerkNotes(perkNotes, NativeConfig.TODAY_TRIP_NOTES_MAX_CHARS),
+      if (cleanTags.isNotEmpty) 'issue_tags': cleanTags,
     },
+  };
+}
+
+/// 雲端 DemoReportRequest 隔離端點 payload（DEC-025）。不合法即回 null。
+Map<String, Object?>? demoReportWirePayload({
+  required String sessionId,
+  required String carparkId,
+  String scenarioId = AppConfig.defaultDemoScenarioId,
+  required String ratingTag,
+  required String perkStatusTag,
+  required String perkNotes,
+  required int tripTimestampSec,
+  List<String> issueTags = const [],
+}) {
+  if (sessionId.trim().isEmpty || sessionId.contains('/') || sessionId.length > 128) return null;
+  if (carparkId.trim().isEmpty || carparkId.contains('/') || carparkId.length > 128) return null;
+  if (!isValidDemoScenarioId(scenarioId)) return null;
+  if (!AppConfig.tripRatingTags.contains(ratingTag)) return null;
+  if (!AppConfig.tripPerkStatusTags.contains(perkStatusTag)) return null;
+  final cleanTags = sanitizeIssueTags(issueTags);
+  if (cleanTags == null) return null;
+  return {
+    'session_id': sessionId,
+    'carpark_id': carparkId,
+    'scenario_id': scenarioId,
+    'trip_timestamp': tripTimestampSec,
+    'rating_tag': ratingTag,
+    'perk_status_tag': perkStatusTag,
+    'perk_notes': truncatePerkNotes(perkNotes, NativeConfig.TODAY_TRIP_NOTES_MAX_CHARS),
+    'issue_tags': cleanTags,
   };
 }
 
@@ -167,6 +222,8 @@ class ApiClient {
   static const String SYNC = '/v1/sync/outbox';
   static const String CROWD = '/v1/feedback/crowd-report';
   static const String TRIP = '/v1/feedback/trip-report';
+  static const String DEMO_SCENARIOS = '/v1/demo/scenarios';
+  static const String DEMO_REPORT = '/v1/demo/reports';
   static const List<String> ENDPOINTS = [RECOMMEND, COMMIT, RELEASE, SYNC, CROWD, TRIP];
 
   static const int _httpOk = 200;
@@ -292,6 +349,7 @@ class ApiClient {
     required String perkStatusTag,
     String perkNotes = '',
     required int tripTimestampSec,
+    List<String> issueTags = const [],
     String? photoUrl,
   }) {
     // carparkId 只留喺呼叫簽名。雲端 trip-report 唔核對車場，所以唔放入 body。
@@ -303,9 +361,36 @@ class ApiClient {
       perkStatusTag: perkStatusTag,
       perkNotes: perkNotes,
       tripTimestampSec: tripTimestampSec,
+      issueTags: issueTags,
     );
     if (payload == null) return Future.value(_localReject());
     return _dispatch(TRIP, payload, null, graded: true, ready: false, silentConflict: true);
+  }
+
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    String scenarioId = AppConfig.defaultDemoScenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    String perkNotes = '',
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+    String? photoUrl,
+  }) {
+    if (photoUrl != null) return Future.value(_localReject());
+    final payload = demoReportWirePayload(
+      sessionId: sessionId,
+      carparkId: carparkId,
+      scenarioId: scenarioId,
+      ratingTag: ratingTag,
+      perkStatusTag: perkStatusTag,
+      perkNotes: perkNotes,
+      tripTimestampSec: tripTimestampSec,
+      issueTags: issueTags,
+    );
+    if (payload == null) return Future.value(_localReject());
+    return _dispatch(DEMO_REPORT, payload, null, graded: true, ready: false, silentConflict: true);
   }
 
   CallOutcome _localReject() => const CallOutcome(

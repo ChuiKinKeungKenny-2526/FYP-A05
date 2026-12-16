@@ -56,12 +56,20 @@ class V2TripView {
   }
 }
 
-/// 今日行程「收據」頁：候選 → 確認已泊妥 → 三格反饋 → 已提交。
+/// 今日行程「收據」頁：候選 → 確認已泊妥 → 三格反饋＋狀況標籤 → 已提交。
 class TripsPage extends StatefulWidget {
-  const TripsPage({super.key, this.store, this.sync});
+  const TripsPage({
+    super.key,
+    this.store,
+    this.sync,
+    this.demoReportMode,
+    this.demoScenarioId,
+  });
 
   final TodayTripStore? store;
   final TodayTripSync? sync;
+  final bool? demoReportMode;
+  final String? demoScenarioId;
 
   @override
   State<TripsPage> createState() => _TripsPageState();
@@ -69,6 +77,7 @@ class TripsPage extends StatefulWidget {
 
 class _TripsPageState extends State<TripsPage> {
   List<V2TripView> _trips = const [];
+  final Set<String> _demoSubmittedSessionIds = <String>{};
   bool _loading = true;
   TodayTripStore? _store;
   TodayTripSync? _sync;
@@ -86,12 +95,33 @@ class _TripsPageState extends State<TripsPage> {
   }
 
   @override
+  void didUpdateWidget(covariant TripsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextStore = widget.store ?? TripRuntime.instance.store;
+    final nextSync = widget.sync ?? TripRuntime.instance.sync;
+    if (!identical(_store, nextStore) || !identical(_sync, nextSync)) {
+      _store?.removeListener(_onTripsChanged);
+      _store = nextStore;
+      _sync = nextSync;
+      _store?.addListener(_onTripsChanged);
+      _reload();
+    }
+  }
+
+  @override
   void dispose() {
     _store?.removeListener(_onTripsChanged);
     super.dispose();
   }
 
   void _onTripsChanged() {
+    _reload();
+  }
+
+  void _onFeedbackSubmitted(String sessionId, {required bool demoIsolated}) {
+    if (demoIsolated) {
+      _demoSubmittedSessionIds.add(sessionId);
+    }
     _reload();
   }
 
@@ -183,8 +213,11 @@ class _TripsPageState extends State<TripsPage> {
                     return _TripReceipt(
                       trip: trip,
                       sync: _sync,
+                      demoReportMode: widget.demoReportMode,
+                      demoScenarioId: widget.demoScenarioId,
+                      submittedAsDemo: _demoSubmittedSessionIds.contains(trip.sessionId),
                       onConfirm: () => _confirm(trip.sessionId),
-                      onFeedbackSubmitted: _reload,
+                      onFeedbackSubmitted: (demoIsolated) => _onFeedbackSubmitted(trip.sessionId, demoIsolated: demoIsolated),
                     );
                   },
                 ),
@@ -196,14 +229,20 @@ class _TripReceipt extends StatelessWidget {
   const _TripReceipt({
     required this.trip,
     required this.sync,
+    required this.demoReportMode,
+    required this.demoScenarioId,
+    required this.submittedAsDemo,
     required this.onConfirm,
     required this.onFeedbackSubmitted,
   });
 
   final V2TripView trip;
   final TodayTripSync? sync;
+  final bool? demoReportMode;
+  final String? demoScenarioId;
+  final bool submittedAsDemo;
   final VoidCallback onConfirm;
-  final VoidCallback onFeedbackSubmitted;
+  final ValueChanged<bool> onFeedbackSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -274,14 +313,21 @@ class _TripReceipt extends StatelessWidget {
               carparkId: trip.carparkId,
               parkedAtEpochMs: trip.parkedAtEpochMs,
               sync: sync,
-              onSubmitted: onFeedbackSubmitted,
+              demoReportMode: demoReportMode,
+              demoScenarioId: demoScenarioId,
+              onSubmittedOutcome: onFeedbackSubmitted,
             ),
           if (isConfirmed && trip.feedbackSubmitted)
-            const Row(
+            Row(
               children: [
-                Icon(Icons.check_circle_rounded, color: V2.vacancyGo, size: 19),
-                SizedBox(width: 8),
-                Text('已提交反饋', style: TextStyle(color: V2.textSecondary, fontSize: 15, fontWeight: FontWeight.w600)),
+                const Icon(Icons.check_circle_rounded, color: V2.vacancyGo, size: 19),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    submittedAsDemo ? '已提交至示範紀錄（唔影響正式資料）' : '已提交反饋',
+                    style: const TextStyle(color: V2.textSecondary, fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                ),
               ],
             ),
         ],
@@ -335,7 +381,7 @@ class _ChoicePill extends StatelessWidget {
   }
 }
 
-/// 三格反饋：整體評價、優惠狀態、備註、提交。wire value 照舊英文 code。
+/// 三格反饋＋可選現場狀況標籤：整體評價、優惠狀態、現場狀況（最多 3 項）、備註、提交。wire value 照舊英文 code。
 class V2FeedbackBar extends StatefulWidget {
   const V2FeedbackBar({
     super.key,
@@ -343,14 +389,20 @@ class V2FeedbackBar extends StatefulWidget {
     required this.carparkId,
     required this.parkedAtEpochMs,
     this.sync,
+    this.demoReportMode,
+    this.demoScenarioId,
     this.onSubmitted,
+    this.onSubmittedOutcome,
   });
 
   final String sessionId;
   final String carparkId;
   final int parkedAtEpochMs;
   final TodayTripSync? sync;
+  final bool? demoReportMode;
+  final String? demoScenarioId;
   final VoidCallback? onSubmitted;
+  final ValueChanged<bool>? onSubmittedOutcome;
 
   @override
   State<V2FeedbackBar> createState() => _V2FeedbackBarState();
@@ -359,6 +411,7 @@ class V2FeedbackBar extends StatefulWidget {
 class _V2FeedbackBarState extends State<V2FeedbackBar> {
   String? _selectedRatingTag;
   String? _selectedPerkStatusTag;
+  final List<String> _selectedIssueTags = <String>[];
   late final TextEditingController _notesController;
   bool _submitting = false;
   String? _failureText;
@@ -377,9 +430,22 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
 
   bool get _canSubmit => !_submitting && _selectedRatingTag != null && _selectedPerkStatusTag != null;
 
+  void _toggleIssueTag(String code) {
+    setState(() {
+      if (_selectedIssueTags.contains(code)) {
+        _selectedIssueTags.remove(code);
+      } else if (_selectedIssueTags.length < AppConfig.tripIssueTagsMaxCount) {
+        _selectedIssueTags.add(code);
+      }
+    });
+  }
+
   Future<void> _submit() async {
     if (!_canSubmit) return;
-    setState(() => _submitting = true);
+    setState(() {
+      _submitting = true;
+      _failureText = null;
+    });
     final notes = _notesController.text;
     final truncated = notes.length > AppConfig.tripPerkNotesMaxChars
         ? notes.substring(0, AppConfig.tripPerkNotesMaxChars)
@@ -391,12 +457,23 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
       'perk_status_tag': _selectedPerkStatusTag,
       'perk_notes': truncated,
       'trip_timestamp': widget.parkedAtEpochMs ~/ 1000,
+      if (_selectedIssueTags.isNotEmpty) 'issue_tags': List<String>.from(_selectedIssueTags),
     };
     // RT-3: snake_case JSON; no photo_url key.
     final json = jsonEncode(payload);
     try {
-      final outcome = await widget.sync?.submitReport(json);
+      final outcome = await widget.sync?.submitReport(
+        json,
+        forceDemoRoute: widget.demoReportMode,
+        scenarioId: widget.demoScenarioId,
+      );
       if (outcome != null && outcome.posted) {
+        if (mounted && outcome.demoIsolated) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(content: Text('已提交至示範紀錄（唔影響正式資料）')),
+          );
+        }
+        widget.onSubmittedOutcome?.call(outcome.demoIsolated);
         widget.onSubmitted?.call();
       } else if (mounted) {
         setState(() => _failureText = feedbackFailureText(outcome?.reason));
@@ -415,93 +492,195 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _label('呢個場好唔好泊？'),
-        const SizedBox(height: 10),
-        Row(
+    final limitReached = _selectedIssueTags.length >= AppConfig.tripIssueTagsMaxCount;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        TripRuntime.instance.generation,
+        TripRuntime.instance.tagDemoEnabledNotifier,
+      ]),
+      builder: (context, _) {
+        final demoIsolated = widget.demoReportMode ?? TripRuntime.instance.anyDemoActive;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final tag in AppConfig.tripRatingTags) ...[
-              if (tag != AppConfig.tripRatingTags.first) const SizedBox(width: 10),
-              Expanded(
-                child: _ChoicePill(
-                  key: ValueKey('rating_$tag'),
-                  label: _tagLabel(tag),
-                  selected: _selectedRatingTag == tag,
-                  onTap: () => setState(() => _selectedRatingTag = tag),
+            if (demoIsolated) ...[
+              Container(
+                key: const ValueKey('demo_report_notice'),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: V2.noticePanel,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: V2.signal.withValues(alpha: 0.55), width: 1),
+                ),
+                child: const Text(
+                  '示範模式：反饋只會寫入示範紀錄，唔影響正式資料',
+                  style: TextStyle(color: V2.signal, fontSize: 12, fontWeight: FontWeight.w700),
                 ),
               ),
+              const SizedBox(height: 10),
             ],
-          ],
-        ),
-        const SizedBox(height: 16),
-        _label('優惠狀態'),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            for (final tag in AppConfig.tripPerkStatusTags) ...[
-              if (tag != AppConfig.tripPerkStatusTags.first) const SizedBox(width: 10),
-              Expanded(
-                child: _ChoicePill(
-                  key: ValueKey('perk_$tag'),
-                  label: _tagLabel(tag),
-                  selected: _selectedPerkStatusTag == tag,
-                  onTap: () => setState(() => _selectedPerkStatusTag = tag),
-                ),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          key: const ValueKey('perk_notes'),
-          controller: _notesController,
-          maxLength: AppConfig.tripPerkNotesMaxChars,
-          style: const TextStyle(color: V2.text, fontSize: 15),
-          cursorColor: V2.signal,
-          decoration: const InputDecoration(
-            hintText: '備註（選填）',
-            hintStyle: TextStyle(color: V2.textMuted),
-          ),
-        ),
-        if (_failureText != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            _label('呢個場好唔好泊？'),
+            const SizedBox(height: 8),
+            Row(
               children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 1),
-                  child: Icon(Icons.error_outline_rounded, size: 17, color: V2.notice),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    _failureText!,
-                    key: const ValueKey('feedback_failure'),
-                    style: const TextStyle(color: V2.notice, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35),
+                for (final tag in AppConfig.tripRatingTags) ...[
+                  if (tag != AppConfig.tripRatingTags.first) const SizedBox(width: 10),
+                  Expanded(
+                    child: _ChoicePill(
+                      key: ValueKey('rating_$tag'),
+                      label: _tagLabel(tag),
+                      selected: _selectedRatingTag == tag,
+                      onTap: () => setState(() => _selectedRatingTag = tag),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            _label('優惠狀態'),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                for (final tag in AppConfig.tripPerkStatusTags) ...[
+                  if (tag != AppConfig.tripPerkStatusTags.first) const SizedBox(width: 10),
+                  Expanded(
+                    child: _ChoicePill(
+                      key: ValueKey('perk_$tag'),
+                      label: _tagLabel(tag),
+                      selected: _selectedPerkStatusTag == tag,
+                      onTap: () => setState(() => _selectedPerkStatusTag = tag),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _label('現場狀況（選填，最多 ${AppConfig.tripIssueTagsMaxCount} 項）'),
+                const Spacer(),
+                Text(
+                  limitReached ? '已選上限 ${AppConfig.tripIssueTagsMaxCount} 項' : '${_selectedIssueTags.length}/${AppConfig.tripIssueTagsMaxCount}',
+                  key: limitReached ? const ValueKey('issue_tags_limit_hint') : const ValueKey('issue_tags_count'),
+                  style: TextStyle(
+                    color: limitReached ? V2.signal : V2.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ],
             ),
-          ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton(
-            key: const ValueKey('submit_feedback'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 50),
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final code in AppConfig.tripIssueTagCodes)
+                  _IssueTagChip(
+                    key: ValueKey('issue_tag_$code'),
+                    label: AppConfig.tripIssueTagLabels[code] ?? code,
+                    selected: _selectedIssueTags.contains(code),
+                    enabled: _selectedIssueTags.contains(code) || !limitReached,
+                    onTap: () => _toggleIssueTag(code),
+                  ),
+              ],
             ),
-            onPressed: _canSubmit ? () { _submit(); } : null,
-            child: _submitting
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Text('提交反饋'),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('perk_notes'),
+              controller: _notesController,
+              maxLength: AppConfig.tripPerkNotesMaxChars,
+              style: const TextStyle(color: V2.text, fontSize: 15),
+              cursorColor: V2.signal,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                hintText: '備註（選填）',
+                hintStyle: TextStyle(color: V2.textMuted),
+              ),
+            ),
+            if (_failureText != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 1),
+                      child: Icon(Icons.error_outline_rounded, size: 17, color: V2.notice),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        _failureText!,
+                        key: const ValueKey('feedback_failure'),
+                        style: const TextStyle(color: V2.notice, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                key: const ValueKey('submit_feedback'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 50),
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                ),
+                onPressed: _canSubmit ? () { _submit(); } : null,
+                child: _submitting
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('提交反饋'),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _IssueTagChip extends StatelessWidget {
+  const _IssueTagChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = selected ? V2.signal : (enabled ? V2.panelRaised : V2.panel);
+    final fg = selected ? V2.onSignal : (enabled ? V2.textSecondary : V2.textMuted.withValues(alpha: 0.45));
+    final border = selected ? Colors.transparent : (enabled ? V2.hairline : V2.hairlineSoft);
+    return Material(
+      color: bg,
+      shape: StadiumBorder(side: BorderSide(color: border, width: 1)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              height: 1.2,
+            ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

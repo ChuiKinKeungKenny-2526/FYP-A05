@@ -2,9 +2,10 @@ import '../net/api_client.dart';
 import 'sync_api.dart';
 
 class ApiClientSyncApi implements SyncApi {
-  ApiClientSyncApi(this.client);
+  ApiClientSyncApi(this.client, {ApiClient? demoReportClient}) : _demoReportClient = demoReportClient ?? client;
 
   final ApiClient client;
+  final ApiClient _demoReportClient;
 
   @override
   Future<CallOutcome> syncDriverConfirmed(String sessionId, int timestampSec, {ParkedEventIdentity identity = ParkedEventIdentity.legacy}) {
@@ -19,6 +20,7 @@ class ApiClientSyncApi implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) {
     return client.submitTripReport(
       sessionId: sessionId,
@@ -27,6 +29,30 @@ class ApiClientSyncApi implements SyncApi {
       perkStatusTag: perkStatusTag,
       perkNotes: perkNotes,
       tripTimestampSec: tripTimestampSec,
+      issueTags: issueTags,
+    );
+  }
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) {
+    return _demoReportClient.submitDemoReport(
+      sessionId: sessionId,
+      carparkId: carparkId,
+      scenarioId: scenarioId,
+      ratingTag: ratingTag,
+      perkStatusTag: perkStatusTag,
+      perkNotes: perkNotes,
+      tripTimestampSec: tripTimestampSec,
+      issueTags: issueTags,
     );
   }
 }

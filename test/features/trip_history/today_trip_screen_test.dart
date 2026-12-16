@@ -36,6 +36,7 @@ class _RecordingSync implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async {
     reports.add({
       'session_id': sessionId,
@@ -44,6 +45,7 @@ class _RecordingSync implements SyncApi {
       'perk_status_tag': perkStatusTag,
       'perk_notes': perkNotes,
       'trip_timestamp': tripTimestampSec,
+      'issue_tags': issueTags,
     });
     return const CallOutcome(
       succeeded: true,
@@ -55,6 +57,27 @@ class _RecordingSync implements SyncApi {
       shouldTurnReady: false,
     );
   }
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) =>
+      submitTripReport(
+        sessionId: sessionId,
+        carparkId: carparkId,
+        ratingTag: ratingTag,
+        perkStatusTag: perkStatusTag,
+        perkNotes: perkNotes,
+        tripTimestampSec: tripTimestampSec,
+        issueTags: issueTags,
+      );
 }
 
 class _FailingSync extends _RecordingSync {
@@ -66,6 +89,7 @@ class _FailingSync extends _RecordingSync {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async {
     reports.add({'session_id': sessionId});
     return const CallOutcome(
@@ -78,6 +102,27 @@ class _FailingSync extends _RecordingSync {
       shouldTurnReady: false,
     );
   }
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) =>
+      submitTripReport(
+        sessionId: sessionId,
+        carparkId: carparkId,
+        ratingTag: ratingTag,
+        perkStatusTag: perkStatusTag,
+        perkNotes: perkNotes,
+        tripTimestampSec: tripTimestampSec,
+        issueTags: issueTags,
+      );
 }
 
 TodayTripStore _store() => TodayTripStore(MemoryPrefsPort(), hktDateOf: (_) => '2026-10-26', nowMs: () => 5_000);

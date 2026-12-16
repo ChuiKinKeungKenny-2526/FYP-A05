@@ -74,6 +74,15 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {});
   }
 
+  Future<void> _setTagDemo(bool enabled) async {
+    final ok = await TripRuntime.instance.setTagDemoEnabled(enabled);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Release 版停用示範標籤')));
+    }
+    setState(() {});
+  }
+
   Future<void> _request(TripPermissionKind kind) async {
     final info = (_perms ?? await _permPort.states())[kind];
     if (info.needsSettings) {
@@ -177,6 +186,29 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   value: info.isDemo,
                   onChanged: info.demoAllowed ? (v) => unawaited(_setDemo(v)) : null,
+                ),
+                const Divider(indent: 18, endIndent: 18),
+                ValueListenableBuilder<bool>(
+                  valueListenable: TripRuntime.instance.tagDemoEnabledNotifier,
+                  builder: (context, tagDemoRaw, _) {
+                    final tagDemoValue = info.demoAllowed && tagDemoRaw;
+                    return SwitchListTile(
+                      key: const Key('tag_demo_switch'),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+                      title: const Text('Tag Demo（示範標籤）', style: TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w600)),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          info.demoAllowed
+                              ? '喺停車場卡疊加 3 級示範標籤（可獨立開關；開啟時回報只入示範紀錄）。'
+                              : 'Release 版停用示範標籤',
+                          style: const TextStyle(color: V2.textMuted, fontSize: 12.5, height: 1.4),
+                        ),
+                      ),
+                      value: tagDemoValue,
+                      onChanged: info.demoAllowed ? (v) => unawaited(_setTagDemo(v)) : null,
+                    );
+                  },
                 ),
               ],
             ),

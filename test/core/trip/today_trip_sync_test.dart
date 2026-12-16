@@ -22,6 +22,7 @@ class _Net implements NetworkStatusProvider {
 class _RecordingApi implements SyncApi {
   final syncPosts = <String>[];
   final tripPosts = <String>[];
+  final demoPosts = <Map<String, Object?>>[];
   final order = <String>[];
   Completer<CallOutcome>? hold;
 
@@ -50,12 +51,46 @@ class _RecordingApi implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async {
     tripPosts.add(sessionId);
     order.add('trip');
     return const CallOutcome(
       succeeded: true,
       httpStatus: 200,
+      spokenCues: [],
+      attempts: 1,
+      waitIntervalsMs: [],
+      shouldTurnGrey: false,
+      shouldTurnReady: false,
+    );
+  }
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) async {
+    demoPosts.add({
+      'session_id': sessionId,
+      'carpark_id': carparkId,
+      'scenario_id': scenarioId,
+      'rating_tag': ratingTag,
+      'perk_status_tag': perkStatusTag,
+      'perk_notes': perkNotes,
+      'trip_timestamp': tripTimestampSec,
+      'issue_tags': issueTags,
+    });
+    order.add('demo_trip');
+    return const CallOutcome(
+      succeeded: true,
+      httpStatus: 201,
       spokenCues: [],
       attempts: 1,
       waitIntervalsMs: [],
@@ -97,9 +132,26 @@ class _StatusApi extends _RecordingApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async {
     tripPosts.add(sessionId);
     order.add('trip');
+    return _outcome(tripStatus);
+  }
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) async {
+    demoPosts.add({'session_id': sessionId, 'issue_tags': issueTags});
+    order.add('demo_trip');
     return _outcome(tripStatus);
   }
 }
@@ -301,5 +353,74 @@ void main() {
     expect(api.tripPosts, isEmpty);
     expect(TodayTripStore.defaultHktDateOf(DateTime.utc(2026, 11, 9, 15, 59, 59).millisecondsSinceEpoch), '2026-11-09');
     expect(TodayTripStore.defaultHktDateOf(DateTime.utc(2026, 11, 9, 16, 0, 0).millisecondsSinceEpoch), '2026-11-10');
+  });
+
+  test('demo report mode routes exclusively to submitDemoReport and returns demoIsolated=true', () async {
+    final api = _RecordingApi();
+    final store = TodayTripStore(MemoryPrefsPort(), hktDateOf: (_) => '2026-10-26', nowMs: () => 2000);
+    store.upsertCandidate('s1', 'CP_LANGHAM', '朗豪坊', 2000);
+    var demoMode = true;
+    final sync = TodayTripSync(
+      store,
+      api,
+      _Net(true),
+      nowMs: () => 2000,
+      isDemoReportMode: () => demoMode,
+      demoScenarioId: () => 'default',
+    );
+    await sync.confirm('s1');
+    final out = await sync.submitReport(
+      '{"session_id":"s1","carpark_id":"CP_LANGHAM","rating_tag":"GOOD","perk_status_tag":"VALID","perk_notes":"demo","issue_tags":["TIGHT_BAYS","EXIT_QUEUE_SLOW"]}',
+    );
+    expect(out.posted, isTrue);
+    expect(out.demoIsolated, isTrue);
+    expect(api.tripPosts, isEmpty);
+    expect(api.demoPosts, hasLength(1));
+    expect(api.demoPosts.single['scenario_id'], 'default');
+    expect(api.demoPosts.single['issue_tags'], ['TIGHT_BAYS', 'EXIT_QUEUE_SLOW']);
+
+    store.upsertCandidate('s2', 'CP_REAL', '真場', 3000);
+    demoMode = false;
+    await sync.confirm('s2');
+    final realOut = await sync.submitReport(
+      '{"session_id":"s2","carpark_id":"CP_REAL","rating_tag":"OK","perk_status_tag":"NONE","perk_notes":"","issue_tags":["NARROW_ENTRANCE"]}',
+    );
+    expect(realOut.posted, isTrue);
+    expect(realOut.demoIsolated, isFalse);
+    expect(api.tripPosts, ['s2']);
+    expect(api.demoPosts, hasLength(1));
+  });
+
+  test('ApiClientSyncApi isolates demo reports onto dedicated demoReportClient', () async {
+    final mainTransport = FakeApiTransport([
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+    ]);
+    final demoTransport = FakeApiTransport([
+      const HttpResult(statusCode: 201, bodyJson: '{"status":"ACCEPTED","is_demo":true}'),
+    ]);
+    final api = ApiClientSyncApi(
+      ApiClient(mainTransport, sleeper: (_) async {}),
+      demoReportClient: ApiClient(demoTransport, sleeper: (_) async {}),
+    );
+    final store = TodayTripStore(MemoryPrefsPort(), hktDateOf: (_) => '2026-10-26', nowMs: () => 2000);
+    store.upsertCandidate('s1', 'CP_LANGHAM', '朗豪坊', 2000);
+    final sync = TodayTripSync(
+      store,
+      api,
+      _Net(true),
+      nowMs: () => 2000,
+      isDemoReportMode: () => true,
+    );
+    await sync.confirm('s1');
+    final out = await sync.submitReport(
+      '{"session_id":"s1","carpark_id":"CP_LANGHAM","rating_tag":"GOOD","perk_status_tag":"NONE","perk_notes":"","trip_timestamp":1700000000,"issue_tags":["TIGHT_BAYS"]}',
+    );
+    expect(out.posted, isTrue);
+    expect(out.demoIsolated, isTrue);
+    expect(mainTransport.calls.map((c) => c.path).toList(), [ApiClient.SYNC]);
+    expect(demoTransport.calls.map((c) => c.path).toList(), [ApiClient.DEMO_REPORT]);
+    final sent = jsonDecode(demoTransport.calls.single.body) as Map<String, Object?>;
+    expect(sent['issue_tags'], ['TIGHT_BAYS']);
+    expect(sent['scenario_id'], 'default');
   });
 }
