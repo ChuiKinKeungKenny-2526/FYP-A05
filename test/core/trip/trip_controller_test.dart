@@ -1253,9 +1253,9 @@ void _phase2OnSiteTests() {
           spokenCue: '$id只供參考', isStale: availability == CardAvailability.lastKnownZero,
           availability: availability, commitAllowed: false);
 
-    test('T1228 P voice reads actual viable lead, not raw cards[0] reference', () async {
+    test('T1228 P voice reads actual viable lead, not reference backup card', () async {
       final platform = FakePlatform();
-      final transport = HoldTransport()..next = ok([ref('FULL', CardAvailability.noAvailability), card('OK')]);
+      final transport = HoldTransport()..next = ok([ref('S0', CardAvailability.lastKnownZero), card('OK')]);
       final controller = await boot(transport, platform, ScriptDelay());
       controller.lockDestinationAt('尖沙咀', destLat, destLng);
       controller.tsm.applyVoiceCapability(
@@ -1263,9 +1263,11 @@ void _phase2OnSiteTests() {
         true,
       );
       await controller.requestRecommendation();
-      expect(controller.leadIndex, 1);
+      // DEC-026: primary card OK ranks before stale backup reference card S0.
+      expect(controller.cards.map((c) => c.carparkId), ['OK', 'S0']);
+      expect(controller.leadIndex, 0);
       expect(platform.spoken, contains('去OK'));
-      expect(platform.spoken, isNot(contains('FULL只供參考')));
+      expect(platform.spoken, isNot(contains('S0只供參考')));
       controller.showCardDetails();
       expect(platform.spoken.last, '去OK');
     });
@@ -1280,13 +1282,15 @@ void _phase2OnSiteTests() {
         true,
       );
       await controller.requestRecommendation();
-      await controller.confirmCandidate(0);
+      final refIndex = controller.cards.indexWhere((c) => c.carparkId == 'S0');
+      expect(refIndex, 1);
+      await controller.confirmCandidate(refIndex);
       expect(transport.calls, isNot(contains(ApiClient.COMMIT)));
       expect(platform.spoken.last, ZhHkTemplates.REFERENCE_NOT_COMMITTABLE);
       expect(controller.committedCarparkId, isNull);
     });
 
-    test('T1228 all reference: speaks server expand prompt, cards shown, details read reference honestly', () async {
+    test('T1228 all reference/excluded: speaks server expand prompt, stale backup shown and details read reference honestly', () async {
       final platform = FakePlatform();
       final transport = HoldTransport()
         ..next = const HttpResult(
@@ -1303,9 +1307,23 @@ void _phase2OnSiteTests() {
         true,
       );
       await controller.requestRecommendation();
+      // Fresh official 0 is excluded by DEC-026, prompting scarcity expansion without auto-expanding.
       expect(controller.leadIndex, isNull);
+      expect(controller.cards, isEmpty);
+      expect(controller.snapshot.needsExpansionPrompt, isTrue);
       expect(platform.spoken, contains('要唔要搵遠少少？'));
-      expect(controller.cards.single.carparkId, 'F');
+
+      // Stale reference card remains as backupUnknown and details read it honestly.
+      transport.next = const HttpResult(
+        statusCode: 200,
+        recommendResponse: RecommendResponse(status: 'SUCCESS', spokenCue: '要唔要搵遠少少？', awaitVoiceReply: true, cards: [
+          RecommendationCard(carparkId: 'F_STALE', name: 'F_STALE', type: 'INDOOR', vacancies: 0, distanceMeters: 5, feeSummary: '',
+              spokenCue: 'F暫時冇位只供參考', isStale: true, availability: CardAvailability.lastKnownZero, commitAllowed: false),
+        ]),
+      );
+      await controller.requestRecommendation();
+      expect(controller.cards.single.carparkId, 'F_STALE');
+      expect(controller.snapshot.allTightBackupOnly, isTrue);
       controller.showCardDetails();
       expect(platform.spoken.last, 'F暫時冇位只供參考');
     });
@@ -2163,6 +2181,144 @@ void _phase3bReleaseAndVoiceTests() {
 
       controller.onFix(_fixAt(destLat + delta1000 * 2, 1000, speed: 10));
       expect(controller.tsm.destinationName, '朗豪坊');
+    });
+  });
+
+  _step5ClientScoringTests();
+}
+
+void _step5ClientScoringTests() {
+  group('Step 5 client scoring & scarcity expansion (DEC-026)', () {
+    RecommendationCard scoredCard(
+      String id, {
+      String type = 'INDOOR',
+      int vacancies = 10,
+      int distanceMeters = 200,
+      bool isStale = false,
+      double? gateLat,
+      double? gateLng,
+      String? region,
+      int activeLocks = 0,
+    }) {
+      return RecommendationCard(
+        carparkId: id,
+        name: id,
+        type: type,
+        vacancies: vacancies,
+        distanceMeters: distanceMeters,
+        feeSummary: '',
+        spokenCue: '去$id',
+        isStale: isStale,
+        gateLat: gateLat,
+        gateLng: gateLng,
+        region: region,
+        activeLocks: activeLocks,
+      );
+    }
+
+    test('applies DriverPreference sorting and 3 primary + 2 backup cap', () async {
+      final candidates = [
+        for (var i = 0; i < 6; i++)
+          scoredCard('INDOOR_$i', vacancies: 10, distanceMeters: 100 + i * 100),
+        scoredCard('METER_1', type: 'METER', vacancies: 6, distanceMeters: 600),
+      ];
+      final transport = HoldTransport()..next = ok(candidates);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay());
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+
+      controller.preferenceCode = 'INDOOR_ONLY';
+      await controller.requestRecommendation();
+      expect(controller.cards, hasLength(5));
+      expect(controller.cards.any((c) => c.carparkId == 'METER_1'), isFalse);
+      expect(controller.snapshot.primaryCardCount, 3);
+      expect(controller.cards.sublist(0, 3).every((c) => !c.isBackup), isTrue);
+      expect(controller.cards.sublist(3).every((c) => c.isBackup), isTrue);
+
+      controller.preferenceCode = 'METERS_FOCUS';
+      await controller.requestRecommendation();
+      expect(controller.cards.first.carparkId, 'METER_1');
+      expect(controller.cards, hasLength(5));
+    });
+
+    test('all <= 0 within 1.5 km outputs backup cards directly with allTightBackupOnly = true', () async {
+      final transport = HoldTransport()
+        ..next = ok([
+          scoredCard('ZERO_LOCKED', vacancies: 2, activeLocks: 2, distanceMeters: 400),
+          scoredCard('STALE_UNK', vacancies: 10, isStale: true, distanceMeters: 150),
+        ]);
+      final platform = FakePlatform();
+      final controller = await boot(transport, platform, ScriptDelay());
+      controller.tsm.applyVoiceCapability(speakingMode, true);
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+
+      await controller.requestRecommendation();
+      expect(controller.cards.map((c) => c.carparkId), ['ZERO_LOCKED', 'STALE_UNK']);
+      expect(controller.snapshot.allTightBackupOnly, isTrue);
+      expect(controller.snapshot.needsExpansionPrompt, isFalse);
+      expect(controller.snapshot.primaryCardCount, 0);
+      expect(controller.cards.every((c) => c.isBackup), isTrue);
+      expect(controller.cards[1].vacancyUnknown, isTrue);
+      expect(platform.spoken, contains(ZhHkTemplates.ALL_TIGHT_BACKUP_SPOKEN));
+    });
+
+    test('0 selectable cards does not auto-expand; expandSearchRadius widens to 3 km while keeping cross-harbour exclusion; destination change resets', () async {
+      final trie = LocalPoiTrie.fromJsonString(
+        '{"pois":[{"id":"m:central","t":"M","zh":"中環中心","en":"The Center","a":[],"d":"中西","la":22.2845,"lo":114.1548}]}',
+      );
+      final resolver = PoiNameResolver(trie: trie, typo: SttTypoCorpus(const {}));
+      const hkiLat = 22.2845;
+      const hkiLng = 114.1548;
+      // 2.2 km away in HKI (outside 1.5 km, inside 3 km) + 2.0 km away in KLN (cross-harbour).
+      final hkiFarLat = hkiLat + delta1000 * 2.2;
+      final klnCrossLat = hkiLat + delta1000 * 2.0;
+
+      final transport = HoldTransport()
+        ..next = ok([
+          scoredCard('HKI_2200', gateLat: hkiFarLat, gateLng: hkiLng, region: 'HKI', distanceMeters: 2200),
+          scoredCard('KLN_2000', gateLat: klnCrossLat, gateLng: hkiLng, region: 'KLN', distanceMeters: 2000),
+        ]);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay(), resolver: resolver);
+      controller.lockDestinationAt('中環中心', hkiLat, hkiLng, poiId: 'm:central');
+
+      await controller.requestRecommendation();
+      expect(controller.cards, isEmpty);
+      expect(controller.snapshot.lastRecommendStatus, RecommendQueryStatus.empty);
+      expect(controller.snapshot.needsExpansionPrompt, isTrue);
+      expect(controller.snapshot.recommendedExpandedRadiusMeters, 3000.0);
+      expect(controller.searchExpanded, isFalse);
+      expect(_recommendCalls(transport), 1);
+
+      await controller.expandSearchRadius();
+      expect(controller.searchExpanded, isTrue);
+      expect(controller.expandedSearchRadiusMeters, 3000.0);
+      expect(_recommendCalls(transport), 2);
+      final expandedBody = jsonDecode(transport.bodies.last) as Map<String, Object?>;
+      expect(expandedBody['expand_scarcity'], isTrue);
+      // Cross-harbour KLN_2000 remains excluded even after expansion.
+      expect(controller.cards.map((c) => c.carparkId), ['HKI_2200']);
+      expect(controller.snapshot.needsExpansionPrompt, isFalse);
+
+      // Destination change resets expanded state.
+      controller.lockDestinationAt('新界北', hkiLat + delta1000 * 5, hkiLng);
+      expect(controller.searchExpanded, isFalse);
+      expect(controller.expandedSearchRadiusMeters, isNull);
+      expect(controller.snapshot.needsExpansionPrompt, isFalse);
+      expect(controller.snapshot.allTightBackupOnly, isFalse);
+      expect(controller.lastScoringResult, isNull);
+    });
+
+    test('expanded search with 0 cards sets needsExpansionPrompt = false', () async {
+      final transport = HoldTransport()..next = ok(const []);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay());
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+
+      await controller.requestRecommendation();
+      expect(controller.snapshot.needsExpansionPrompt, isTrue);
+
+      await controller.expandSearchRadius();
+      expect(controller.searchExpanded, isTrue);
+      expect(controller.snapshot.needsExpansionPrompt, isFalse);
+      expect(controller.snapshot.lastRecommendStatus, RecommendQueryStatus.empty);
     });
   });
 }

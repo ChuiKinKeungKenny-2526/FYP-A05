@@ -89,12 +89,12 @@ class _TripCockpitState extends State<TripCockpit> {
     });
   }
 
-  void _showSnackBar(String message) {
+  void _showSnackBar(String message, {SnackBarAction? action}) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   void _reportBottom(double deckHeight, bool deckOpen) {
@@ -148,14 +148,44 @@ class _TripCockpitState extends State<TripCockpit> {
     if (widget.controller.sessionId != sessionBefore || widget.controller.destinationEpoch != epochBefore) {
       return;
     }
-    final after = widget.controller.snapshot;
+    _handleRecommendOutcome(widget.controller.snapshot);
+  }
+
+  Future<void> _onExpandSearch() async {
+    if (!mounted || _parkQueryInFlight) return;
+    final sessionBefore = widget.controller.sessionId;
+    final epochBefore = widget.controller.destinationEpoch;
+    _parkQueryInFlight = true;
+    try {
+      await widget.controller.expandSearchRadius();
+    } finally {
+      _parkQueryInFlight = false;
+    }
+    if (!mounted) return;
+    if (widget.controller.sessionId != sessionBefore || widget.controller.destinationEpoch != epochBefore) {
+      return;
+    }
+    _handleRecommendOutcome(widget.controller.snapshot);
+  }
+
+  void _handleRecommendOutcome(TripSnapshot after) {
     switch (after.lastRecommendStatus) {
       case RecommendQueryStatus.serverIssue:
         _showSnackBar(after.serverIssue?.message ?? '伺服器暫時未能查詢停車場，請稍後再試');
       case RecommendQueryStatus.networkError:
         _showSnackBar('網絡唔順，暫時未能查詢停車場，請稍後再試');
       case RecommendQueryStatus.empty:
-        _showSnackBar('附近暫時搵唔到符合條件嘅停車場');
+        if (after.needsExpansionPrompt) {
+          _showSnackBar(
+            '附近 1.5 km 暫無可用停車場，要唔要擴大搜尋範圍？',
+            action: SnackBarAction(
+              label: '擴大範圍',
+              onPressed: () => unawaited(_onExpandSearch()),
+            ),
+          );
+        } else {
+          _showSnackBar('附近暫時搵唔到符合條件嘅停車場');
+        }
       case RecommendQueryStatus.ok:
       case RecommendQueryStatus.none:
         break;
@@ -262,6 +292,8 @@ class _TripCockpitState extends State<TripCockpit> {
                     pendingCarparkId: data.pendingSwitchCarparkId,
                     tagDemoEnabled: TripRuntime.instance.tagDemoEnabled,
                     demoScenario: TripRuntime.instance.effectiveDemoScenario,
+                    primaryCardCount: data.primaryCardCount,
+                    allTightBackupOnly: data.allTightBackupOnly,
                     onConfirm: (index) => unawaited(widget.controller.confirmCandidate(index)),
                     onAcceptPending: () => unawaited(widget.controller.acceptPendingSwitch()),
                     onRejectPending: widget.controller.rejectPendingSwitch,

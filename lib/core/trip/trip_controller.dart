@@ -11,6 +11,8 @@ import '../net/recommendation_card.dart';
 import '../net/server_issue.dart';
 import '../poi/poi_name_resolver.dart';
 import '../poi/trie_result.dart';
+import '../preferences/preference_manager.dart';
+import '../scoring/scoring.dart';
 import '../voice/voice_capability.dart';
 import '../voice/zh_hk_templates.dart';
 import 'distance_tracker.dart';
@@ -45,6 +47,11 @@ class TripSnapshot {
     this.pendingSwitchCarparkId,
     this.onSitePendingFix = false,
     this.lastRecommendStatus = RecommendQueryStatus.none,
+    this.primaryCardCount = 0,
+    this.allTightBackupOnly = false,
+    this.needsExpansionPrompt = false,
+    this.recommendedExpandedRadiusMeters,
+    this.searchExpanded = false,
   });
 
   final TripState state;
@@ -90,6 +97,21 @@ class TripSnapshot {
 
   /// 最近一次停車場推薦查詢結果（區分 0 結果同錯誤）。
   final RecommendQueryStatus lastRecommendStatus;
+
+  /// 主選卡數量（首 3 張且有效空位 > 0）；index >= primaryCardCount 屬後備順位。
+  final int primaryCardCount;
+
+  /// 搜尋半徑內所有候選都 <= 0／未知，只出補位後備卡。
+  final bool allTightBackupOnly;
+
+  /// 補位後仍然 0 張可選卡且尚未擴大過搜尋範圍：等司機主動確認擴大（唔靜默擴大）。
+  final bool needsExpansionPrompt;
+
+  /// 建議擴大後嘅搜尋半徑（米）。
+  final double? recommendedExpandedRadiusMeters;
+
+  /// 本目的地是否已擴大過搜尋範圍。
+  final bool searchExpanded;
 }
 
 /// 改目的地時舊車位鎖嘅釋放狀態（合約 v2 `DESTINATION_CHANGED`）。
@@ -137,9 +159,11 @@ class TripController {
     NetworkStatusProvider? network,
     this.resolver,
     NavEngine? navEngine,
+    ParkingScoringEngine? scoringEngine,
     String Function()? sessionIdFactory,
   }) : network = network ?? TripNetwork(),
-       navEngine = navEngine ?? FakeNavEngine() {
+       navEngine = navEngine ?? FakeNavEngine(),
+       scoringEngine = scoringEngine ?? const ParkingScoringEngine() {
     tsm = TripStateMachine(onTripEnded: _handleTripEnded, sessionIdFactory: sessionIdFactory);
     tracker = DistanceTracker(DistanceTrackerListener(onSample: _onSample, onTierChanged: platform.applySamplingTier));
     detector = EngineShutdownDetector(nowMs: nowMs);
@@ -156,6 +180,7 @@ class TripController {
   final NetworkStatusProvider network;
   final PoiNameResolver? resolver;
   final NavEngine navEngine;
+  final ParkingScoringEngine scoringEngine;
 
   late final TripStateMachine tsm;
   late final DistanceTracker tracker;
@@ -189,6 +214,15 @@ class TripController {
   bool _spokeMissingOrigin = false;
   bool _enteredApproachMuted = false;
   RecommendQueryStatus lastRecommendStatus = RecommendQueryStatus.none;
+  bool _searchExpanded = false;
+  double? _expandedSearchRadiusMeters;
+  ScoringResult? lastScoringResult;
+  int _primaryCardCount = 0;
+  bool _allTightBackupOnly = false;
+  bool _needsExpansionPrompt = false;
+  double? _recommendedExpandedRadiusMeters;
+  bool get searchExpanded => _searchExpanded;
+  double? get expandedSearchRadiusMeters => _expandedSearchRadiusMeters;
   String? shareDroppedReason;
   LocFix? _lastFix;
   Future<void>? _jitRecommend;
@@ -216,6 +250,11 @@ class TripController {
         pendingSwitchCarparkId: pendingSwitchCarparkId,
         onSitePendingFix: tsm.onSitePendingFix,
         lastRecommendStatus: lastRecommendStatus,
+        primaryCardCount: lastScoringResult == null ? cards.length : _primaryCardCount,
+        allTightBackupOnly: _allTightBackupOnly,
+        needsExpansionPrompt: _needsExpansionPrompt,
+        recommendedExpandedRadiusMeters: _recommendedExpandedRadiusMeters,
+        searchExpanded: _searchExpanded,
       );
   HeldLock? heldLock;
   PendingLockRelease? pendingLockRelease;
@@ -321,6 +360,7 @@ class TripController {
     vacancyFresh = false;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
+    _resetScoringState();
     tsm.onDestinationChanged();
     if (wasGuiding) developer.log('destination changed during gate guidance', name: 'TripController');
   }
@@ -620,6 +660,19 @@ class TripController {
   Future<void> requestRecommendation() {
     if (tsm.state == TripState.greyBreathing) return retryFromGrey();
     return _recommend(QueryTriggerMode.driverActive, driverAsked: true);
+  }
+
+  /// 司機主動確認後先擴大搜尋範圍（不靜默自動擴大）；跨海排除於擴大後依然生效。
+  Future<void> expandSearchRadius() async {
+    if (_disposed || shutdownInProgress) return;
+    final nextRadius = _recommendedExpandedRadiusMeters ??
+        (scoringEngine.config.dMaxMeters * scoringEngine.config.scarcityExpandMultiplier);
+    _searchExpanded = true;
+    _expandedSearchRadiusMeters = nextRadius;
+    _needsExpansionPrompt = false;
+    _recommendedExpandedRadiusMeters = null;
+    _emit();
+    await _recommend(QueryTriggerMode.driverActive, driverAsked: true);
   }
 
   Future<void> retryFromGrey() async {
@@ -1060,6 +1113,7 @@ class TripController {
     shutdownInProgress = false;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
+    _resetScoringState();
     tsm.clearSession();
     tracker.reset();
     detector.reset();
@@ -1127,7 +1181,7 @@ class TripController {
         destLng: tsm.destLng ?? 0,
         destName: tsm.destinationName ?? '',
         preference: preferenceCode,
-        expandScarcity: false,
+        expandScarcity: _searchExpanded,
         destinationEpoch: capturedEpoch,
         sessionStartedAtSec: sessionStartedAtMs == null ? null : sessionStartedAtMs! ~/ 1000,
       ),
@@ -1143,6 +1197,8 @@ class TripController {
       _applyNetworkOutcome(outcome);
       if (!_stillCurrent(capturedSession, capturedEpoch)) return;
       if (!outcome.succeeded) {
+        _needsExpansionPrompt = false;
+        _recommendedExpandedRadiusMeters = null;
         if (outcome.shouldTurnGrey) vacancyFresh = false;
         final issue = outcome.serverIssue;
         if (issue != null) {
@@ -1163,15 +1219,44 @@ class TripController {
         return;
       }
       serverIssue = null;
-      final next = (outcome.response?.cards ?? const <RecommendationCard>[])
+      final rawCandidates = (outcome.response?.cards ?? const <RecommendationCard>[])
           .where((card) => !fullCarparkIds.contains(card.carparkId))
           .map(_forSupply)
           .toList();
+      DriverPreference pref;
+      try {
+        pref = DriverPreference.fromWire(preferenceCode);
+      } on ArgumentError {
+        pref = DriverPreference.defaultPreference;
+      }
+      final adapted = RecommendationCardAdapter.score(
+        cards: rawCandidates,
+        response: outcome.response,
+        destLat: tsm.destLat,
+        destLng: tsm.destLng,
+        destName: tsm.destinationName,
+        destPoiId: tsm.destinationPoiId,
+        trie: resolver?.trie,
+        preference: pref,
+        now: DateTime.fromMillisecondsSinceEpoch(nowMs(), isUtc: true),
+        searchRadiusMeters: _expandedSearchRadiusMeters,
+        alreadyExpanded: _searchExpanded,
+        engine: scoringEngine,
+      );
+      lastScoringResult = adapted.result;
+      _needsExpansionPrompt = adapted.result.needsExpansionPrompt;
+      _recommendedExpandedRadiusMeters = adapted.result.recommendedExpandedRadiusMeters;
+      final next = adapted.cards;
       lastRecommendStatus = next.isEmpty ? RecommendQueryStatus.empty : RecommendQueryStatus.ok;
       if (next.isNotEmpty) {
         cards
           ..clear()
           ..addAll(next);
+        _primaryCardCount = adapted.primaryCardCount;
+        _allTightBackupOnly = adapted.result.allTightBackupOnly;
+      } else if (cards.isEmpty) {
+        _primaryCardCount = 0;
+        _allTightBackupOnly = false;
       }
       if (pendingLockRelease?.state == LockReleaseState.failed) unawaited(_flushDestinationRelease());
       // 空位 pip 只由今次成功結果計；結果空就唔沿用舊數字當新鮮。
@@ -1183,7 +1268,10 @@ class TripController {
         if (lead == null) {
           // 冇可做首選嘅卡：讀伺服器頂層提示（擴大範圍提問；唔自動擴大）；參考卡照出。
           if (next.isNotEmpty) cardsOpen = true;
-          _speak(topCue ?? ZhHkTemplates.NO_MORE_OPTIONS, driverAsked: true,
+          final fallbackCue = (next.isNotEmpty && adapted.result.allTightBackupOnly)
+              ? ZhHkTemplates.ALL_TIGHT_BACKUP_SPOKEN
+              : ZhHkTemplates.NO_MORE_OPTIONS;
+          _speak(topCue ?? fallbackCue, driverAsked: true,
               listenAfter: _voiceUsable && (outcome.response?.awaitVoiceReply ?? false));
         } else {
           // 原規格：全語音（有 STT）P 只口播首選，卡要「詳細啲」或車場卡掣；冇 STT／手動 → P 直接出卡。
@@ -1194,6 +1282,9 @@ class TripController {
           if (!next.any((card) => card.commitAllowed)) {
             // 全部都係未確認／參考：先講清楚冇得預留，再讀首張（伺服器文字亦講明唔可以預留）。
             _speak(topCue ?? ZhHkTemplates.NO_RESERVABLE_OPTION, driverAsked: true);
+          }
+          if (adapted.result.allTightBackupOnly) {
+            _speak(ZhHkTemplates.ALL_TIGHT_BACKUP_SPOKEN, driverAsked: true);
           }
           _speak(lead.spokenCue, driverAsked: true, listenAfter: _voiceUsable);
         }
@@ -1316,6 +1407,7 @@ class TripController {
     _greyRetryInFlight = false;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
+    _resetScoringState();
     shutdownInProgress = false;
     _emit();
   }
@@ -1351,11 +1443,22 @@ class TripController {
     shutdownInProgress = false;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
+    _resetScoringState();
     _lastFix = null;
     _loggedMissingOrigin = false;
     _spokeMissingOrigin = false;
     tracker.reset();
     detector.reset();
+  }
+
+  void _resetScoringState() {
+    _searchExpanded = false;
+    _expandedSearchRadiusMeters = null;
+    lastScoringResult = null;
+    _primaryCardCount = 0;
+    _allTightBackupOnly = false;
+    _needsExpansionPrompt = false;
+    _recommendedExpandedRadiusMeters = null;
   }
 
   void _emit() {

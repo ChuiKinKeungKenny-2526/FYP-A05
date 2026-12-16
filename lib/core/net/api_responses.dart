@@ -57,6 +57,14 @@ class ApiResponses {
         commitAllowed: commitAllowed,
         isFallback: card['is_fallback'] == true,
         legacyContract: !typed || rawCommit is! bool,
+        region: _nonBlankString(card['region']),
+        district: _nonBlankString(card['district']),
+        sourceUpdatedAt: _nonBlankString(card['source_updated_at']),
+        vacancyStatus: _nonBlankString(card['vacancy_status']),
+        activeLocks: _intOr(card['active_locks'], 0),
+        etaSeconds: _coordOrNull(card['eta_seconds']),
+        crowdWarning: card['crowd_warning'] == true,
+        rankCapped: card['rank_capped'] == true,
       );
     }).toList();
     return RecommendResponse(

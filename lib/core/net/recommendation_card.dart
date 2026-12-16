@@ -35,6 +35,16 @@ class RecommendationCard {
     this.isFallback = false,
     this.legacyContract = false,
     this.demonstrationSupply = false,
+    this.region,
+    this.district,
+    this.sourceUpdatedAt,
+    this.vacancyStatus,
+    this.activeLocks = 0,
+    this.etaSeconds,
+    this.crowdWarning = false,
+    this.rankCapped = false,
+    this.isBackup = false,
+    this.vacancyUnknown = false,
   });
 
   final String carparkId;
@@ -57,21 +67,39 @@ class RecommendationCard {
   /// 正常模式底下嘅示範供應（fixture id、DEMO_ 前綴、費用或名稱標 DEMO）。唔當即時真實空位。
   final bool demonstrationSupply;
 
+  final String? region;
+  final String? district;
+  final String? sourceUpdatedAt;
+  final String? vacancyStatus;
+  final int activeLocks;
+  final double? etaSeconds;
+  final bool crowdWarning;
+  final bool rankCapped;
+
+  /// 手機端算分後屬後備順位（index >= primaryCardCount 或補位卡）。
+  final bool isBackup;
+
+  /// 7.5 分鐘規則／來源降級導致空位未知（UI 顯示「空位未知」，唔顯示 0）。
+  final bool vacancyUnknown;
+
   /// 可以做首選（UNCONFIRMED 都算，但唔一定可以預留：睇 [commitAllowed]）。
   bool get isViable => CardAvailability.viable.contains(availability);
 
   RecommendationCard copyWith({
     int? vacancies,
+    int? distanceMeters,
     String? spokenCue,
     bool? commitAllowed,
     bool? demonstrationSupply,
+    bool? isBackup,
+    bool? vacancyUnknown,
   }) {
     return RecommendationCard(
       carparkId: carparkId,
       name: name,
       type: type,
       vacancies: vacancies ?? this.vacancies,
-      distanceMeters: distanceMeters,
+      distanceMeters: distanceMeters ?? this.distanceMeters,
       feeSummary: feeSummary,
       spokenCue: spokenCue ?? this.spokenCue,
       isStale: isStale,
@@ -82,6 +110,16 @@ class RecommendationCard {
       isFallback: isFallback,
       legacyContract: legacyContract,
       demonstrationSupply: demonstrationSupply ?? this.demonstrationSupply,
+      region: region,
+      district: district,
+      sourceUpdatedAt: sourceUpdatedAt,
+      vacancyStatus: vacancyStatus,
+      activeLocks: activeLocks,
+      etaSeconds: etaSeconds,
+      crowdWarning: crowdWarning,
+      rankCapped: rankCapped,
+      isBackup: isBackup ?? this.isBackup,
+      vacancyUnknown: vacancyUnknown ?? this.vacancyUnknown,
     );
   }
 }
