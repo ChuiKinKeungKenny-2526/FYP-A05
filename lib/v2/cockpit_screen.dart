@@ -97,7 +97,7 @@ class _CockpitScreenState extends State<CockpitScreen> with WidgetsBindingObserv
     final controller = TripRuntime.instance.controller;
     if (controller == null || !controller.tripRunning) return;
     if (snap.nativeAvailable && !snap[TripPermissionKind.location].granted) {
-      await controller.abortTripByUser();
+      await controller.abortTripByUser(allowParkedCandidate: false);
       if (!mounted) return;
       setState(() {
         _blocked = StartGateResult.locationDenied;
@@ -105,11 +105,21 @@ class _CockpitScreenState extends State<CockpitScreen> with WidgetsBindingObserv
       });
       return;
     }
-    controller.updateVoiceCapability(deriveVoiceCapability(await _permPort.voiceFacts(), userVoiceEnabled: true));
+    controller.updateVoiceCapability(await _voiceCapability());
   }
 
-  Future<CapabilitySnapshot> _voiceCapability() async =>
-      deriveVoiceCapability(await _permPort.voiceFacts(), userVoiceEnabled: true);
+  Future<CapabilitySnapshot> _voiceCapability() async => deriveVoiceCapability(
+        await _permPort.voiceFacts(),
+        userVoiceEnabled: TripRuntime.instance.preferences.hotwordEnabled,
+      );
+
+  Future<void> _syncVoiceCapability() async {
+    final controller = TripRuntime.instance.controller;
+    if (controller == null || !controller.tripRunning) return;
+    final voice = await _voiceCapability();
+    if (!mounted) return;
+    controller.updateVoiceCapability(voice);
+  }
 
   Future<bool> _explainLocation() async {
     final ok = await showDialog<bool>(
@@ -205,7 +215,9 @@ class _CockpitScreenState extends State<CockpitScreen> with WidgetsBindingObserv
       builder: (sheetCtx) {
         void go(Widget page) {
           Navigator.of(sheetCtx).pop();
-          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)).then((_) {
+            if (mounted) unawaited(_syncVoiceCapability());
+          });
         }
 
         return _GarageSheet(

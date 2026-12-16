@@ -2009,6 +2009,136 @@ void _phase3bReleaseAndVoiceTests() {
       expect(nav.activeTitle, '朗豪坊商場停車場');
     });
   });
+
+  group('DEC-024 單一結束掣＋抵達雙條件自動資格判定', () {
+    test('committed carpark + <=150m manual end creates candidate (not confirmed) and releases lock', () async {
+      final transport = HoldTransport()..next = ok([card('CP_A', '朗豪坊停車場')]);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay());
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      await controller.requestRecommendation();
+      transport.next = _committed(5);
+      await controller.confirmCandidate(0);
+      final epoch = controller.destinationEpoch;
+
+      controller.onFix(_fixAt(destLat + delta1000 * 0.08, 1000, speed: 20)); // ~80 m <= 150 m
+      transport.next = const HttpResult(statusCode: 200, bodyJson: '{"status":"PARKED_CONFIRMED"}');
+      await controller.abortTripByUser();
+      await Future<void>.delayed(Duration.zero);
+
+      final record = controller.store.find('sess_test');
+      expect(record, isNotNull);
+      expect(record!.status, TodayTripStore.statusCandidate);
+      expect(record.carparkId, 'CP_A');
+      expect(record.carparkName, '朗豪坊停車場');
+      expect(record.lockRevision, 5);
+      expect(record.destinationEpoch, epoch);
+      final release = _lastBody(transport, ApiClient.RELEASE);
+      expect(release['reason'], ApiClient.RELEASE_PARKED);
+      expect(release['lock_revision'], 5);
+      expect(controller.heldLock, isNull);
+      expect(controller.sessionId, isNull);
+    });
+
+    test('committed carpark + previously entered approachMuted manual end creates candidate; resets next trip', () async {
+      var seq = 0;
+      final transport = HoldTransport()..next = ok([card('CP_A', '海富停車場')]);
+      final controller = await boot(
+        transport,
+        FakePlatform(),
+        ScriptDelay(),
+        sessionIdFactory: () => 'sess_${++seq}',
+      );
+      controller.lockDestinationAt('金鐘', destLat, destLng);
+      await controller.requestRecommendation();
+      transport.next = _committed(7);
+      await controller.confirmCandidate(0);
+
+      // 入 approachMuted：<= 80 m、低速維持 >= 3s
+      controller.onFix(_fixAt(destLat + delta1000 * 0.05, 1000, speed: 2));
+      controller.onFix(_fixAt(destLat + delta1000 * 0.05, 5000, speed: 2));
+      expect(controller.state, TripState.approachMuted);
+
+      // 之後離開 > 200 m 維持 >= 10s（每 3s 一個 fix 避免超過 gap 門檻），離開 approachMuted 且 lastDistanceM > 150 m
+      for (final ts in [6000, 9000, 12000, 15000, 17000]) {
+        controller.onFix(_fixAt(destLat + delta1000 * 0.35, ts, speed: 30));
+      }
+      expect(controller.state, isNot(TripState.approachMuted));
+      expect(controller.tracker.lastDistanceM, greaterThan(NativeConfig.APPROACH_RADIUS_M));
+
+      transport.next = const HttpResult(statusCode: 200, bodyJson: '{"status":"PARKED_CONFIRMED"}');
+      await controller.abortTripByUser();
+      await Future<void>.delayed(Duration.zero);
+
+      final firstRecord = controller.store.find('sess_1');
+      expect(firstRecord, isNotNull);
+      expect(firstRecord!.status, TodayTripStore.statusCandidate);
+      expect(firstRecord.carparkId, 'CP_A');
+      expect(_lastBody(transport, ApiClient.RELEASE)['reason'], ApiClient.RELEASE_PARKED);
+
+      // 第二程冇入過 approachMuted、且 > 150 m → flag 必須已重設，維持 USER_ABORT
+      transport.next = ok([card('CP_B', '太古廣場停車場')]);
+      await controller.start(StartupEntry.a2);
+      controller.lockDestinationAt('金鐘', destLat, destLng);
+      await controller.requestRecommendation();
+      transport.next = _committed(9);
+      await controller.confirmCandidate(0);
+      controller.onFix(_fixAt(destLat + delta1000 * 0.4, 20000, speed: 30));
+      transport.next = const HttpResult(statusCode: 200, bodyJson: '{"status":"USER_ABORTED"}');
+      await controller.abortTripByUser();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.store.find('sess_2'), isNull);
+      expect(_lastBody(transport, ApiClient.RELEASE)['reason'], ApiClient.RELEASE_USER_ABORTED);
+    });
+
+    test('uncommitted (committedCarparkId == null) even <=150m manual end is USER_ABORT with no candidate', () async {
+      final transport = HoldTransport()..next = ok([card('CP_A')]);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay());
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      controller.onFix(_fixAt(destLat + delta1000 * 0.05, 1000, speed: 2));
+      controller.onFix(_fixAt(destLat + delta1000 * 0.05, 5000, speed: 2));
+      expect(controller.state, TripState.approachMuted);
+      expect(controller.committedCarparkId, isNull);
+
+      await controller.abortTripByUser();
+      expect(controller.store.list(5000), isEmpty);
+      expect(controller.sessionId, isNull);
+    });
+
+    test('committed carpark + >150m and never approachMuted manual end is USER_ABORT with no candidate', () async {
+      final transport = HoldTransport()..next = ok([card('CP_A')]);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay());
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      await controller.requestRecommendation();
+      transport.next = _committed(4);
+      await controller.confirmCandidate(0);
+      controller.onFix(_fixAt(destLat + delta1000 * 0.4, 1000, speed: 25)); // ~400 m > 150 m
+      expect(controller.tracker.lastDistanceM, greaterThan(NativeConfig.APPROACH_RADIUS_M));
+
+      transport.next = const HttpResult(statusCode: 200, bodyJson: '{"status":"USER_ABORTED"}');
+      await controller.abortTripByUser();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.store.list(5000), isEmpty);
+      final release = _lastBody(transport, ApiClient.RELEASE);
+      expect(release['reason'], ApiClient.RELEASE_USER_ABORTED);
+      expect(release['lock_revision'], 4);
+      expect(controller.heldLock, isNull);
+    });
+
+    test('manual destination clears onSitePendingFix so later GPS fixes do not overwrite it', () async {
+      final transport = HoldTransport()..next = ok([card('CP_A')]);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay(), startTrip: false);
+      await controller.startOnSite();
+      expect(controller.snapshot.onSitePendingFix, isTrue);
+
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      expect(controller.snapshot.onSitePendingFix, isFalse);
+
+      controller.onFix(_fixAt(destLat + delta1000 * 2, 1000, speed: 10));
+      expect(controller.tsm.destinationName, '朗豪坊');
+    });
+  });
 }
 
 class _SlowNav extends FakeNavEngine {

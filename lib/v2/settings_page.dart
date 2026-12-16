@@ -84,7 +84,12 @@ class _SettingsPageState extends State<SettingsPage> {
     await _refresh();
     final controller = TripRuntime.instance.controller;
     if (kind == TripPermissionKind.microphone && controller != null && controller.tripRunning) {
-      controller.updateVoiceCapability(deriveVoiceCapability(await _permPort.voiceFacts(), userVoiceEnabled: true));
+      controller.updateVoiceCapability(
+        deriveVoiceCapability(
+          await _permPort.voiceFacts(),
+          userVoiceEnabled: TripRuntime.instance.preferences.hotwordEnabled,
+        ),
+      );
     }
   }
 

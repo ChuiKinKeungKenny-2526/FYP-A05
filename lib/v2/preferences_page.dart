@@ -25,12 +25,13 @@ class PreferencesPage extends StatefulWidget {
 }
 
 class _PreferencesPageState extends State<PreferencesPage> {
-  final PreferenceManager _preferences = PreferenceManager();
+  PreferenceManager get _preferences => TripRuntime.instance.preferences;
 
   @override
   void initState() {
     super.initState();
     _preferences.preference = DriverPreference.fromWire(TripRuntime.instance.preferenceCode);
+    _preferences.hotwordEnabled = TripRuntime.instance.hotwordEnabled;
   }
 
   Future<void> _selectPreference(DriverPreference value) async {
@@ -62,6 +63,7 @@ class _PreferencesPageState extends State<PreferencesPage> {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('未有咪權限：語音指令用唔到，照用手動掣。')));
       }
     }
+    TripRuntime.instance.setHotwordEnabled(enabled);
     try {
       await _preferences.setHotwordEnabled(enabled);
     } on PlatformException {
