@@ -12,6 +12,10 @@ Discord 現行用法係 `#計劃討論`、`#檢查通知`、`#待確認通知`�
 
 **近期 `main` 同步摘要（截至 `v2026.12-workflow-ready`，PR #129–#134）：** CI 補洞（`memory`、`discuss-bot`、`ci/test_line_a.py`）、`high-risk` 6 條硬路徑（新增 `firestore.rules`、`.github/workflows/apply.yml`）、[`AI_REVIEW_BRIEF.md`](AI_REVIEW_BRIEF.md)、`ai-explain` 讀取摘要＋拆 PR 建議＋自助重跑、本機 Key 範本（`android/local.properties.example`／`.env.example`），以及 `docs/TARGET_ARCHITECTURE.md` 4 項產品細則（`w_dist` 直線距離、全 `<= 0` 直接補位、現場即泊 1.5 km＋兩段式交換、去緊人數固定 30 分鐘到期）已全部合入 `main`。
 
+**近期 `main` 同步摘要（截至 2026-12-16，PR #147–#155）：**
+- **PR #147–#154（已合入 `main`／已上雲）：** HKO 天氣 TTL、運輸署特別交通消息 v2 XML 解析與 User-Agent 修正、BigQuery 歷史表與 IAM（`roles/bigquery.jobUser`）正式上線、Terraform CI plan drift 過濾、監控雲 `parking-review-bot` 遷至免費 `e2-micro` VM 降成本（Cloud Run 保留 `min-instances=0` 作回滾）。
+- **PR #155（已合入 `main`）：** 隊友合入 `泊得住 2.0`（`lib/v2/`、`NavEta` 與藍線修正）作為現行 App UI 基線（暫維持深色主題，日夜模式留後）。
+
 ## 編號同欄位
 
 編號全倉唯一，前綴代表分類：
@@ -149,7 +153,23 @@ revision: v2
 
 ## Demo 暫用
 
-目前空白。新增項目時必須寫 `until_when`（用到幾時），並說明唔觸及正式雲端。若該 Demo 已入產品 `main`，仍然只記喺呢一節，唔改用 ALIGN。
+新增項目時必須寫 `until_when`（用到幾時），並說明唔觸及正式雲端。若該 Demo 已入產品 `main`，仍然只記喺呢一節，唔改用 ALIGN。
+
+### DEMO-001 2×2 獨立 Demo 開關與雲端隔離示範集合
+
+```memory-item
+id: DEMO-001
+category: Demo 暫用
+who: 指定確認人
+what: "2×2 獨立 Demo 開關（現有「行程／定位 Demo」＋新增「Tag Demo」）。現階段因正式 carpark_pain_points 尚未有真實司機報料，開啟「Tag Demo」時由雲端 Firestore 獨立集合 demo_scenarios 讀取 3 級示範 tag 暫代真實雲端 tag（手機內建假 tag 僅作離線保底）；任何 Demo 開啟時回報一律寫入隔離嘅 demo_reports（強制 is_demo: true），唔觸及亦絕不污染正式 reports 同 BigQuery。（已拍板，代碼待 Step 2–3 PR 實作，尚未入 main／未上雲。）"
+area: App
+until_when: "FYP Final Demo 完成後移除或停用"
+related_decision: DEC-025
+links:
+  - DECISIONS.md
+  - DEC-025
+revision: v1
+```
 
 ## 試行中
 

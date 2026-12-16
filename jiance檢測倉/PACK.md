@@ -2,7 +2,7 @@
 
 ```pack-meta
 pack_version: PACK-v1.5
-issued_on: "2026-12-15"
+issued_on: "2026-12-16"
 required_files:
   - README.md
   - PACK.md
@@ -18,12 +18,13 @@ required_files:
   - CODEOWNERS
 ```
 
-**現行版本：PACK-v1.5**（2026-12-15）— 精煉包唔係最新就先更新再判斷。
+**現行版本：PACK-v1.5**（2026-12-16）— 精煉包唔係最新就先更新再判斷。
 
 - **官方記憶唯一 Git 來源**：`jiance檢測倉/`（[目錄](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/tree/main/jiance檢測倉)），見 DEC-001。
 - **產品倉**：https://github.com/ChuiKinKeungKenny-2526/FYP-A05 （對齊產品 `main` 基準點 `043a242cae7d5b9042d32e09e16949959e2e71d8`，PR #48；即時 revision、digest、流量百分比唔寫喺呢度）。
 - **Discord 現行頻道**：三個普通文字頻道 `#計劃討論`、`#檢查通知`、`#待確認通知`（詳見 [`DISCORD_USAGE.md`](DISCORD_USAGE.md)、[`HARNESS.md`](HARNESS.md) §11、DEC-023）。
 - **`[FROZEN]` vs `[WIP]` 分區**：AI 審查濃縮紅線與綠燈／灰色地帶對照見 [`AI_REVIEW_BRIEF.md`](AI_REVIEW_BRIEF.md)；`[FROZEN]` 屬高風險／硬邊界須擋合併，`[WIP]` 容許唔破壞現行 `main` 公開 API 與正式基建下向目標架構漸進新增（對照見 [`docs/TARGET_VS_CURRENT.md`](../docs/TARGET_VS_CURRENT.md)）。
+- **2026-12-16 同步與新拍板**（詳見 [`CURRENT_STATUS.md`](CURRENT_STATUS.md)、[`DECISIONS.md`](DECISIONS.md)）：`main` 已合入 PR #147–#155（HKO TTL、TD v2 XML／UA、BigQuery 歷史表與 IAM 上線、Terraform plan drift 過濾、監控雲 `parking-review-bot` 遷免費 `e2-micro` VM 降成本、App `泊得住 2.0` `lib/v2/` UI 基線）；新拍板 `DEC-024`（單一「結束」掣＋抵達雙條件候選）、`DEC-025`／`DEMO-001`（2×2 獨立 Demo 開關與 Firestore `demo_scenarios`／`demo_reports` 隔離）、`DEC-026`（推薦算分邏輯遷手機端並保留 `lib/v2/` 版面）——以上三項代碼均待後續 PR 實作，尚未入 `main`。
 
 ## 去邊度睇
 
