@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .context_tags import MAX_TRIP_REPORT_ISSUE_TAGS, IssueTagCode
+from .demo import DEFAULT_DEMO_SCENARIO_ID, SCENARIO_ID_PATTERN
 
 
 class Preference(StrEnum):
@@ -133,6 +134,50 @@ class TripReportRequest(StrictModel):
     session_id: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
     trip_timestamp: int = Field(ge=1_500_000_000, le=4_102_444_800)
     feedback: TripReportFeedback
+
+
+class DemoReportRequest(StrictModel):
+    session_id: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
+    carpark_id: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
+    scenario_id: str = Field(
+        default=DEFAULT_DEMO_SCENARIO_ID,
+        min_length=1,
+        max_length=64,
+        pattern=SCENARIO_ID_PATTERN,
+    )
+    trip_timestamp: int = Field(ge=1_500_000_000, le=4_102_444_800)
+    rating_tag: Literal["GOOD", "OK", "BAD"]
+    perk_status_tag: Literal["VALID", "INVALID", "NONE"]
+    perk_notes: str | None = Field(default=None, max_length=140)
+    issue_tags: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_TRIP_REPORT_ISSUE_TAGS,
+    )
+
+    @field_validator("session_id", "carpark_id", mode="after")
+    @classmethod
+    def require_non_blank_id(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("identifier must not be blank")
+        return value
+
+    @field_validator("scenario_id", mode="after")
+    @classmethod
+    def reject_dot_dot_in_scenario_id(cls, value: str) -> str:
+        if ".." in value:
+            raise ValueError("scenario_id must not contain '..'")
+        return value
+
+    @field_validator("issue_tags", mode="after")
+    @classmethod
+    def validate_and_deduplicate_issue_tags(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            stripped = item.strip()
+            if not stripped or len(stripped) > 32:
+                raise ValueError("each issue_tag must be non-empty and at most 32 characters")
+            cleaned.append(stripped)
+        return list(dict.fromkeys(cleaned))
 
 
 class Poi(BaseModel):
