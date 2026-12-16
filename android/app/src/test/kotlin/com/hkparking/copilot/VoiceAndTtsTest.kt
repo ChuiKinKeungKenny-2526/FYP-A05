@@ -252,6 +252,50 @@ class VoiceAndTtsTest {
   }
 
   @Test
+  fun cantoneseNaturalDestinationVerbsAndSuffixCleanup() {
+    val cases = listOf(
+      "轉去狼毫坊呀" to "狼毫坊",
+      "兜去圓方睇吓" to "圓方",
+      "改去尖沙咀先" to "尖沙咀",
+      "帶我去K11" to "K11",
+      "泊車助手，去太古城啦" to "太古城",
+      "泊得住，改去海港城嗰邊泊車" to "海港城",
+      "我想去希慎廣場搵位" to "希慎廣場",
+      "想轉去太古廣場停車場" to "太古廣場",
+      "幫我去朗豪坊囉" to "朗豪坊",
+      "去又一城吖" to "又一城",
+      "去時代廣場嗰頭" to "時代廣場",
+      "去朗豪坊附近" to "朗豪坊",
+    )
+    for ((utterance, expected) in cases) {
+      val parsed = CommandCodes.parse(utterance)
+      assertEquals("utterance=$utterance", CommandCode.SET_DESTINATION, parsed.code)
+      assertEquals("utterance=$utterance", expected, parsed.destinationName)
+      assertTrue("utterance=$utterance", parsed.accepted)
+    }
+  }
+
+  @Test
+  fun cantoneseDestinationGuardsPreventFalsePositives() {
+    assertEquals(CommandCode.ON_SITE, CommandCodes.parse("去附近").code)
+    assertEquals(CommandCode.ON_SITE, CommandCodes.parse("去呢度").code)
+    assertEquals(CommandCode.ON_SITE, CommandCodes.parse("帶我去而家位置").code)
+    assertEquals(CommandCode.ON_SITE, CommandCodes.parse("去附近泊車").code)
+    assertEquals(CommandCode.FIND_PARKING, CommandCodes.parse("去搵位").code)
+    assertEquals(CommandCode.FIND_PARKING, CommandCodes.parse("去泊車").code)
+    assertEquals(CommandCode.FIND_PARKING, CommandCodes.parse("我想去搵位").code)
+    assertEquals(CommandCode.CANCEL, CommandCodes.parse("唔使").code)
+    assertEquals(CommandCode.CANCEL, CommandCodes.parse("取消").code)
+    assertEquals(CommandCode.NEXT_OPTION, CommandCodes.parse("有冇第二個").code)
+    assertEquals(CommandCode.NEXT_OPTION, CommandCodes.parse("轉場").code)
+    assertEquals(
+      CommandCode.CONFIRM_TARGET,
+      CommandCodes.parse("去呢個", ParseContext(pendingQuestion = PendingQuestion.RECOMMENDATION_CONFIRM)).code,
+    )
+    assertEquals(CommandCode.UNKNOWN, CommandCodes.parse("唔好去朗豪坊").code)
+  }
+
+  @Test
   fun voiceReplyPromptOnlyWhenFullVoiceMicNotUpgraded() {
     assertEquals("邊一區？", ZhHkTemplates.PLACE_CLARIFY)
     assertFalse(ZhHkTemplates.PLACE_CLARIFY.contains("深水埗"))

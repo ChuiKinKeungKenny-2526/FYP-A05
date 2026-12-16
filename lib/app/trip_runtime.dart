@@ -244,21 +244,35 @@ class TripRuntime {
     final storedHotword = prefs.getString(hotwordPrefKey);
     _hotwordEnabled = storedHotword == null ? DriverPreference.defaultHotwordEnabled : storedHotword != 'false';
     preferences.hotwordEnabled = _hotwordEnabled;
-    try {
-      final raw = await rootBundle.loadString('assets/poi/hk_poi_master.json');
-      _resolver = PoiNameResolver(
-        trie: LocalPoiTrie.fromJsonString(raw),
-        typo: SttTypoCorpus(const {}),
-      );
-    } catch (_) {
-      _resolver = null;
-    }
+    _resolver = await loadPoiResolver();
     _prefs = prefs;
     platform = tripPlatform;
     store = tripStore;
     _buildController();
     if (tagDemoEnabled) {
       unawaited(_refreshDemoScenario());
+    }
+  }
+
+  /// 載入本機 POI 字典樹同 STT 錯字表；錯字表讀寫失敗時安全退回空表，唔阻礙啟動。
+  @visibleForTesting
+  static Future<PoiNameResolver?> loadPoiResolver({
+    Future<String> Function(String key)? loadAsset,
+  }) async {
+    final loader = loadAsset ?? rootBundle.loadString;
+    try {
+      final rawPoi = await loader('assets/poi/hk_poi_master.json');
+      final trie = LocalPoiTrie.fromJsonString(rawPoi);
+      var typo = SttTypoCorpus(const {});
+      try {
+        final rawTypo = await loader('assets/poi/stt_typo_corpus.json');
+        typo = SttTypoCorpus.fromJsonString(rawTypo);
+      } catch (_) {
+        typo = SttTypoCorpus(const {});
+      }
+      return PoiNameResolver(trie: trie, typo: typo);
+    } catch (_) {
+      return null;
     }
   }
 
