@@ -395,6 +395,54 @@ void main() {
       expect(find.text('示範'), findsNothing);
       expect(find.text('入口排長龍'), findsNothing);
     });
+
+    testWidgets('shows tight-backup notice, 後備 badge for backup rank, and 空位未知 without 0', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 340,
+                child: ParkingDeck(
+                  cards: [
+                    _card(id: 'P1', name: '主場一'),
+                    const RecommendationCard(
+                      carparkId: 'B1',
+                      name: '後備場二',
+                      type: 'INDOOR',
+                      vacancies: 0,
+                      distanceMeters: 350,
+                      feeSummary: '每小時 28',
+                      spokenCue: '去後備',
+                      isStale: true,
+                      availability: CardAvailability.unconfirmed,
+                      commitAllowed: false,
+                      isBackup: true,
+                      vacancyUnknown: true,
+                    ),
+                  ],
+                  primaryCardCount: 1,
+                  allTightBackupOnly: true,
+                  onConfirm: (_) {},
+                  onDismiss: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('deck_tight_backup_notice')), findsOneWidget);
+      expect(find.text('附近空位偏緊 · 以下為後備參考'), findsOneWidget);
+      expect(find.byKey(const Key('card_backup_badge_0')), findsNothing);
+
+      await tester.drag(find.byType(PageView), const Offset(-340, 0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card_backup_badge_1')), findsOneWidget);
+      expect(find.text('後備'), findsOneWidget);
+      expect(find.text('空位未知'), findsOneWidget);
+      expect(find.text('空位 0'), findsNothing);
+    });
   });
 
   group('TripCockpit', () {
@@ -591,16 +639,23 @@ void main() {
       await tester.runAsync(() => controller.abortTripByUser());
     });
 
-    testWidgets('P button shows distinct SnackBars for 0 results, serverIssue, and networkError', (tester) async {
+    testWidgets('P button shows distinct SnackBars for expansion prompt, empty after expansion, serverIssue, and networkError', (tester) async {
       final transport = _ScriptTransport();
       final controller = _realController(transport);
       await tester.runAsync(() => controller.start(StartupEntry.a2));
       controller.lockDestinationAt('朗豪坊', 22.31, 114.16);
       await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
 
-      // Case A: 0 results
+      // Case A1: first 0 results -> asks driver before expanding (no silent expansion)
       transport.next = const HttpResult(statusCode: 200, recommendResponse: RecommendResponse(status: 'SUCCESS', cards: []));
       await _tapAsync(tester, find.byKey(const Key('chrome_park')));
+      expect(find.text('附近 1.5 km 暫無可用停車場，要唔要擴大搜尋範圍？'), findsOneWidget);
+      expect(find.text('擴大範圍'), findsOneWidget);
+      expect(controller.searchExpanded, isFalse);
+
+      // Case A2: tap 擴大範圍 and still 0 results -> shows final empty SnackBar
+      await _tapAsync(tester, find.text('擴大範圍'));
+      expect(controller.searchExpanded, isTrue);
       expect(find.text('附近暫時搵唔到符合條件嘅停車場'), findsOneWidget);
 
       // Case B: serverIssue
@@ -613,6 +668,43 @@ void main() {
       transport.next = const HttpResult(statusCode: 0, networkError: true, timedOut: true);
       await _tapAsync(tester, find.byKey(const Key('chrome_park')));
       expect(find.text('網絡唔順，暫時未能查詢停車場，請稍後再試'), findsOneWidget);
+
+      await tester.runAsync(() => controller.abortTripByUser());
+    });
+
+    testWidgets('tapping 擴大範圍 triggers expandSearchRadius and opens ParkingDeck when expanded card arrives', (tester) async {
+      final transport = _ScriptTransport();
+      final controller = _realController(transport);
+      await tester.runAsync(() => controller.start(StartupEntry.a2));
+      controller.lockDestinationAt('朗豪坊', 22.31, 114.16);
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
+
+      transport.next = const HttpResult(
+        statusCode: 200,
+        recommendResponse: RecommendResponse(
+          status: 'SUCCESS',
+          cards: [
+            RecommendationCard(
+              carparkId: 'CP_2200',
+              name: '遠處停車場',
+              type: 'INDOOR',
+              vacancies: 10,
+              distanceMeters: 2200,
+              feeSummary: '每小時 24',
+              spokenCue: '去遠處停車場',
+              isStale: false,
+            ),
+          ],
+        ),
+      );
+      await _tapAsync(tester, find.byKey(const Key('chrome_park')));
+      expect(find.byType(ParkingDeck), findsNothing);
+      expect(find.text('擴大範圍'), findsOneWidget);
+
+      await _tapAsync(tester, find.text('擴大範圍'));
+      expect(controller.searchExpanded, isTrue);
+      expect(find.byType(ParkingDeck), findsOneWidget);
+      expect(find.text('遠處停車場'), findsOneWidget);
 
       await tester.runAsync(() => controller.abortTripByUser());
     });

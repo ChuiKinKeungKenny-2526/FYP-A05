@@ -10,6 +10,7 @@ class ZhHkTemplates {
 
   static const String WAKE_ACK = '喺度，想去邊度？';
   static const String NO_MORE_OPTIONS = '暫時冇其他選擇';
+  static const String ALL_TIGHT_BACKUP_SPOKEN = '附近空位偏緊，以下為後備參考';
   static const String REFERENCE_NOT_COMMITTABLE = '呢個車場暫時唔確認有位，唔可以預留，請揀第二個或者再問一次。';
   static const String NO_RESERVABLE_OPTION = '附近暫時冇可以預留嘅車位，以下只係空位未確認嘅選擇。';
   static const String PLACE_CLARIFY = '邊一區？';

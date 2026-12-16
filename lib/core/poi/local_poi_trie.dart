@@ -9,12 +9,15 @@ class _Node {
 }
 
 class LocalPoiTrie {
-  LocalPoiTrie._(this._root, this.size, this.attribution, this.exactKeys);
+  LocalPoiTrie._(this._root, this.size, this.attribution, this.exactKeys, this._byId);
 
   final _Node _root;
   final int size;
   final String attribution;
   final Map<String, List<Poi>> exactKeys;
+  final Map<String, Poi> _byId;
+
+  Poi? findById(String id) => _byId[id];
 
   static const int _minPrefixKeyLen = 2;
   static const int _maxAmbiguous = 3;
@@ -109,6 +112,7 @@ class LocalPoiTrie {
     if (rawPois is! List) throw ArgumentError('hk_poi_master.json: missing pois');
     final root = _Node();
     final exact = <String, List<Poi>>{};
+    final byId = <String, Poi>{};
     var count = 0;
     for (final raw in rawPois) {
       if (raw is! Map) throw ArgumentError('hk_poi_master.json: poi not an object');
@@ -126,6 +130,7 @@ class LocalPoiTrie {
         lat: (raw['la'] as num).toDouble(),
         lng: (raw['lo'] as num).toDouble(),
       );
+      byId[poi.id] = poi;
       count += 1;
       final keys = <String>{};
       for (final rawKey in [poi.zh, poi.en, ...poi.aliases]) {
@@ -139,7 +144,7 @@ class LocalPoiTrie {
         if (bucket.every((item) => item.id != poi.id)) bucket.add(poi);
       }
     }
-    return LocalPoiTrie._(root, count, attribution, exact);
+    return LocalPoiTrie._(root, count, attribution, exact, byId);
   }
 
   static void _insert(_Node root, String key, Poi poi) {

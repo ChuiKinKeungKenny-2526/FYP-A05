@@ -11,12 +11,12 @@ class VacancyPip {
     if (cards.isEmpty) return StatusPip.none;
     final lead = cards.where((card) => card.isViable && !card.demonstrationSupply).firstOrNull;
     if (lead == null) return StatusPip.none;
-    if (lead.isStale || lead.vacancies < 0) return StatusPip.none;
+    if (lead.vacancyUnknown || lead.isStale || lead.vacancies < 0) return StatusPip.none;
     return lead.vacancies <= LOW_WATERMARK_VACANCIES ? StatusPip.red : StatusPip.green;
   }
 
   static bool isFresh(List<RecommendationCard> cards) {
     final lead = cards.where((card) => card.isViable && !card.demonstrationSupply).firstOrNull;
-    return lead != null && !lead.isStale && lead.vacancies >= 0;
+    return lead != null && !lead.vacancyUnknown && !lead.isStale && lead.vacancies >= 0;
   }
 }

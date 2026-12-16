@@ -18,6 +18,8 @@ class ParkingDeck extends StatefulWidget {
     this.onRejectPending,
     this.tagDemoEnabled,
     this.demoScenario,
+    this.primaryCardCount,
+    this.allTightBackupOnly = false,
   });
 
   final List<RecommendationCard> cards;
@@ -28,6 +30,8 @@ class ParkingDeck extends StatefulWidget {
   final VoidCallback? onRejectPending;
   final bool? tagDemoEnabled;
   final DemoScenario? demoScenario;
+  final int? primaryCardCount;
+  final bool allTightBackupOnly;
 
   @override
   State<ParkingDeck> createState() => _ParkingDeckState();
@@ -109,6 +113,24 @@ class _ParkingDeckState extends State<ParkingDeck> {
               ],
             ),
             const SizedBox(height: 6),
+            if (widget.allTightBackupOnly) ...[
+              Container(
+                key: const Key('deck_tight_backup_notice'),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: V2.noticePanel,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: V2.notice.withValues(alpha: 0.45), width: 1),
+                ),
+                child: const Text(
+                  '附近空位偏緊 · 以下為後備參考',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: V2.notice, fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             SizedBox(
               height: cardHeight,
               child: PageView.builder(
@@ -117,9 +139,12 @@ class _ParkingDeckState extends State<ParkingDeck> {
                 onPageChanged: (i) => setState(() => _index = i),
                 itemBuilder: (context, index) {
                   final card = widget.cards[index];
+                  final isBackup = card.isBackup ||
+                      (widget.primaryCardCount != null && index >= widget.primaryCardCount!);
                   return _ParkingCard(
                     index: index,
                     card: card,
+                    isBackup: isBackup,
                     demoTags: perCardTags[index],
                     pending: card.carparkId == widget.pendingCarparkId,
                     onConfirm: () => widget.onConfirm(index),
@@ -160,6 +185,7 @@ class _ParkingCard extends StatelessWidget {
   const _ParkingCard({
     required this.index,
     required this.card,
+    required this.isBackup,
     required this.demoTags,
     required this.pending,
     required this.onConfirm,
@@ -169,6 +195,7 @@ class _ParkingCard extends StatelessWidget {
 
   final int index;
   final RecommendationCard card;
+  final bool isBackup;
   final List<DemoTag> demoTags;
   final bool pending;
   final VoidCallback onConfirm;
@@ -181,14 +208,16 @@ class _ParkingCard extends StatelessWidget {
     final staleKnown = card.isStale && card.type != 'METER' && card.vacancies >= 0;
     final vacancy = card.demonstrationSupply
         ? '示範數據，唔係即時供應'
-        : staleKnown
-            ? '最後已知空位 ${card.vacancies}（未更新，唔保證）'
-            : switch (card.availability) {
-                CardAvailability.noAvailability => '暫時冇位（只供參考）',
-                CardAvailability.lastKnownZero => '最後已知冇位（而家未知）',
-                CardAvailability.unconfirmed when card.type != 'METER' => '空位未確認，唔保證有位',
-                _ => staleMeter || card.vacancies < 0 ? '咪錶空位未確認，唔保證有位' : '空位 ${card.vacancies}',
-              };
+        : card.vacancyUnknown
+            ? '空位未知'
+            : staleKnown
+                ? '最後已知空位 ${card.vacancies}（未更新，唔保證）'
+                : switch (card.availability) {
+                    CardAvailability.noAvailability => '暫時冇位（只供參考）',
+                    CardAvailability.lastKnownZero => '最後已知冇位（而家未知）',
+                    CardAvailability.unconfirmed when card.type != 'METER' => '空位未確認，唔保證有位',
+                    _ => staleMeter || card.vacancies < 0 ? '咪錶空位未確認，唔保證有位' : '空位 ${card.vacancies}',
+                  };
     final ctaLabel = card.demonstrationSupply
         ? '示範數據，唔可以預留'
         : card.commitAllowed
@@ -199,11 +228,33 @@ class _ParkingCard extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          card.name.isEmpty ? card.carparkId : card.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.1, height: 1.25),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                card.name.isEmpty ? card.carparkId : card.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.1, height: 1.25),
+              ),
+            ),
+            if (isBackup) ...[
+              const SizedBox(width: 8),
+              Container(
+                key: Key('card_backup_badge_$index'),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: V2.noticePanel,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: V2.notice.withValues(alpha: 0.55), width: 1),
+                ),
+                child: const Text(
+                  '後備',
+                  style: TextStyle(color: V2.notice, fontSize: 10.5, fontWeight: FontWeight.w800, height: 1.2),
+                ),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 8),
         V2Pill(label: vacancy, foreground: V2.textSecondary, background: V2.panelRaised),
