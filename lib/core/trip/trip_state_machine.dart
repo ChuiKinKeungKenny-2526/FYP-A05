@@ -144,6 +144,7 @@ class TripStateMachine {
   }) {
     hasDestination = true;
     destinationLocked = true;
+    onSitePendingFix = false;
     if (destinationName != null && destinationName.trim().isNotEmpty) this.destinationName = destinationName;
     this.destLat = destLat;
     this.destLng = destLng;

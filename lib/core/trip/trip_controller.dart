@@ -43,6 +43,8 @@ class TripSnapshot {
     this.serverIssue,
     this.pendingSwitchName,
     this.pendingSwitchCarparkId,
+    this.onSitePendingFix = false,
+    this.lastRecommendStatus = RecommendQueryStatus.none,
   });
 
   final TripState state;
@@ -82,10 +84,19 @@ class TripSnapshot {
 
   /// 同上，用車場 id 對應原本嗰張停車場卡；唔再另開一張確認卡。
   final String? pendingSwitchCarparkId;
+
+  /// 「現場即泊」開程後仲等緊第一個精度合格嘅 GPS fix。
+  final bool onSitePendingFix;
+
+  /// 最近一次停車場推薦查詢結果（區分 0 結果同錯誤）。
+  final RecommendQueryStatus lastRecommendStatus;
 }
 
 /// 改目的地時舊車位鎖嘅釋放狀態（合約 v2 `DESTINATION_CHANGED`）。
 enum LockReleaseState { none, pending, failed, unsupported }
+
+/// 最近一次停車場推薦查詢結果（供 UI 區分錯誤同 0 結果；新行程／改目的地重設）。
+enum RecommendQueryStatus { none, ok, empty, serverIssue, networkError }
 
 class HeldLock {
   const HeldLock({required this.carparkId, required this.lockRevision, required this.epoch});
@@ -176,6 +187,8 @@ class TripController {
   bool _disposed = false;
   bool _loggedMissingOrigin = false;
   bool _spokeMissingOrigin = false;
+  bool _enteredApproachMuted = false;
+  RecommendQueryStatus lastRecommendStatus = RecommendQueryStatus.none;
   String? shareDroppedReason;
   LocFix? _lastFix;
   Future<void>? _jitRecommend;
@@ -201,6 +214,8 @@ class TripController {
         serverIssue: serverIssue,
         pendingSwitchName: pendingSwitchName,
         pendingSwitchCarparkId: pendingSwitchCarparkId,
+        onSitePendingFix: tsm.onSitePendingFix,
+        lastRecommendStatus: lastRecommendStatus,
       );
   HeldLock? heldLock;
   PendingLockRelease? pendingLockRelease;
@@ -304,6 +319,8 @@ class TripController {
     _clearPendingSwitch();
     cardsOpen = false;
     vacancyFresh = false;
+    _enteredApproachMuted = false;
+    lastRecommendStatus = RecommendQueryStatus.none;
     tsm.onDestinationChanged();
     if (wasGuiding) developer.log('destination changed during gate guidance', name: 'TripController');
   }
@@ -851,31 +868,84 @@ class TripController {
 
   String _failNote(String label) => '確認「$label」唔成功，${_failSuffix()}';
 
-  Future<void> abortTripByUser() async {
+  Future<void> abortTripByUser({bool allowParkedCandidate = true}) async {
     if (_disposed || shutdownInProgress) return;
     if (tsm.sessionId == null && !tsm.fgsRunning && !tsm.fgsStartAccepted) return;
     shutdownInProgress = true;
     _lifecycleToken += 1;
     final session = tsm.sessionId;
-    _abortedSession = session;
     final lock = heldLock;
     final pending = pendingLockRelease;
+    final committedId = committedCarparkId;
+    final committedName = committedCarparkName;
+    final distance = tracker.lastDistanceM;
+    final reachedTarget = tsm.state == TripState.approachMuted ||
+        _enteredApproachMuted ||
+        (distance != null && distance <= NativeConfig.APPROACH_RADIUS_M);
+    final qualifiesAsParkedCandidate =
+        allowParkedCandidate && session != null && committedId != null && reachedTarget;
+
+    if (qualifiesAsParkedCandidate) {
+      final carparkName = (committedName != null && committedName.trim().isNotEmpty) ? committedName : committedId;
+      store.upsertCandidate(
+        session,
+        committedId,
+        carparkName,
+        nowMs(),
+        lockRevision: lock?.lockRevision,
+        destinationEpoch: destinationEpoch,
+      );
+      unawaited(_terminalRelease(
+        session,
+        lock,
+        pending,
+        terminalReason: ApiClient.RELEASE_PARKED,
+        fallbackCarparkId: committedId,
+      ));
+      tsm.clearSession();
+      await _teardownSession('PARKED_CONFIRMED');
+      return;
+    }
+
+    _abortedSession = session;
     if (session != null && (lock != null || pending != null)) {
-      unawaited(_terminalAbortRelease(session, lock, pending));
+      unawaited(_terminalRelease(
+        session,
+        lock,
+        pending,
+        terminalReason: ApiClient.RELEASE_USER_ABORTED,
+      ));
     }
     tsm.clearSession();
     await _teardownSession('USER_ABORT');
   }
 
-  /// 結束行程：先補送未完成嘅 DESTINATION_CHANGED（刪舊 epoch 鎖），再送終止 USER_ABORTED（tombstone）。
-  Future<void> _terminalAbortRelease(String session, HeldLock? lock, PendingLockRelease? pending) async {
+  /// 結束行程：先補送未完成嘅 DESTINATION_CHANGED（刪舊 epoch 鎖），再送終止釋放（PARKED_CONFIRMED 或 USER_ABORTED）。
+  Future<void> _terminalRelease(
+    String session,
+    HeldLock? lock,
+    PendingLockRelease? pending, {
+    required String terminalReason,
+    String? fallbackCarparkId,
+  }) async {
     if (!network.isOnline()) return;
     if (pending != null && pending.state != LockReleaseState.unsupported) {
-      await api.releaseSession(session, pending.carparkId,
-          reason: ApiClient.RELEASE_DESTINATION_CHANGED, lockRevision: pending.lockRevision, newDestinationEpoch: pending.newEpoch);
+      await api.releaseSession(
+        session,
+        pending.carparkId,
+        reason: ApiClient.RELEASE_DESTINATION_CHANGED,
+        lockRevision: pending.lockRevision,
+        newDestinationEpoch: pending.newEpoch,
+      );
     }
-    if (lock != null) {
-      await api.releaseSession(session, lock.carparkId, reason: ApiClient.RELEASE_USER_ABORTED, lockRevision: lock.lockRevision);
+    final targetId = lock?.carparkId ?? fallbackCarparkId;
+    if (targetId != null) {
+      await api.releaseSession(
+        session,
+        targetId,
+        reason: terminalReason,
+        lockRevision: lock?.lockRevision,
+      );
     }
   }
 
@@ -988,6 +1058,8 @@ class TripController {
     if (_disposed) return;
     _lifecycleToken += 1;
     shutdownInProgress = false;
+    _enteredApproachMuted = false;
+    lastRecommendStatus = RecommendQueryStatus.none;
     tsm.clearSession();
     tracker.reset();
     detector.reset();
@@ -1017,7 +1089,9 @@ class TripController {
   }
 
   void _onStateChanged() {
-    tracker.setApproachMuted(tsm.state == TripState.approachMuted);
+    final approachMuted = tsm.state == TripState.approachMuted;
+    if (approachMuted) _enteredApproachMuted = true;
+    tracker.setApproachMuted(approachMuted);
     _emit();
   }
 
@@ -1074,10 +1148,12 @@ class TripController {
         if (issue != null) {
           // typed 合約回應：顯示要做乜；唔自動換目的地／開新 session。
           serverIssue = issue;
+          lastRecommendStatus = RecommendQueryStatus.serverIssue;
           if (mode == QueryTriggerMode.driverActive) _speak(issue.spoken, driverAsked: true);
           _emit();
           return;
         }
+        lastRecommendStatus = RecommendQueryStatus.networkError;
         if (mode == QueryTriggerMode.driverActive) {
           for (final cue in outcome.spokenCues) {
             _speak(cue, driverAsked: true);
@@ -1091,6 +1167,7 @@ class TripController {
           .where((card) => !fullCarparkIds.contains(card.carparkId))
           .map(_forSupply)
           .toList();
+      lastRecommendStatus = next.isEmpty ? RecommendQueryStatus.empty : RecommendQueryStatus.ok;
       if (next.isNotEmpty) {
         cards
           ..clear()
@@ -1237,6 +1314,8 @@ class TripController {
     platform.stopListening();
     _commitInFlight = false;
     _greyRetryInFlight = false;
+    _enteredApproachMuted = false;
+    lastRecommendStatus = RecommendQueryStatus.none;
     shutdownInProgress = false;
     _emit();
   }
@@ -1270,6 +1349,8 @@ class TripController {
     _countedCarparkConfirms.clear();
     _clearPendingSwitch();
     shutdownInProgress = false;
+    _enteredApproachMuted = false;
+    lastRecommendStatus = RecommendQueryStatus.none;
     _lastFix = null;
     _loggedMissingOrigin = false;
     _spokeMissingOrigin = false;

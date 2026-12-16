@@ -9,4 +9,7 @@ class AppConfig {
   /// 行程中圓形掣下面留白（邏輯像素），避開原生 Navigation SDK 底部 ETA footer。
   /// GoogleMap.setPadding 只移 logo／重新置中，唔會移動 ETA 卡。
   static const double inTripNavFooterClearance = 48;
+
+  /// 「現場即泊」等待精確定位超過呢段時間後顯示非阻斷提示。
+  static const Duration onSitePendingFixHintDelay = Duration(seconds: 15);
 }

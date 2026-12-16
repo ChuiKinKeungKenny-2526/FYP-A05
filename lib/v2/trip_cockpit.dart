@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:copilot/app/trip_runtime.dart';
+import 'package:copilot/core/constants/app_config.dart';
 import 'package:copilot/core/nav/nav_engine.dart';
 import 'package:copilot/core/trip/trip_controller.dart';
 import 'package:copilot/core/trip/trip_types.dart';
@@ -42,6 +43,59 @@ class _TripCockpitState extends State<TripCockpit> {
   bool _detailsOpen = false;
   final GlobalKey _deckKey = GlobalKey();
   double? _reportedBottom;
+  StreamSubscription<TripSnapshot>? _snapshotSub;
+  Timer? _pendingFixTimer;
+  bool _pendingFixHintShown = false;
+  bool _parkQueryInFlight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _watchPendingFix(widget.controller);
+  }
+
+  @override
+  void didUpdateWidget(covariant TripCockpit oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _cancelPendingFixTimer(resetHint: true);
+      _watchPendingFix(widget.controller);
+    }
+  }
+
+  void _watchPendingFix(TripController controller) {
+    _snapshotSub?.cancel();
+    _snapshotSub = controller.changes.listen(_syncPendingFixTimer);
+    _syncPendingFixTimer(controller.snapshot);
+  }
+
+  void _cancelPendingFixTimer({bool resetHint = false}) {
+    _pendingFixTimer?.cancel();
+    _pendingFixTimer = null;
+    if (resetHint) _pendingFixHintShown = false;
+  }
+
+  void _syncPendingFixTimer(TripSnapshot data) {
+    if (!data.onSitePendingFix) {
+      _cancelPendingFixTimer(resetHint: true);
+      return;
+    }
+    if (_pendingFixTimer != null || _pendingFixHintShown) return;
+    _pendingFixTimer = Timer(AppConfig.onSitePendingFixHintDelay, () {
+      _pendingFixTimer = null;
+      if (!mounted || !widget.controller.snapshot.onSitePendingFix) return;
+      _pendingFixHintShown = true;
+      _showSnackBar('定位仲未夠準，建議手動輸入目的地');
+    });
+  }
+
+  void _showSnackBar(String message) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
 
   void _reportBottom(double deckHeight, bool deckOpen) {
     if (!mounted) return;
@@ -55,6 +109,8 @@ class _TripCockpitState extends State<TripCockpit> {
 
   @override
   void dispose() {
+    _snapshotSub?.cancel();
+    _cancelPendingFixTimer();
     unawaited(widget.navEngine.setMapPadding(EdgeInsets.zero));
     super.dispose();
   }
@@ -73,13 +129,37 @@ class _TripCockpitState extends State<TripCockpit> {
     if (_detailsOpen && mounted) setState(() => _detailsOpen = false);
   }
 
-  /// P 掣（泊車）：有卡未開 → 開停車場牌堆；牌堆已開或未有卡 → 重新搵位（有結果會自動開）。
-  void _onPark(TripSnapshot data) {
+  /// P 掣（泊車）：有卡未開 → 開停車場牌堆；牌堆已開或未有卡 → 重新搵位（有結果自動開，無結果或錯誤顯示提示）。
+  Future<void> _onPark(TripSnapshot data) async {
     if (!data.cardsOpen && data.cards.isNotEmpty) {
       widget.controller.toggleCards();
       return;
     }
-    unawaited(widget.controller.requestRecommendation());
+    if (_parkQueryInFlight) return;
+    final sessionBefore = widget.controller.sessionId;
+    final epochBefore = widget.controller.destinationEpoch;
+    _parkQueryInFlight = true;
+    try {
+      await widget.controller.requestRecommendation();
+    } finally {
+      _parkQueryInFlight = false;
+    }
+    if (!mounted) return;
+    if (widget.controller.sessionId != sessionBefore || widget.controller.destinationEpoch != epochBefore) {
+      return;
+    }
+    final after = widget.controller.snapshot;
+    switch (after.lastRecommendStatus) {
+      case RecommendQueryStatus.serverIssue:
+        _showSnackBar(after.serverIssue?.message ?? '伺服器暫時未能查詢停車場，請稍後再試');
+      case RecommendQueryStatus.networkError:
+        _showSnackBar('網絡唔順，暫時未能查詢停車場，請稍後再試');
+      case RecommendQueryStatus.empty:
+        _showSnackBar('附近暫時搵唔到符合條件嘅停車場');
+      case RecommendQueryStatus.ok:
+      case RecommendQueryStatus.none:
+        break;
+    }
   }
 
   @override
@@ -144,7 +224,7 @@ class _TripCockpitState extends State<TripCockpit> {
                     icon: Icons.local_parking_rounded,
                     emphasis: true,
                     badge: data.cards.length,
-                    onTap: () => _onPark(data),
+                    onTap: () => unawaited(_onPark(data)),
                   ),
                   const SizedBox(height: 8),
                   RailButton(
@@ -348,7 +428,7 @@ class _StatusCapsule extends StatelessWidget {
                       children: [
                         Flexible(
                           child: Text(
-                            destination ?? '未設終點',
+                            destination ?? (data.onSitePendingFix ? '現場即泊' : '未設終點'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: V2.text, fontSize: 13.5, fontWeight: FontWeight.w800, height: 1.2),
@@ -374,7 +454,7 @@ class _StatusCapsule extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      '${vacancyLabel(data)} · $ready',
+                      data.onSitePendingFix ? '等緊精確定位…' : '${vacancyLabel(data)} · $ready',
                       key: const Key('trip_status_line'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -591,6 +671,7 @@ class _TripDetailsCardState extends State<_TripDetailsCard> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
+                                if (data.onSitePendingFix) const V2Pill(label: '等緊精確定位…'),
                                 V2Pill(label: data.readinessLatched ? '已入 1 km 預備區' : '未到 1 km 預備區'),
                                 V2Pill(
                                   label: vacancyLabel(data),

@@ -5,7 +5,10 @@ import 'package:copilot/core/nav/nav_engine.dart';
 import 'package:copilot/core/net/api_client.dart';
 import 'package:copilot/core/net/api_transport.dart';
 import 'package:copilot/core/net/http_result.dart';
+import 'package:copilot/core/net/recommend_response.dart';
 import 'package:copilot/core/net/recommendation_card.dart';
+import 'package:copilot/core/platform/overlay_channel.dart';
+import 'package:copilot/core/preferences/preference_manager.dart';
 import 'package:copilot/core/trip/prefs_port.dart';
 import 'package:copilot/core/trip/sync_api.dart';
 import 'package:copilot/core/trip/today_trip_store.dart';
@@ -13,9 +16,12 @@ import 'package:copilot/core/trip/today_trip_sync.dart';
 import 'package:copilot/core/trip/trip_controller.dart';
 import 'package:copilot/core/trip/trip_ports.dart';
 import 'package:copilot/core/trip/trip_types.dart';
+import 'package:copilot/core/voice/zh_hk_templates.dart';
 import 'package:copilot/platform/trip_platform_channel.dart';
 import 'package:copilot/v2/cockpit_screen.dart';
 import 'package:copilot/v2/parking_deck.dart';
+import 'package:copilot/v2/preferences_page.dart';
+import 'package:copilot/v2/settings_page.dart';
 import 'package:copilot/v2/theme.dart';
 import 'package:copilot/v2/trip_cockpit.dart';
 import 'package:copilot/v2/trips_page.dart';
@@ -78,6 +84,25 @@ class _NoSync implements SyncApi {
 class _DeadTransport implements ApiTransport {
   @override
   Future<HttpResult> post(String path, String bodyJson) async => const HttpResult(statusCode: 500);
+}
+
+class _ScriptTransport implements ApiTransport {
+  HttpResult next = const HttpResult(statusCode: 200, recommendResponse: RecommendResponse(status: 'SUCCESS', cards: []));
+
+  @override
+  Future<HttpResult> post(String path, String bodyJson) async => next;
+}
+
+TripController _realController(_ScriptTransport transport) {
+  final store = _store();
+  return TripController(
+    platform: _Platform(),
+    api: ApiClient(transport, sleeper: (_) async {}),
+    store: store,
+    sync: TodayTripSync(store, _NoSync(), _Online()),
+    nowMs: () => 5_000,
+    delay: (_) async {},
+  );
 }
 
 class _Online implements NetworkStatusProvider {
@@ -390,6 +415,84 @@ void main() {
       expect(find.byKey(const Key('trip_details_overlay')), findsNothing);
       expect(controller.submitted, isEmpty);
     });
+
+    testWidgets('onSitePendingFix shows pending status and 15s hint once', (tester) async {
+      final transport = _ScriptTransport();
+      final controller = _realController(transport);
+      await tester.runAsync(() => controller.startOnSite());
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
+
+      expect(find.text('現場即泊'), findsOneWidget);
+      expect(find.text('等緊精確定位…'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 14));
+      expect(find.text('定位仲未夠準，建議手動輸入目的地'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.text('定位仲未夠準，建議手動輸入目的地'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 20));
+      expect(find.text('定位仲未夠準，建議手動輸入目的地'), findsOneWidget);
+      await tester.runAsync(() => controller.abortTripByUser());
+    });
+
+    testWidgets('onSitePendingFix cancels 15s hint timer when valid fix arrives', (tester) async {
+      final transport = _ScriptTransport();
+      final controller = _realController(transport);
+      await tester.runAsync(() => controller.startOnSite());
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
+
+      expect(find.text('等緊精確定位…'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+
+      controller.onFix(const LocFix(lat: 22.31, lng: 114.16, accuracyM: 20, speedKmh: 0, timestampMs: 1000));
+      await tester.pump();
+      expect(find.text('等緊精確定位…'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 15));
+      expect(find.text('定位仲未夠準，建議手動輸入目的地'), findsNothing);
+      await tester.runAsync(() => controller.abortTripByUser());
+    });
+
+    testWidgets('onSitePendingFix cancels timer on dispose without error', (tester) async {
+      final transport = _ScriptTransport();
+      final controller = _realController(transport);
+      await tester.runAsync(() => controller.startOnSite());
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
+
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox.shrink())));
+      await tester.pump(const Duration(seconds: 15));
+      expect(find.text('定位仲未夠準，建議手動輸入目的地'), findsNothing);
+      await tester.runAsync(() => controller.abortTripByUser());
+    });
+
+    testWidgets('P button shows distinct SnackBars for 0 results, serverIssue, and networkError', (tester) async {
+      final transport = _ScriptTransport();
+      final controller = _realController(transport);
+      await tester.runAsync(() => controller.start(StartupEntry.a2));
+      controller.lockDestinationAt('朗豪坊', 22.31, 114.16);
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
+
+      // Case A: 0 results
+      transport.next = const HttpResult(statusCode: 200, recommendResponse: RecommendResponse(status: 'SUCCESS', cards: []));
+      await _tapAsync(tester, find.byKey(const Key('chrome_park')));
+      expect(find.text('附近暫時搵唔到符合條件嘅停車場'), findsOneWidget);
+
+      // Case B: serverIssue
+      transport.next = const HttpResult(statusCode: 503, bodyJson: '{"status":"CONTENTION"}');
+      await _tapAsync(tester, find.byKey(const Key('chrome_park')));
+      expect(find.text('伺服器繁忙，請稍後再試'), findsOneWidget);
+      expect(find.text('附近暫時搵唔到符合條件嘅停車場'), findsNothing);
+
+      // Case C: networkError
+      transport.next = const HttpResult(statusCode: 0, networkError: true, timedOut: true);
+      await _tapAsync(tester, find.byKey(const Key('chrome_park')));
+      expect(find.text('網絡唔順，暫時未能查詢停車場，請稍後再試'), findsOneWidget);
+
+      await tester.runAsync(() => controller.abortTripByUser());
+    });
   });
 
   group('TripsPage', () {
@@ -460,9 +563,14 @@ void main() {
       await tester.pumpAndSettle(const Duration(milliseconds: 50));
     }
 
-    tearDown(() {
+    tearDown(() async {
+      final c = TripRuntime.instance.controller;
+      if (c != null && c.tripRunning) {
+        await c.abortTripByUser(allowParkedCandidate: false);
+      }
       TripRuntime.instance.releaseOverride = null;
       TripRuntime.instance.setPreferenceCode('SMART_HYBRID');
+      TripRuntime.instance.setHotwordEnabled(DriverPreference.defaultHotwordEnabled);
     });
 
     testWidgets('home: map first, mode badge, search dock and 出發/現場即泊', (tester) async {
@@ -530,6 +638,101 @@ void main() {
       await tester.pumpAndSettle();
       expect(v2TutorialPages, hasLength(4));
       expect(find.text('點樣用'), findsOneWidget);
+    });
+
+    testWidgets('voice hotword preference drives CockpitScreen start, resume, and SettingsPage permission sync', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var micGranted = true;
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), (call) async {
+        if (call.method == 'startTripFgs') return true;
+        return null;
+      });
+      messenger.setMockMethodCallHandler(OverlayChannel.channel, (call) async {
+        switch (call.method) {
+          case 'getTripPermissions':
+            return {
+              'location': {'state': 'granted', 'canRequest': false, 'askedBefore': true},
+              'notifications': {'state': 'granted', 'canRequest': false, 'askedBefore': true},
+              'bluetooth': {'state': 'granted', 'canRequest': false, 'askedBefore': true},
+              'microphone': {'state': micGranted ? 'granted' : 'denied', 'canRequest': !micGranted, 'askedBefore': true},
+              'locationServicesOn': true,
+            };
+          case 'getVoiceFacts':
+            return {
+              'ttsEngine': true,
+              'recognizer': true,
+              'recordAudio': micGranted,
+              'simulatedInput': false,
+            };
+          case 'requestTripPermission':
+            final kind = (call.arguments as Map)['kind'] as String;
+            if (kind == 'microphone') micGranted = true;
+            return {'state': 'granted', 'canRequest': false, 'askedBefore': true};
+          case 'requestRecordAudioPermission':
+            return micGranted;
+        }
+        return null;
+      });
+
+      await _attach(tester);
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: const CockpitScreen()));
+      await tester.pumpAndSettle(const Duration(milliseconds: 50));
+
+      // 關閉語音熱詞開關
+      await tester.tap(find.byKey(const Key('home_menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_open_preferences')));
+      await tester.pumpAndSettle();
+      await _tapAsync(tester, find.byKey(const Key('pref_hotword')));
+      expect(TripRuntime.instance.preferences.hotwordEnabled, isFalse);
+
+      // 返回主頁並出發 → 應該係 announceManual（唔好變 fullVoice）
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await _tapAsync(tester, find.byKey(const Key('map_depart')));
+
+      final controller = TripRuntime.instance.controller!;
+      expect(controller.tripRunning, isTrue);
+      expect(controller.tsm.tripVoiceMode, TripVoiceMode.announceManual);
+      expect(controller.tsm.voiceInputEnabled, isFalse);
+
+      // 模擬 App resume → 仍然保持 announceManual
+      await tester.runAsync(() async {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      });
+      await tester.pump();
+      expect(controller.tsm.tripVoiceMode, TripVoiceMode.announceManual);
+      expect(controller.tsm.voiceInputEnabled, isFalse);
+
+      // 模擬 SettingsPage 重新請求咪權限 → 仍然遵守 hotwordEnabled == false
+      micGranted = false;
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), navigatorKey: navKey, home: const CockpitScreen()));
+      await tester.pumpAndSettle();
+      navKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('perm_action_microphone')));
+      await tester.pumpAndSettle();
+      await _tapAsync(tester, find.byKey(const Key('perm_action_microphone')));
+      expect(controller.tsm.tripVoiceMode, TripVoiceMode.announceManual);
+
+      // 打開 PreferencesPage 開返熱詞 → 即時同步成 fullVoice，pop 返回後 cockpit 一致
+      navKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      navKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const PreferencesPage()));
+      await tester.pumpAndSettle();
+      await _tapAsync(tester, find.byKey(const Key('pref_hotword')));
+      expect(TripRuntime.instance.preferences.hotwordEnabled, isTrue);
+      expect(controller.tsm.tripVoiceMode, TripVoiceMode.fullVoice);
+      expect(controller.tsm.voiceInputEnabled, isTrue);
+      navKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(controller.tsm.tripVoiceMode, TripVoiceMode.fullVoice);
+
+      await tester.runAsync(() => controller.abortTripByUser(allowParkedCandidate: false));
+      messenger.setMockMethodCallHandler(OverlayChannel.channel, null);
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), null);
     });
   });
 }

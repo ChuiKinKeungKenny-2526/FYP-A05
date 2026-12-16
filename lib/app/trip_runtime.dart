@@ -49,6 +49,7 @@ class TripRuntime {
 
   static const String modePrefKey = 'hkp_app_mode';
   static const String preferencePrefKey = 'hkp_driver_preference';
+  static const String hotwordPrefKey = 'hkp_hotword_enabled';
 
   /// 測試用：模擬 release build（DEMO 被禁）。
   @visibleForTesting
@@ -66,16 +67,30 @@ class TripRuntime {
   /// 每次重建 controller（切模式）+1，畫面據此重新訂閱。
   final ValueNotifier<int> generation = ValueNotifier<int>(0);
 
+  /// 共享偏好單一來源（泊車口味＋語音熱詞開關），供設定／偏好／座艙同步讀取。
+  final PreferenceManager preferences = PreferenceManager();
+
   String _preferenceCode = DriverPreference.defaultPreference.code;
+  bool _hotwordEnabled = DriverPreference.defaultHotwordEnabled;
 
   /// 偏好嘅唯一來源：持久化喺 prefs，重建 controller 時沿用；只影響下一次 recommend，唔觸發重建。
   String get preferenceCode => _preferenceCode;
 
+  bool get hotwordEnabled => _hotwordEnabled;
+
   void setPreferenceCode(String code) {
-    final valid = DriverPreference.fromWire(code).code;
+    final parsed = DriverPreference.fromWire(code);
+    final valid = parsed.code;
     _preferenceCode = valid;
+    preferences.preference = parsed;
     _prefs?.putString(preferencePrefKey, valid);
     controller?.preferenceCode = valid;
+  }
+
+  void setHotwordEnabled(bool enabled) {
+    _hotwordEnabled = enabled;
+    preferences.hotwordEnabled = enabled;
+    _prefs?.putString(hotwordPrefKey, enabled ? 'true' : 'false');
   }
 
   bool get demoAllowed => demoModeAllowed(releaseOverride: releaseOverride);
@@ -153,6 +168,10 @@ class TripRuntime {
         _preferenceCode = DriverPreference.defaultPreference.code;
       }
     }
+    preferences.preference = DriverPreference.fromWire(_preferenceCode);
+    final storedHotword = prefs.getString(hotwordPrefKey);
+    _hotwordEnabled = storedHotword == null ? DriverPreference.defaultHotwordEnabled : storedHotword != 'false';
+    preferences.hotwordEnabled = _hotwordEnabled;
     try {
       final raw = await rootBundle.loadString('assets/poi/hk_poi_master.json');
       _resolver = PoiNameResolver(
