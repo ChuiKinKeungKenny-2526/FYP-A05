@@ -265,6 +265,55 @@ links:
   - DEC-022
 ```
 
+### DEC-024 單一「結束」掣＋抵達雙條件自動資格判定
+
+```decision-item
+id: DEC-024
+status: 已拍板
+title: "單一「結束」掣＋抵達雙條件自動資格判定"
+date: "2026-12-16"
+revision: v1
+supersedes: []
+superseded_by: null
+summary: "App 維持單一「結束」掣。當用戶手動按結束時，若已鎖定停車場（committedCarparkId != null）且「最後有效定位 ≤ 150m（APPROACH_RADIUS_M）或行程曾進入 approachMuted」，寫入 TodayTripRecord 為 candidate，仍須用戶於「今日行程」手動確認已泊車先可提交報料（維持「手動結束 ≠ 已泊車」防刷底線）；未達雙條件則照舊記為 USER_ABORT。（已拍板，代碼待後續 PR 實作，尚未入 main。）"
+links:
+  - CURRENT_STATUS.md
+  - PACK.md
+```
+
+### DEC-025 2×2 獨立 Demo 架構與雲端隔離集合
+
+```decision-item
+id: DEC-025
+status: 已拍板
+title: "2×2 獨立 Demo 架構與雲端隔離集合"
+date: "2026-12-16"
+revision: v1
+supersedes: []
+superseded_by: null
+summary: "現有「行程／定位 Demo」與新增「Tag Demo」設為兩個獨立開關，支援 4 種組合（全真實、只開行程 Demo、只開 Tag Demo、雙開）。後端於 Firestore 新增獨立 demo_scenarios（讀，現階段暫代真實雲端痛點 tag；離線時 App 才退回內建保底）與 demo_reports（寫，零 Terraform 改動），強制帶 is_demo: true；任一 Demo 開關啟用時，所有試玩回報一律導向 demo_reports，零污染正式 reports 與 BigQuery。（已拍板，代碼待 Step 2–3 PR 實作，尚未入 main／未上雲。）"
+links:
+  - CURRENT_STATUS.md
+  - PACK.md
+  - DEMO-001
+```
+
+### DEC-026 推薦算分邏輯遷移至手機端，保留 `泊得住 2.0` 版面
+
+```decision-item
+id: DEC-026
+status: 已拍板
+title: "推薦算分邏輯遷移至手機端，保留泊得住 2.0 版面"
+date: "2026-12-16"
+revision: v1
+supersedes: []
+superseded_by: null
+summary: "將 1.5 km 粗篩、跨海排除、未知空位 7.5 分鐘處理、個人偏好計分、3 主推＋2 備用、繞路扣分（>3 分鐘每分鐘 -5）與資源稀缺擴大範圍邏輯遷移至手機端（拆分為純邏輯＋單元測試 PR 及接線 PR）。現階段保留隊友 lib/v2/（PR #155 泊得住 2.0）版面佈局，暫維持深色主題，日夜模式切換延後處理以避免 UI 衝突。（已拍板，代碼待後續 PR 實作，尚未入 main。）"
+links:
+  - CURRENT_STATUS.md
+  - PACK.md
+```
+
 ## 已駁回
 
 ### DEC-012 用五個分開文字頻道代替論壇標籤
