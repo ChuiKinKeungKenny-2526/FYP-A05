@@ -5,6 +5,32 @@ class AppConfig {
   static const List<String> tripRatingTags = ['GOOD', 'OK', 'BAD'];
   static const List<String> tripPerkStatusTags = ['VALID', 'INVALID', 'NONE'];
   static const int tripPerkNotesMaxChars = 140;
+  static const int tripIssueTagsMaxCount = 3;
+  static const String defaultDemoScenarioId = 'default';
+
+  static const List<String> tripIssueTagCodes = [
+    'NARROW_ENTRANCE',
+    'STEEP_OR_NARROW_RAMP',
+    'LOW_HEIGHT_LIMIT',
+    'HARD_TO_FIND_ENTRANCE',
+    'TIGHT_BAYS',
+    'EXIT_QUEUE_SLOW',
+    'PAYMENT_FRICTION',
+    'SUSPECTED_OCCUPIED',
+    'POOR_SIGNAL_INDOOR',
+  ];
+
+  static const Map<String, String> tripIssueTagLabels = {
+    'NARROW_ENTRANCE': '入口偏窄',
+    'STEEP_OR_NARROW_RAMP': '斜路窄彎',
+    'LOW_HEIGHT_LIMIT': '限高較低',
+    'HARD_TO_FIND_ENTRANCE': '入口難搵',
+    'TIGHT_BAYS': '車位偏窄',
+    'EXIT_QUEUE_SLOW': '出閘易塞',
+    'PAYMENT_FRICTION': '繳費不便',
+    'SUSPECTED_OCCUPIED': '疑似霸位',
+    'POOR_SIGNAL_INDOOR': '場內無訊號',
+  };
 
   /// 行程中圓形掣下面留白（邏輯像素），避開原生 Navigation SDK 底部 ETA footer。
   /// GoogleMap.setPadding 只移 logo／重新置中，唔會移動 ETA 卡。

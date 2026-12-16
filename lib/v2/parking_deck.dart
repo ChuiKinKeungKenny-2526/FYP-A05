@@ -1,3 +1,5 @@
+import 'package:copilot/app/trip_runtime.dart';
+import 'package:copilot/core/demo/demo_scenario_service.dart';
 import 'package:copilot/core/net/recommendation_card.dart';
 import 'package:flutter/material.dart';
 
@@ -14,6 +16,8 @@ class ParkingDeck extends StatefulWidget {
     this.pendingCarparkId,
     this.onAcceptPending,
     this.onRejectPending,
+    this.tagDemoEnabled,
+    this.demoScenario,
   });
 
   final List<RecommendationCard> cards;
@@ -22,6 +26,8 @@ class ParkingDeck extends StatefulWidget {
   final String? pendingCarparkId;
   final VoidCallback? onAcceptPending;
   final VoidCallback? onRejectPending;
+  final bool? tagDemoEnabled;
+  final DemoScenario? demoScenario;
 
   @override
   State<ParkingDeck> createState() => _ParkingDeckState();
@@ -49,9 +55,18 @@ class _ParkingDeckState extends State<ParkingDeck> {
   @override
   Widget build(BuildContext context) {
     if (widget.cards.isEmpty) return const SizedBox.shrink();
+    final showTagDemo = TripRuntime.instance.demoAllowed && (widget.tagDemoEnabled ?? TripRuntime.instance.tagDemoEnabled);
+    final scenario = showTagDemo
+        ? (widget.demoScenario ?? TripRuntime.instance.effectiveDemoScenario ?? DemoScenario.builtinFallback())
+        : null;
+    final perCardTags = [
+      for (var i = 0; i < widget.cards.length; i++)
+        scenario?.tagsForCard(carparkId: widget.cards[i].carparkId, index: i) ?? const <DemoTag>[],
+    ];
+    final hasDemoTags = perCardTags.any((tags) => tags.isNotEmpty);
     final scaler = MediaQuery.textScalerOf(context);
     final extra = (scaler.scale(14) - 14).clamp(0.0, 16.0);
-    final cardHeight = 214 + extra * 1.8;
+    final cardHeight = hasDemoTags ? 298 + extra * 2.4 : 214 + extra * 1.8;
     return Material(
       color: V2.panel,
       shape: RoundedRectangleBorder(
@@ -105,6 +120,7 @@ class _ParkingDeckState extends State<ParkingDeck> {
                   return _ParkingCard(
                     index: index,
                     card: card,
+                    demoTags: perCardTags[index],
                     pending: card.carparkId == widget.pendingCarparkId,
                     onConfirm: () => widget.onConfirm(index),
                     onAcceptPending: widget.onAcceptPending,
@@ -144,6 +160,7 @@ class _ParkingCard extends StatelessWidget {
   const _ParkingCard({
     required this.index,
     required this.card,
+    required this.demoTags,
     required this.pending,
     required this.onConfirm,
     this.onAcceptPending,
@@ -152,6 +169,7 @@ class _ParkingCard extends StatelessWidget {
 
   final int index;
   final RecommendationCard card;
+  final List<DemoTag> demoTags;
   final bool pending;
   final VoidCallback onConfirm;
   final VoidCallback? onAcceptPending;
@@ -211,6 +229,36 @@ class _ParkingCard extends StatelessWidget {
               style: const TextStyle(color: V2.notice, fontSize: 12.5, fontWeight: FontWeight.w700),
             ),
           ),
+        if (demoTags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              key: Key('demo_tags_wrap_$index'),
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  key: Key('demo_tags_badge_$index'),
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: V2.signal,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    '示範',
+                    style: TextStyle(
+                      color: V2.onSignal,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                for (final tag in demoTags) _DemoTagChip(cardIndex: index, tag: tag),
+              ],
+            ),
+          ),
         const Spacer(),
         SizedBox(
           height: 50,
@@ -264,3 +312,37 @@ final ButtonStyle _cardOutlineStyle = OutlinedButton.styleFrom(
   shape: const StadiumBorder(),
   textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
 );
+
+class _DemoTagChip extends StatelessWidget {
+  const _DemoTagChip({required this.cardIndex, required this.tag});
+
+  final int cardIndex;
+  final DemoTag tag;
+
+  @override
+  Widget build(BuildContext context) {
+    final (fg, bg, border) = switch (tag.tier) {
+      1 => (V2.vacancyLow, V2.vacancyLow.withValues(alpha: 0.16), V2.vacancyLow.withValues(alpha: 0.55)),
+      2 => (V2.vacancyTight, V2.noticePanel, V2.notice.withValues(alpha: 0.55)),
+      _ => (V2.vacancyGo, V2.successPanel, V2.vacancyGo.withValues(alpha: 0.50)),
+    };
+    return Tooltip(
+      message: tag.detail,
+      child: Container(
+        key: Key('demo_tag_${cardIndex}_${tag.tier}_${tag.code}'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: border, width: 1),
+        ),
+        child: Text(
+          tag.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.w700, height: 1.2),
+        ),
+      ),
+    );
+  }
+}

@@ -1,17 +1,27 @@
 import 'dart:convert';
 
+import '../constants/app_config.dart';
 import '../constants/native_config.dart';
 import '../net/api_client.dart';
 import 'sync_api.dart';
 import 'today_trip_store.dart';
 
 class TodayTripSync {
-  TodayTripSync(this.store, this.api, this.network, {int Function()? nowMs}) : nowMs = nowMs ?? _systemNow;
+  TodayTripSync(
+    this.store,
+    this.api,
+    this.network, {
+    int Function()? nowMs,
+    this.isDemoReportMode,
+    this.demoScenarioId,
+  }) : nowMs = nowMs ?? _systemNow;
 
   final TodayTripStore store;
   final SyncApi api;
   final NetworkStatusProvider network;
   final int Function() nowMs;
+  final bool Function()? isDemoReportMode;
+  final String Function()? demoScenarioId;
   final Set<String> _inFlightSessionIds = <String>{};
 
   static int _systemNow() => DateTime.now().millisecondsSinceEpoch;
@@ -44,7 +54,11 @@ class TodayTripSync {
     }
   }
 
-  Future<ReportOutcome> submitReport(String payloadJson) async {
+  Future<ReportOutcome> submitReport(
+    String payloadJson, {
+    bool? forceDemoRoute,
+    String? scenarioId,
+  }) async {
     store.purgeIfNewHktDay(nowMs());
     final parsed = parseTripReportPayload(payloadJson);
     if (parsed == null) return const ReportOutcome(ok: false, posted: false, reason: 'BAD_JSON');
@@ -66,22 +80,36 @@ class TodayTripSync {
     final carparkId = parsed.carparkId.trim().isEmpty ? fresh.carparkId : parsed.carparkId;
     final tripTs = parsed.tripTimestampSec > 0 ? parsed.tripTimestampSec : fresh.parkedAtEpochMs ~/ 1000;
     final notes = truncatePerkNotes(parsed.perkNotes, NativeConfig.TODAY_TRIP_NOTES_MAX_CHARS);
+    final useDemoRoute = forceDemoRoute ?? (isDemoReportMode?.call() ?? false);
+    final resolvedScenarioId = scenarioId ?? demoScenarioId?.call() ?? AppConfig.defaultDemoScenarioId;
     CallOutcome? outcome;
     try {
-      outcome = await api.submitTripReport(
-        sessionId: sessionId,
-        carparkId: carparkId,
-        ratingTag: parsed.ratingTag,
-        perkStatusTag: parsed.perkStatusTag,
-        perkNotes: notes,
-        tripTimestampSec: tripTs,
-      );
+      outcome = useDemoRoute
+          ? await api.submitDemoReport(
+              sessionId: sessionId,
+              carparkId: carparkId,
+              scenarioId: resolvedScenarioId,
+              ratingTag: parsed.ratingTag,
+              perkStatusTag: parsed.perkStatusTag,
+              perkNotes: notes,
+              tripTimestampSec: tripTs,
+              issueTags: parsed.issueTags,
+            )
+          : await api.submitTripReport(
+              sessionId: sessionId,
+              carparkId: carparkId,
+              ratingTag: parsed.ratingTag,
+              perkStatusTag: parsed.perkStatusTag,
+              perkNotes: notes,
+              tripTimestampSec: tripTs,
+              issueTags: parsed.issueTags,
+            );
     } catch (_) {
       outcome = null;
     }
     if (outcome != null && _isHttp2xx(outcome)) {
       store.markFeedbackSubmitted(sessionId);
-      return const ReportOutcome(ok: true, posted: true);
+      return ReportOutcome(ok: true, posted: true, demoIsolated: useDemoRoute);
     }
     if (outcome != null && outcome.attempts == 0 && outcome.httpStatus == null) {
       return const ReportOutcome(ok: false, posted: false, reason: 'INVALID_FEEDBACK');
@@ -185,6 +213,7 @@ class ParsedReport {
     required this.perkStatusTag,
     required this.perkNotes,
     required this.tripTimestampSec,
+    this.issueTags = const [],
   });
 
   final String sessionId;
@@ -193,6 +222,7 @@ class ParsedReport {
   final String perkStatusTag;
   final String perkNotes;
   final int tripTimestampSec;
+  final List<String> issueTags;
 }
 
 ParsedReport? parseTripReportPayload(String payloadJson) {
@@ -215,6 +245,16 @@ ParsedReport? parseTripReportPayload(String payloadJson) {
       return 0;
     }
 
+    final rawTags = decoded['issue_tags'] ?? decoded['issueTags'];
+    final issueTags = <String>[];
+    if (rawTags is List) {
+      for (final item in rawTags) {
+        if (item is String && item.trim().isNotEmpty) {
+          issueTags.add(item.trim());
+        }
+      }
+    }
+
     return ParsedReport(
       sessionId: str('session_id', 'sessionId'),
       carparkId: str('carpark_id', 'carparkId'),
@@ -222,6 +262,7 @@ ParsedReport? parseTripReportPayload(String payloadJson) {
       perkStatusTag: str('perk_status_tag', 'perkStatusTag'),
       perkNotes: str('perk_notes', 'perkNotes'),
       tripTimestampSec: readInt('trip_timestamp', 'tripTimestamp'),
+      issueTags: List<String>.unmodifiable(issueTags),
     );
   } catch (_) {
     return null;

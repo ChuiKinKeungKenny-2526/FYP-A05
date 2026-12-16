@@ -251,14 +251,22 @@ class _TripCockpitState extends State<TripCockpit> {
                 left: 12,
                 right: 78,
                 bottom: pad.bottom + footerBand,
-                child: ParkingDeck(
-                  key: _deckKey,
-                  cards: data.cards,
-                  pendingCarparkId: data.pendingSwitchCarparkId,
-                  onConfirm: (index) => unawaited(widget.controller.confirmCandidate(index)),
-                  onAcceptPending: () => unawaited(widget.controller.acceptPendingSwitch()),
-                  onRejectPending: widget.controller.rejectPendingSwitch,
-                  onDismiss: widget.controller.toggleCards,
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    TripRuntime.instance.tagDemoEnabledNotifier,
+                    TripRuntime.instance.activeDemoScenario,
+                  ]),
+                  builder: (context, _) => ParkingDeck(
+                    key: _deckKey,
+                    cards: data.cards,
+                    pendingCarparkId: data.pendingSwitchCarparkId,
+                    tagDemoEnabled: TripRuntime.instance.tagDemoEnabled,
+                    demoScenario: TripRuntime.instance.effectiveDemoScenario,
+                    onConfirm: (index) => unawaited(widget.controller.confirmCandidate(index)),
+                    onAcceptPending: () => unawaited(widget.controller.acceptPendingSwitch()),
+                    onRejectPending: widget.controller.rejectPendingSwitch,
+                    onDismiss: widget.controller.toggleCards,
+                  ),
                 ),
               ),
             // 細粒狀態膠囊（闊度跟內容，撳一下彈出行程詳情 overlay；DEMO 用細 tag 收喺入面）。

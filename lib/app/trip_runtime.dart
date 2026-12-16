@@ -7,10 +7,13 @@ import 'package:flutter/services.dart';
 
 import 'app_mode.dart';
 
+import '../core/constants/app_config.dart';
+import '../core/demo/demo_scenario_service.dart';
 import '../core/nav/fake_nav_engine.dart';
 import '../core/nav/google_nav_engine.dart';
 import '../core/nav/nav_engine.dart';
 import '../core/net/api_client.dart';
+import '../core/net/api_endpoint_policy.dart';
 import '../core/net/channel_fixture_transport.dart';
 import '../core/net/http_api_transport.dart';
 import '../core/platform/channel_prefs_port.dart';
@@ -48,12 +51,24 @@ class TripRuntime {
   }
 
   static const String modePrefKey = 'hkp_app_mode';
+  static const String tagDemoPrefKey = 'hkp_tag_demo_enabled';
   static const String preferencePrefKey = 'hkp_driver_preference';
   static const String hotwordPrefKey = 'hkp_hotword_enabled';
 
   /// 測試用：模擬 release build（DEMO 被禁）。
   @visibleForTesting
   bool? releaseOverride;
+
+  /// 測試用：覆寫雲端示範標籤服務。
+  @visibleForTesting
+  DemoScenarioService demoScenarioService = DemoScenarioService();
+
+  /// 測試用：覆寫已附著 runtime 嘅 baseUrl／apiKey，驗證 Tag Demo 雲端拉取與回報路由。
+  @visibleForTesting
+  void setEndpointForTest({required String baseUrl, required String apiKey}) {
+    _baseUrl = baseUrl;
+    _apiKey = apiKey;
+  }
 
   AppRunMode _mode = AppRunMode.normal;
   bool _configUseRealApi = false;
@@ -63,9 +78,16 @@ class TripRuntime {
   String _apiKey = '';
   ChannelPrefsPort? _prefs;
   PoiNameResolver? _resolver;
+  int _tagDemoFetchSeq = 0;
 
   /// 每次重建 controller（切模式）+1，畫面據此重新訂閱。
   final ValueNotifier<int> generation = ValueNotifier<int>(0);
+
+  /// 獨立 Tag Demo 開關狀態；release build 永遠視為 false。
+  final ValueNotifier<bool> tagDemoEnabledNotifier = ValueNotifier<bool>(false);
+
+  /// 當前生效嘅雲端／保底示範標籤（Tag Demo 關閉時為 null）。
+  final ValueNotifier<DemoScenario?> activeDemoScenario = ValueNotifier<DemoScenario?>(null);
 
   /// 共享偏好單一來源（泊車口味＋語音熱詞開關），供設定／偏好／座艙同步讀取。
   final PreferenceManager preferences = PreferenceManager();
@@ -94,6 +116,47 @@ class TripRuntime {
   }
 
   bool get demoAllowed => demoModeAllowed(releaseOverride: releaseOverride);
+
+  bool get tagDemoEnabled => demoAllowed && tagDemoEnabledNotifier.value;
+
+  bool get anyDemoActive => demoAllowed && (modeInfo.isDemo || tagDemoEnabled);
+
+  DemoScenario? get effectiveDemoScenario => tagDemoEnabled ? activeDemoScenario.value : null;
+
+  @visibleForTesting
+  static bool restoredTagDemoEnabled(String? stored, {required bool demoAllowed}) =>
+      demoAllowed && stored == 'true';
+
+  Future<bool> setTagDemoEnabled(bool enabled) async {
+    await attach();
+    if (enabled && !demoAllowed) {
+      tagDemoEnabledNotifier.value = false;
+      _tagDemoFetchSeq += 1;
+      activeDemoScenario.value = null;
+      return false;
+    }
+    _prefs?.putString(tagDemoPrefKey, enabled ? 'true' : 'false');
+    tagDemoEnabledNotifier.value = enabled;
+    if (!enabled) {
+      _tagDemoFetchSeq += 1;
+      activeDemoScenario.value = null;
+      return true;
+    }
+    await _refreshDemoScenario();
+    return true;
+  }
+
+  Future<void> _refreshDemoScenario() async {
+    final seq = ++_tagDemoFetchSeq;
+    activeDemoScenario.value ??= DemoScenario.builtinFallback();
+    final fetched = await demoScenarioService.fetchScenario(
+      baseUrl: _baseUrl,
+      apiKey: _apiKey,
+    );
+    if (seq == _tagDemoFetchSeq && tagDemoEnabled) {
+      activeDemoScenario.value = fetched;
+    }
+  }
 
   AppModeInfo get modeInfo {
     final demo = _mode == AppRunMode.demo;
@@ -160,6 +223,15 @@ class TripRuntime {
       prefs.getString(modePrefKey),
       demoAllowed: demoAllowed,
     );
+    final restoredTagDemo = restoredTagDemoEnabled(
+      prefs.getString(tagDemoPrefKey),
+      demoAllowed: demoAllowed,
+    );
+    tagDemoEnabledNotifier.value = restoredTagDemo;
+    if (!restoredTagDemo) {
+      _tagDemoFetchSeq += 1;
+      activeDemoScenario.value = null;
+    }
     final storedPreference = prefs.getString(preferencePrefKey);
     if (storedPreference != null) {
       try {
@@ -185,6 +257,9 @@ class TripRuntime {
     platform = tripPlatform;
     store = tripStore;
     _buildController();
+    if (tagDemoEnabled) {
+      unawaited(_refreshDemoScenario());
+    }
   }
 
   void _buildController() {
@@ -192,20 +267,33 @@ class TripRuntime {
     final tripStore = store!;
     final info = modeInfo;
     final engine = engineFor(info, simLocationConfig: _configUseSimLocation);
+    final allowCleartext = _baseUrl.trim().toLowerCase().startsWith('http://');
     final transport = info.liveApi
         ? HttpApiTransport(
             baseUrl: _baseUrl,
             apiKey: _apiKey,
-            allowLocalCleartext: _baseUrl.startsWith('http://'),
+            allowLocalCleartext: allowCleartext,
           )
         : ChannelFixtureTransport(tripPlatform.fixturePost);
     final api = ApiClient(transport);
+    final demoReportVerdict = ApiEndpointPolicy.check(_baseUrl, _apiKey, allowCleartext);
+    final demoReportClient = demoReportVerdict.usable
+        ? ApiClient(
+            HttpApiTransport(
+              baseUrl: _baseUrl,
+              apiKey: _apiKey,
+              allowLocalCleartext: allowCleartext,
+            ),
+          )
+        : api;
     final network = TripNetwork(true);
     final tripSync = TodayTripSync(
       tripStore,
-      ApiClientSyncApi(api),
+      ApiClientSyncApi(api, demoReportClient: demoReportClient),
       network,
       nowMs: () => DateTime.now().millisecondsSinceEpoch,
+      isDemoReportMode: () => anyDemoActive,
+      demoScenarioId: () => activeDemoScenario.value?.scenarioId ?? AppConfig.defaultDemoScenarioId,
     );
     final tripController = TripController(
       platform: tripPlatform,

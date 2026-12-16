@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:copilot/app/app_mode.dart';
 import 'package:copilot/app/trip_runtime.dart';
+import 'package:copilot/core/constants/app_config.dart';
+import 'package:copilot/core/demo/demo_scenario_service.dart';
 import 'package:copilot/core/nav/fake_nav_engine.dart';
 import 'package:copilot/core/nav/nav_engine.dart';
 import 'package:copilot/core/net/api_client.dart';
@@ -77,6 +81,20 @@ class _NoSync implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) async =>
+      const CallOutcome(succeeded: false, httpStatus: 500, spokenCues: [], attempts: 1, waitIntervalsMs: [], shouldTurnGrey: false, shouldTurnReady: false);
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async =>
       const CallOutcome(succeeded: false, httpStatus: 500, spokenCues: [], attempts: 1, waitIntervalsMs: [], shouldTurnGrey: false, shouldTurnReady: false);
 }
@@ -148,6 +166,7 @@ class _EtaNav extends FakeNavEngine {
 
 class _RecordingSync implements SyncApi {
   final reports = <Map<String, Object?>>[];
+  final demoReports = <Map<String, Object?>>[];
   bool fail = false;
 
   @override
@@ -162,6 +181,7 @@ class _RecordingSync implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async {
     reports.add({
       'session_id': sessionId,
@@ -170,10 +190,43 @@ class _RecordingSync implements SyncApi {
       'perk_status_tag': perkStatusTag,
       'perk_notes': perkNotes,
       'trip_timestamp': tripTimestampSec,
+      'issue_tags': issueTags,
     });
     return CallOutcome(
       succeeded: !fail,
       httpStatus: fail ? 500 : 200,
+      spokenCues: const [],
+      attempts: 1,
+      waitIntervalsMs: const [],
+      shouldTurnGrey: false,
+      shouldTurnReady: false,
+    );
+  }
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) async {
+    demoReports.add({
+      'session_id': sessionId,
+      'carpark_id': carparkId,
+      'scenario_id': scenarioId,
+      'rating_tag': ratingTag,
+      'perk_status_tag': perkStatusTag,
+      'perk_notes': perkNotes,
+      'trip_timestamp': tripTimestampSec,
+      'issue_tags': issueTags,
+    });
+    return CallOutcome(
+      succeeded: !fail,
+      httpStatus: fail ? 500 : 201,
       spokenCues: const [],
       attempts: 1,
       waitIntervalsMs: const [],
@@ -271,6 +324,76 @@ void main() {
       expect(find.text('示範數據，唔可以預留'), findsOneWidget);
       await tester.tap(find.text('示範數據，唔可以預留'));
       expect(confirmed, -1);
+    });
+
+    testWidgets('tagDemoEnabled=true shows 3-tier demo chips with 示範 badge and resolves carpark_tags then slot_tags', (tester) async {
+      final scenario = DemoScenario.builtinFallback();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 340,
+                child: ParkingDeck(
+                  cards: [
+                    _card(id: 'CP_LANGHAM', name: '朗豪坊'),
+                    _card(id: 'CP_REAL_1', name: '真實車場一'),
+                    _card(id: 'CP_REAL_2', name: '真實車場二'),
+                  ],
+                  tagDemoEnabled: true,
+                  demoScenario: scenario,
+                  onConfirm: (_) {},
+                  onDismiss: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('demo_tags_badge_0')), findsOneWidget);
+      expect(find.text('示範'), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_1_DEMO_ENTRANCE_QUEUE')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_2_TIGHT_BAYS')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_3_DEMO_FREE_PARKING_2H')), findsOneWidget);
+
+      await tester.drag(find.byType(PageView), const Offset(-340, 0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('demo_tags_badge_1')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_1_1_DEMO_LANE_CONGESTION')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_1_2_STEEP_OR_NARROW_RAMP')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_1_3_DEMO_EV_CHARGER_PLENTY')), findsOneWidget);
+
+      await tester.drag(find.byType(PageView), const Offset(-340, 0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('demo_tag_2_1_DEMO_SUSPECTED_BLOCKED')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_2_2_LOW_HEIGHT_LIMIT')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_2_3_DEMO_NIGHT_DISCOUNT')), findsOneWidget);
+    });
+
+    testWidgets('tagDemoEnabled=false renders zero demo tags even if scenario is supplied', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 340,
+                child: ParkingDeck(
+                  cards: [_card(id: 'CP_LANGHAM', name: '朗豪坊')],
+                  tagDemoEnabled: false,
+                  demoScenario: DemoScenario.builtinFallback(),
+                  onConfirm: (_) {},
+                  onDismiss: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('demo_tags_badge_0')), findsNothing);
+      expect(find.text('示範'), findsNothing);
+      expect(find.text('入口排長龍'), findsNothing);
     });
   });
 
@@ -552,6 +675,87 @@ void main() {
       expect(find.text('確認被拒，未提交反饋'), findsOneWidget);
       expect(find.byKey(const ValueKey('submit_feedback')), findsNothing);
     });
+
+    testWidgets('issue_tags enforces max 3 selection and routes real vs demo reports cleanly', (tester) async {
+      final store = _store();
+      final api = _RecordingSync();
+      store.upsertCandidate('s-real', 'cp1', '甲場', 3000);
+      store.markConfirmed('s-real', syncPending: false, atMs: 3000);
+      store.markSyncSent('s-real');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: TripsPage(
+            store: store,
+            sync: TodayTripSync(store, api, _Online(), nowMs: () => 5_000),
+            demoReportMode: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('demo_report_notice')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('rating_GOOD')));
+      await tester.tap(find.byKey(const ValueKey('perk_VALID')));
+      await tester.tap(find.byKey(const ValueKey('issue_tag_NARROW_ENTRANCE')));
+      await tester.tap(find.byKey(const ValueKey('issue_tag_TIGHT_BAYS')));
+      await tester.tap(find.byKey(const ValueKey('issue_tag_EXIT_QUEUE_SLOW')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('issue_tags_limit_hint')), findsOneWidget);
+
+      // 第 4 個 tag 唔會再被加入
+      await tester.tap(find.byKey(const ValueKey('issue_tag_LOW_HEIGHT_LIMIT')));
+      await tester.pumpAndSettle();
+      // 取消一個後再揀第 4 個應該成功
+      await tester.tap(find.byKey(const ValueKey('issue_tag_TIGHT_BAYS')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('issue_tags_limit_hint')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('issue_tag_LOW_HEIGHT_LIMIT')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('submit_feedback')));
+      await tester.pumpAndSettle();
+      expect(api.reports, hasLength(1));
+      expect(api.demoReports, isEmpty);
+      expect(api.reports.single['issue_tags'], ['NARROW_ENTRANCE', 'EXIT_QUEUE_SLOW', 'LOW_HEIGHT_LIMIT']);
+      expect(find.text('已提交反饋'), findsOneWidget);
+
+      // Demo 隔離路由：任一 Demo 開啟時必走 submitDemoReport
+      final demoStore = _store();
+      final demoApi = _RecordingSync();
+      demoStore.upsertCandidate('s-demo', 'CP_LANGHAM', '朗豪坊', 4000);
+      demoStore.markConfirmed('s-demo', syncPending: false, atMs: 4000);
+      demoStore.markSyncSent('s-demo');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: TripsPage(
+            key: UniqueKey(),
+            store: demoStore,
+            sync: TodayTripSync(demoStore, demoApi, _Online(), nowMs: () => 5_000),
+            demoReportMode: true,
+            demoScenarioId: 'default',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('demo_report_notice')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('rating_OK')));
+      await tester.tap(find.byKey(const ValueKey('perk_NONE')));
+      await tester.tap(find.byKey(const ValueKey('issue_tag_TIGHT_BAYS')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('submit_feedback')));
+      await tester.pumpAndSettle();
+
+      expect(demoApi.reports, isEmpty);
+      expect(demoApi.demoReports, hasLength(1));
+      expect(demoApi.demoReports.single['scenario_id'], 'default');
+      expect(demoApi.demoReports.single['issue_tags'], ['TIGHT_BAYS']);
+      expect(find.text('已提交至示範紀錄（唔影響正式資料）'), findsWidgets);
+    });
   });
 
   group('CockpitScreen', () {
@@ -569,6 +773,10 @@ void main() {
         await c.abortTripByUser(allowParkedCandidate: false);
       }
       TripRuntime.instance.releaseOverride = null;
+      TripRuntime.instance.demoScenarioService = DemoScenarioService();
+      TripRuntime.instance.setEndpointForTest(baseUrl: '', apiKey: '');
+      await TripRuntime.instance.setTagDemoEnabled(false);
+      await TripRuntime.instance.setMode(AppRunMode.normal);
       TripRuntime.instance.setPreferenceCode('SMART_HYBRID');
       TripRuntime.instance.setHotwordEnabled(DriverPreference.defaultHotwordEnabled);
     });
@@ -630,6 +838,127 @@ void main() {
       expect(find.text('DEMO｜示範數據（fixture）｜模擬導航'), findsOneWidget);
       await tester.runAsync(() => TripRuntime.instance.setMode(AppRunMode.normal));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('2x2 demo switches matrix controls ParkingDeck overlay and report isolation; release forces both off', (tester) async {
+      await pumpHome(tester);
+      TripRuntime.instance.setEndpointForTest(
+        baseUrl: 'https://api.example.hk',
+        apiKey: 'test-key',
+      );
+      TripRuntime.instance.demoScenarioService = DemoScenarioService(
+        fetcher: (uri, headers, timeoutMs) async => (
+          statusCode: 200,
+          body: jsonEncode({
+            'scenario_id': 'default',
+            'source': 'firestore',
+            'carpark_tags': {
+              'CP_LANGHAM': [
+                {'tier': 1, 'code': 'CLOUD_Q', 'label': '雲端排隊', 'severity': 'CRITICAL', 'detail': 'd1'},
+                {'tier': 2, 'code': 'CLOUD_B', 'label': '雲端柱窄', 'severity': 'WARNING', 'detail': 'd2'},
+                {'tier': 3, 'code': 'CLOUD_F', 'label': '雲端優惠', 'severity': 'POSITIVE', 'detail': 'd3'},
+              ],
+            },
+            'slot_tags': {
+              'slot_0': [
+                {'tier': 1, 'code': 'S0_1', 'label': '槽零紅', 'severity': 'CRITICAL', 'detail': 's01'},
+                {'tier': 2, 'code': 'S0_2', 'label': '槽零黃', 'severity': 'WARNING', 'detail': 's02'},
+                {'tier': 3, 'code': 'S0_3', 'label': '槽零綠', 'severity': 'POSITIVE', 'detail': 's03'},
+              ],
+            },
+          }),
+        ),
+      );
+
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), navigatorKey: navKey, home: const SettingsPage()));
+      await tester.pumpAndSettle();
+
+      // 1) 雙關：全真實
+      expect(TripRuntime.instance.modeInfo.isDemo, isFalse);
+      expect(TripRuntime.instance.tagDemoEnabled, isFalse);
+      expect(TripRuntime.instance.anyDemoActive, isFalse);
+
+      // 2) 只開 Tag Demo
+      await _tapAsync(tester, find.byKey(const Key('tag_demo_switch')));
+      expect(TripRuntime.instance.modeInfo.isDemo, isFalse);
+      expect(TripRuntime.instance.tagDemoEnabled, isTrue);
+      expect(TripRuntime.instance.anyDemoActive, isTrue);
+      expect(TripRuntime.instance.effectiveDemoScenario, isNotNull);
+
+      // 驗證疊加到真實車場卡（slot_0）
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: Scaffold(
+            body: ParkingDeck(
+              cards: [_card(id: 'CP_REAL_ONLY', name: '真實商場')],
+              onConfirm: (_) {},
+              onDismiss: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('示範'), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_1_S0_1')), findsOneWidget);
+
+      // 3) 雙開（Trip Demo + Tag Demo）：CP_LANGHAM 顯示 carpark_tags
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), navigatorKey: navKey, home: const SettingsPage()));
+      await tester.pumpAndSettle();
+      await _tapAsync(tester, find.byKey(const Key('demo_mode_switch')));
+      expect(TripRuntime.instance.modeInfo.isDemo, isTrue);
+      expect(TripRuntime.instance.tagDemoEnabled, isTrue);
+      expect(TripRuntime.instance.anyDemoActive, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: Scaffold(
+            body: ParkingDeck(
+              cards: [_card(id: 'CP_LANGHAM', name: '朗豪坊')],
+              onConfirm: (_) {},
+              onDismiss: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('demo_tag_0_1_CLOUD_Q')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_2_CLOUD_B')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_3_CLOUD_F')), findsOneWidget);
+
+      // 4) 關 Tag Demo（只開 Trip Demo）：即時清除示範標籤，但 anyDemoActive 仍為 true
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), navigatorKey: navKey, home: const SettingsPage()));
+      await tester.pumpAndSettle();
+      await _tapAsync(tester, find.byKey(const Key('tag_demo_switch')));
+      expect(TripRuntime.instance.modeInfo.isDemo, isTrue);
+      expect(TripRuntime.instance.tagDemoEnabled, isFalse);
+      expect(TripRuntime.instance.effectiveDemoScenario, isNull);
+      expect(TripRuntime.instance.anyDemoActive, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: Scaffold(
+            body: ParkingDeck(
+              cards: [_card(id: 'CP_LANGHAM', name: '朗豪坊')],
+              onConfirm: (_) {},
+              onDismiss: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('示範'), findsNothing);
+
+      // 5) Release mode 強制停用兩個開關
+      await tester.runAsync(() => TripRuntime.instance.setTagDemoEnabled(true));
+      TripRuntime.instance.releaseOverride = true;
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: const SettingsPage()));
+      await tester.pumpAndSettle();
+      expect(TripRuntime.instance.tagDemoEnabled, isFalse);
+      expect(tester.widget<SwitchListTile>(find.byKey(const Key('demo_mode_switch'))).onChanged, isNull);
+      expect(tester.widget<SwitchListTile>(find.byKey(const Key('tag_demo_switch'))).onChanged, isNull);
+      expect(await tester.runAsync(() => TripRuntime.instance.setTagDemoEnabled(true)), isFalse);
+      expect(AppConfig.tripIssueTagCodes, hasLength(9));
     });
 
     testWidgets('tutorial page count stays 4 and pop returns', (tester) async {

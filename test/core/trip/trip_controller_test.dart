@@ -181,6 +181,19 @@ class _NoSync implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) async => const CallOutcome(succeeded: false, httpStatus: 500, spokenCues: [], attempts: 1, waitIntervalsMs: [], shouldTurnGrey: false, shouldTurnReady: false);
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
   }) async => const CallOutcome(succeeded: false, httpStatus: 500, spokenCues: [], attempts: 1, waitIntervalsMs: [], shouldTurnGrey: false, shouldTurnReady: false);
 }
 
@@ -1141,7 +1154,20 @@ class _RecordingFail implements SyncApi {
     required String perkStatusTag,
     required String perkNotes,
     required int tripTimestampSec,
-  }) => api.submitTripReport(sessionId: sessionId, carparkId: carparkId, ratingTag: ratingTag, perkStatusTag: perkStatusTag, perkNotes: perkNotes, tripTimestampSec: tripTimestampSec);
+    List<String> issueTags = const [],
+  }) => api.submitTripReport(sessionId: sessionId, carparkId: carparkId, ratingTag: ratingTag, perkStatusTag: perkStatusTag, perkNotes: perkNotes, tripTimestampSec: tripTimestampSec, issueTags: issueTags);
+
+  @override
+  Future<CallOutcome> submitDemoReport({
+    required String sessionId,
+    required String carparkId,
+    required String scenarioId,
+    required String ratingTag,
+    required String perkStatusTag,
+    required String perkNotes,
+    required int tripTimestampSec,
+    List<String> issueTags = const [],
+  }) => api.submitDemoReport(sessionId: sessionId, carparkId: carparkId, scenarioId: scenarioId, ratingTag: ratingTag, perkStatusTag: perkStatusTag, perkNotes: perkNotes, tripTimestampSec: tripTimestampSec, issueTags: issueTags);
 }
 
 void _phase2OnSiteTests() {

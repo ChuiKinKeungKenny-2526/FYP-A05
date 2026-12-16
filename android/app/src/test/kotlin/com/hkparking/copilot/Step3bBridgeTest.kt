@@ -129,6 +129,37 @@ class Step3bBridgeTest {
   }
 
   @Test
+  fun b13_tagDemoPrefsRoundTripAndUnknownKeyStillRejected() {
+    val mem = MemoryPrefsPort()
+    TripPlatformBridge.prefsOverride = mem
+    val putTrue = TripPlatformBridge.handleForTest(
+      "prefsPut",
+      mapOf("key" to TripPlatformBridge.TAG_DEMO_PREFS_KEY, "value" to "true"),
+    )
+    assertTrue(putTrue.ok)
+    var loaded = TripPlatformBridge.handleForTest("prefsLoad", emptyMap())
+    assertTrue(loaded.ok)
+    @Suppress("UNCHECKED_CAST")
+    var map = loaded.value as Map<String, String?>
+    assertEquals("true", map[TripPlatformBridge.TAG_DEMO_PREFS_KEY])
+    assertEquals("true", mem.getString(TripPlatformBridge.TAG_DEMO_PREFS_KEY))
+
+    val putFalse = TripPlatformBridge.handleForTest(
+      "prefsPut",
+      mapOf("key" to TripPlatformBridge.TAG_DEMO_PREFS_KEY, "value" to "false"),
+    )
+    assertTrue(putFalse.ok)
+    loaded = TripPlatformBridge.handleForTest("prefsLoad", emptyMap())
+    @Suppress("UNCHECKED_CAST")
+    map = loaded.value as Map<String, String?>
+    assertEquals("false", map[TripPlatformBridge.TAG_DEMO_PREFS_KEY])
+
+    val rejected = TripPlatformBridge.handleForTest("prefsPut", mapOf("key" to "unknown_demo", "value" to "1"))
+    assertFalse(rejected.ok)
+    assertEquals("PREF_KEY", rejected.errorCode)
+  }
+
+  @Test
   fun b8_fixturePostUnsupportedWhenDisabled() {
     val previous = Bindings.allowFixturePost
     Bindings.allowFixturePost = false
