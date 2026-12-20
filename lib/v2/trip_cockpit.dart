@@ -194,6 +194,7 @@ class _TripCockpitState extends State<TripCockpit> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // 主題切換時成頁跟住 rebuild
     return StreamBuilder<TripSnapshot>(
       stream: widget.controller.changes,
       initialData: widget.controller.snapshot,
@@ -445,7 +446,7 @@ class _StatusCapsule extends StatelessWidget {
       shadowColor: Colors.black,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: V2.hairline, width: 1),
+        side: BorderSide(color: V2.hairline, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -471,7 +472,7 @@ class _StatusCapsule extends StatelessWidget {
                             destination ?? (data.onSitePendingFix ? '現場即泊' : '未設終點'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: V2.text, fontSize: 13.5, fontWeight: FontWeight.w800, height: 1.2),
+                            style: TextStyle(color: V2.text, fontSize: 13.5, fontWeight: FontWeight.w800, height: 1.2),
                           ),
                         ),
                         if (demo)
@@ -484,7 +485,7 @@ class _StatusCapsule extends StatelessWidget {
                                 color: V2.signal,
                                 borderRadius: BorderRadius.circular(5),
                               ),
-                              child: const Text(
+                              child: Text(
                                 'DEMO',
                                 style: TextStyle(color: V2.onSignal, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.3, height: 1.25),
                               ),
@@ -498,17 +499,17 @@ class _StatusCapsule extends StatelessWidget {
                       key: const Key('trip_status_line'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: V2.textSecondary, fontSize: 11, fontWeight: FontWeight.w600, height: 1.2),
+                      style: TextStyle(color: V2.textSecondary, fontSize: 11, fontWeight: FontWeight.w600, height: 1.2),
                     ),
                   ],
                 ),
               ),
               if (hasWarning)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(left: 5),
                   child: Icon(Icons.error_outline_rounded, size: 15, color: V2.notice),
                 ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(left: 3),
                 child: Icon(Icons.expand_more_rounded, size: 17, color: V2.textMuted),
               ),
@@ -532,7 +533,7 @@ class _RouteFailedBanner extends StatelessWidget {
       color: V2.noticePanel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(V2.rCard),
-        side: const BorderSide(color: V2.notice, width: 1),
+        side: BorderSide(color: V2.notice, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -540,12 +541,12 @@ class _RouteFailedBanner extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.warning_amber_rounded, color: V2.notice, size: 19),
+            Icon(Icons.warning_amber_rounded, color: V2.notice, size: 19),
             const SizedBox(width: 9),
             Expanded(
               child: Text(
                 message,
-                style: const TextStyle(color: V2.notice, fontSize: 13, fontWeight: FontWeight.w600, height: 1.4),
+                style: TextStyle(color: V2.notice, fontSize: 13, fontWeight: FontWeight.w600, height: 1.4),
               ),
             ),
           ],
@@ -662,7 +663,7 @@ class _TripDetailsCardState extends State<_TripDetailsCard> {
           shadowColor: Colors.black,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(V2.rPanel),
-            side: const BorderSide(color: V2.hairline, width: 1),
+            side: BorderSide(color: V2.hairline, width: 1),
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
@@ -677,13 +678,13 @@ class _TripDetailsCardState extends State<_TripDetailsCard> {
                         data.destinationName ?? widget.controller.tsm.destinationName ?? '行程',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: V2.text, fontSize: 19, fontWeight: FontWeight.w800),
+                        style: TextStyle(color: V2.text, fontSize: 19, fontWeight: FontWeight.w800),
                       ),
                     ),
                     IconButton(
                       key: const Key('trip_details_close'),
                       tooltip: '收埋',
-                      icon: const Icon(Icons.close_rounded, color: V2.textSecondary),
+                      icon: Icon(Icons.close_rounded, color: V2.textSecondary),
                       onPressed: widget.onClose,
                     ),
                   ],
@@ -726,7 +727,7 @@ class _TripDetailsCardState extends State<_TripDetailsCard> {
                             Text(
                               v2NavTargetLine(widget.controller),
                               key: const Key('nav_target_line'),
-                              style: const TextStyle(color: V2.textSecondary, fontSize: 12.5, height: 1.4),
+                              style: TextStyle(color: V2.textSecondary, fontSize: 12.5, height: 1.4),
                             ),
                             if (routeFailed) ...[
                               const SizedBox(height: 8),
@@ -736,7 +737,7 @@ class _TripDetailsCardState extends State<_TripDetailsCard> {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      const Text('改目的地', style: TextStyle(color: V2.text, fontSize: 15, fontWeight: FontWeight.w700)),
+                      Text('改目的地', style: TextStyle(color: V2.text, fontSize: 15, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 8),
                       Row(
                         children: [
@@ -744,11 +745,11 @@ class _TripDetailsCardState extends State<_TripDetailsCard> {
                             child: TextField(
                               key: const Key('details_destination_field'),
                               controller: _destination,
-                              style: const TextStyle(color: V2.text, fontSize: 16),
+                              style: TextStyle(color: V2.text, fontSize: 16),
                               cursorColor: V2.signal,
                               textInputAction: TextInputAction.done,
                               onSubmitted: (_) => _submitDestination(),
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 hintText: '終點',
                                 prefixIcon: Icon(Icons.search_rounded, color: V2.textSecondary),
                               ),
@@ -810,7 +811,7 @@ class _DetailRow extends StatelessWidget {
           Icon(icon, size: 16, color: V2.textMuted),
           const SizedBox(width: 9),
           Expanded(
-            child: Text(text, style: const TextStyle(color: V2.text, fontSize: 14.5, fontWeight: FontWeight.w600)),
+            child: Text(text, style: TextStyle(color: V2.text, fontSize: 14.5, fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -853,7 +854,7 @@ class _EtaBar extends StatelessWidget {
       color: V2.panel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: V2.hairline, width: 1),
+        side: BorderSide(color: V2.hairline, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -890,12 +891,12 @@ class _EtaBarContent extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.schedule_rounded, size: 16, color: V2.signal),
+              Icon(Icons.schedule_rounded, size: 16, color: V2.signal),
               const SizedBox(width: 6),
               Text(
                 '預計到達 $clock',
                 key: const Key('trip_eta_clock'),
-                style: const TextStyle(
+                style: TextStyle(
                   color: V2.signal,
                   fontSize: 14.5,
                   fontWeight: FontWeight.w800,
@@ -910,7 +911,7 @@ class _EtaBarContent extends StatelessWidget {
           child: Align(
             alignment: Alignment.centerRight,
             child: eta == null
-                ? const Text(
+                ? Text(
                     '計算行程時間中…',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -925,21 +926,21 @@ class _EtaBarContent extends StatelessWidget {
                         Text(
                           formatEtaDuration(eta.remainingSeconds),
                           key: const Key('trip_eta_time'),
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: V2.text,
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
                             fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.symmetric(horizontal: 8),
                           child: Text('·', style: TextStyle(color: V2.textMuted, fontSize: 15, fontWeight: FontWeight.w700)),
                         ),
                         Text(
                           formatEtaDistance(eta.remainingMeters),
                           key: const Key('trip_eta_distance'),
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: V2.textSecondary,
                             fontSize: 15,
                             fontWeight: FontWeight.w600,

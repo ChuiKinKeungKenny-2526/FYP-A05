@@ -45,4 +45,7 @@ abstract class NavEngine {
 
   /// 導航剩餘時間／距離（SDK 回報）；未開導航／未收到事件＝null。冇提供 ETA 嘅引擎回 null。
   ValueListenable<NavEta?>? get eta => null;
+
+  /// 地圖／SDK 導航指示跟 app 主題轉深／淺色（只影響顯示）。唔支援嘅引擎可以唔理。
+  Future<void> setMapBrightness({required bool dark}) async {}
 }

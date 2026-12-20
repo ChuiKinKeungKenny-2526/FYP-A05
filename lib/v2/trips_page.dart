@@ -166,6 +166,7 @@ class _TripsPageState extends State<TripsPage> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // 主題切換時成頁跟住 rebuild
     return Scaffold(
       backgroundColor: V2.canvas,
       appBar: AppBar(title: const Text('今日行程')),
@@ -186,16 +187,16 @@ class _TripsPageState extends State<TripsPage> {
                             shape: BoxShape.circle,
                             border: Border.all(color: V2.hairline, width: 1),
                           ),
-                          child: const Icon(Icons.local_parking_rounded, color: V2.textMuted, size: 40),
+                          child: Icon(Icons.local_parking_rounded, color: V2.textMuted, size: 40),
                         ),
                         const SizedBox(height: 22),
-                        const Text(
+                        Text(
                           '今日未有行程',
                           key: ValueKey('empty_today_trips'),
                           style: TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800),
                         ),
                         const SizedBox(height: 8),
-                        const Text(
+                        Text(
                           '泊好車、撳「確認已泊妥」之後，呢度會出現你嘅行程同反饋表。',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: V2.textMuted, fontSize: 14, height: 1.5),
@@ -262,11 +263,11 @@ class _TripReceipt extends StatelessWidget {
                     ? Text(
                         '可能已泊入 ${trip.carparkName}',
                         key: ValueKey('candidate_${trip.sessionId}'),
-                        style: const TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, height: 1.3),
+                        style: TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, height: 1.3),
                       )
                     : Text(
                         trip.carparkName.isEmpty ? trip.carparkId : trip.carparkName,
-                        style: const TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, height: 1.3),
+                        style: TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, height: 1.3),
                       ),
               ),
               const SizedBox(width: 10),
@@ -292,7 +293,7 @@ class _TripReceipt extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 1),
                   child: Icon(Icons.error_outline_rounded, color: V2.notice, size: 18),
                 ),
@@ -301,7 +302,7 @@ class _TripReceipt extends StatelessWidget {
                   child: Text(
                     trip.confirmBlockText!,
                     key: ValueKey('feedback_blocked_${trip.sessionId}'),
-                    style: const TextStyle(color: V2.notice, fontSize: 14, fontWeight: FontWeight.w600, height: 1.4),
+                    style: TextStyle(color: V2.notice, fontSize: 14, fontWeight: FontWeight.w600, height: 1.4),
                   ),
                 ),
               ],
@@ -320,12 +321,12 @@ class _TripReceipt extends StatelessWidget {
           if (isConfirmed && trip.feedbackSubmitted)
             Row(
               children: [
-                const Icon(Icons.check_circle_rounded, color: V2.vacancyGo, size: 19),
+                Icon(Icons.check_circle_rounded, color: V2.vacancyGo, size: 19),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     submittedAsDemo ? '已提交至示範紀錄（唔影響正式資料）' : '已提交反饋',
-                    style: const TextStyle(color: V2.textSecondary, fontSize: 15, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: V2.textSecondary, fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
@@ -487,7 +488,7 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
 
   Widget _label(String text) => Text(
         text,
-        style: const TextStyle(color: V2.textSecondary, fontSize: 13.5, fontWeight: FontWeight.w700, letterSpacing: 0.2),
+        style: TextStyle(color: V2.textSecondary, fontSize: 13.5, fontWeight: FontWeight.w700, letterSpacing: 0.2),
       );
 
   @override
@@ -513,7 +514,7 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: V2.signal.withValues(alpha: 0.55), width: 1),
                 ),
-                child: const Text(
+                child: Text(
                   '示範模式：反饋只會寫入示範紀錄，唔影響正式資料',
                   style: TextStyle(color: V2.signal, fontSize: 12, fontWeight: FontWeight.w700),
                 ),
@@ -591,9 +592,9 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
               key: const ValueKey('perk_notes'),
               controller: _notesController,
               maxLength: AppConfig.tripPerkNotesMaxChars,
-              style: const TextStyle(color: V2.text, fontSize: 15),
+              style: TextStyle(color: V2.text, fontSize: 15),
               cursorColor: V2.signal,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
                 contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 hintText: '備註（選填）',
@@ -606,7 +607,7 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(top: 1),
                       child: Icon(Icons.error_outline_rounded, size: 17, color: V2.notice),
                     ),
@@ -615,7 +616,7 @@ class _V2FeedbackBarState extends State<V2FeedbackBar> {
                       child: Text(
                         _failureText!,
                         key: const ValueKey('feedback_failure'),
-                        style: const TextStyle(color: V2.notice, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35),
+                        style: TextStyle(color: V2.notice, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35),
                       ),
                     ),
                   ],
