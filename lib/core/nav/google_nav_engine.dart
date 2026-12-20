@@ -74,6 +74,9 @@ abstract class NavViewOps {
   Future<void> configureChrome();
   Future<void> setPadding(EdgeInsets padding);
   Future<void> showRouteOverview();
+
+  /// 跟 app 主題轉地圖日夜＋SDK 頂部指示字色（預設 no-op，測試 fake 唔使理）。
+  Future<void> setMapTheme({required bool dark}) async {}
 }
 
 class _ControllerOps implements NavViewOps {
@@ -92,24 +95,6 @@ class _ControllerOps implements NavViewOps {
     await c.setNavigationHeaderEnabled(true);
     // 底部 ETA 由 Flutter overlay 自己畫（預計到達 XX:XX）；SDK 原生 footer 收起。
     await c.setNavigationFooterEnabled(false);
-    // 頂部指示條保留（轉向／距離照顯示），但背景改成透明、字同圖示轉白色，
-    // 令預設嗰條實心黑欄「消失」喺地圖上面。想再淡／深色只改下面兩個常數。
-    await c.setNavigationHeaderStylingOptions(
-      const NavigationHeaderStylingOptions(
-        primaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
-        secondaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
-        primaryNightModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
-        secondaryNightModeBackgroundColor:
-            GoogleNavEngine.headerBackgroundColor,
-        largeManeuverIconColor: Colors.white,
-        smallManeuverIconColor: Colors.white,
-        nextStepTextColor: Colors.white,
-        distanceValueTextColor: Colors.white,
-        distanceUnitsTextColor: Colors.white,
-        instructionsTextColor: Colors.white,
-        guidanceRecommendedLaneColor: Colors.white,
-      ),
-    );
   }
 
   @override
@@ -117,6 +102,30 @@ class _ControllerOps implements NavViewOps {
 
   @override
   Future<void> showRouteOverview() => c.showRouteOverview();
+
+  /// 深色：forceNight＋白字透明底；淺色：forceDay＋深字透明底（淺色地圖上睇得清）。
+  @override
+  Future<void> setMapTheme({required bool dark}) async {
+    await c.setForceNightMode(
+      dark ? NavigationForceNightMode.forceNight : NavigationForceNightMode.forceDay,
+    );
+    final ink = dark ? Colors.white : const Color(0xFF0E1418);
+    await c.setNavigationHeaderStylingOptions(
+      NavigationHeaderStylingOptions(
+        primaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        secondaryDayModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        primaryNightModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        secondaryNightModeBackgroundColor: GoogleNavEngine.headerBackgroundColor,
+        largeManeuverIconColor: ink,
+        smallManeuverIconColor: ink,
+        nextStepTextColor: ink,
+        distanceValueTextColor: ink,
+        distanceUnitsTextColor: ink,
+        instructionsTextColor: ink,
+        guidanceRecommendedLaneColor: ink,
+      ),
+    );
+  }
 }
 
 /// 去掉疑似 key／token 再寫 logcat。
@@ -161,7 +170,17 @@ class GoogleNavEngine extends NavEngine {
   String? _lastRouteStatus;
   bool myLocationOn = false;
   bool navUiOn = false;
+  bool _darkMap = true;
   EdgeInsets _mapPadding = EdgeInsets.zero;
+
+  @override
+  Future<void> setMapBrightness({required bool dark}) async {
+    if (_darkMap == dark && _view != null) return;
+    _darkMap = dark;
+    final view = _view;
+    if (view == null) return;
+    await _safe('setMapTheme', () => view.setMapTheme(dark: dark));
+  }
   final ValueNotifier<NavEta?> _eta = ValueNotifier<NavEta?>(null);
   StreamSubscription<RemainingTimeOrDistanceChangedEvent>? _etaSub;
 
@@ -223,6 +242,8 @@ class GoogleNavEngine extends NavEngine {
     myLocationOn = false;
     navUiOn = false;
     await _safe('configureChrome', view.configureChrome);
+    if (gen != _viewGeneration) return;
+    await _safe('setMapTheme', () => view.setMapTheme(dark: _darkMap));
     if (gen != _viewGeneration) return;
     if (_mapPadding != EdgeInsets.zero) {
       await _safe('setPadding', () => view.setPadding(_mapPadding));

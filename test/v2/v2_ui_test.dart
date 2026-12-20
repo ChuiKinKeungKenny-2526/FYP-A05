@@ -23,10 +23,12 @@ import 'package:copilot/core/trip/trip_types.dart';
 import 'package:copilot/core/voice/zh_hk_templates.dart';
 import 'package:copilot/platform/trip_platform_channel.dart';
 import 'package:copilot/v2/cockpit_screen.dart';
+import 'package:copilot/main.dart';
 import 'package:copilot/v2/parking_deck.dart';
 import 'package:copilot/v2/preferences_page.dart';
 import 'package:copilot/v2/settings_page.dart';
 import 'package:copilot/v2/theme.dart';
+import 'package:copilot/v2/theme_controller.dart';
 import 'package:copilot/v2/trip_cockpit.dart';
 import 'package:copilot/v2/trips_page.dart';
 import 'package:copilot/v2/tutorial_page.dart';
@@ -860,6 +862,9 @@ void main() {
     }
 
     tearDown(() async {
+      // 清理會寫 prefs；測試 body 可能已移除 mock handler → 暫時裝返個 no-op 免得 MissingPluginException。
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), (call) async => null);
       final c = TripRuntime.instance.controller;
       if (c != null && c.tripRunning) {
         await c.abortTripByUser(allowParkedCandidate: false);
@@ -871,6 +876,7 @@ void main() {
       await TripRuntime.instance.setMode(AppRunMode.normal);
       TripRuntime.instance.setPreferenceCode('SMART_HYBRID');
       TripRuntime.instance.setHotwordEnabled(DriverPreference.defaultHotwordEnabled);
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), null);
     });
 
     testWidgets('home: map first, mode badge, search dock and 出發/現場即泊', (tester) async {
@@ -1156,4 +1162,107 @@ void main() {
       messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), null);
     });
   });
+
+  group('外觀主題 / 偏好說明 / 權限剔號', () {
+    test('theme pref wire & effective dark', () {
+      expect(V2ThemePref.fromWire(null), V2ThemePref.system);
+      expect(V2ThemePref.fromWire('dark'), V2ThemePref.dark);
+      expect(V2ThemePref.fromWire('light'), V2ThemePref.light);
+      expect(V2ThemePref.light.themeMode, ThemeMode.light);
+      expect(V2ThemePref.system.effectiveDark(Brightness.dark), isTrue);
+      expect(V2ThemePref.system.effectiveDark(Brightness.light), isFalse);
+      expect(V2ThemePref.light.effectiveDark(Brightness.dark), isFalse);
+      expect(buildV2Theme(palette: V2Palette.light).brightness, Brightness.light);
+      expect(buildV2Theme(palette: V2Palette.dark).brightness, Brightness.dark);
+    });
+
+    testWidgets('settings 外觀 3-choice switches app themeMode, persists pref, keeps keys', (tester) async {
+      final calls = <MethodCall>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), (call) async {
+        calls.add(call);
+        if (call.method == 'startTripFgs') return true;
+        return null;
+      });
+      await _attach(tester);
+      V2ThemeController.instance.setPref(V2ThemePref.system);
+      await tester.pumpWidget(const CopilotApp());
+      await tester.pumpAndSettle(const Duration(milliseconds: 50));
+      MaterialApp app() => tester.widget<MaterialApp>(find.byType(MaterialApp).first);
+      expect(app().themeMode, ThemeMode.system);
+
+      await tester.tap(find.byKey(const Key('home_menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_open_settings')));
+      await tester.pumpAndSettle();
+      expect(find.text('外觀'), findsOneWidget);
+      for (final k in ['theme_mode_system', 'theme_mode_dark', 'theme_mode_light']) {
+        expect(find.byKey(Key(k)), findsOneWidget);
+      }
+      calls.clear();
+      await _tapAsync(tester, find.byKey(const Key('theme_mode_light')));
+      expect(V2ThemeController.instance.value, V2ThemePref.light);
+      expect(app().themeMode, ThemeMode.light);
+      expect(V2.isDark, isFalse);
+      expect(calls.any((c) => c.method == 'prefsPut' && '${c.arguments}'.contains('hkp_v2_theme_mode') && '${c.arguments}'.contains('light')), isTrue);
+
+      await _tapAsync(tester, find.byKey(const Key('theme_mode_dark')));
+      expect(V2.isDark, isTrue);
+      expect(app().themeMode, ThemeMode.dark);
+
+      await _tapAsync(tester, find.byKey(const Key('theme_mode_system')));
+      expect(app().themeMode, ThemeMode.system);
+
+      V2ThemeController.instance.setPref(V2ThemePref.system);
+      V2.apply(V2Palette.dark);
+      await tester.pumpAndSettle();
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), null);
+    });
+
+    testWidgets('preferences explain each parking mode (labels and pref keys unchanged)', (tester) async {
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: const PreferencesPage()));
+      await tester.pumpAndSettle();
+      expect(find.text('只揀室內停車場'), findsOneWidget);
+      expect(find.text('智能混合（預設）'), findsOneWidget);
+      expect(find.text('咪錶優先'), findsOneWidget);
+      expect(find.text('唔會推介咪錶位，只睇停車場。'), findsOneWidget);
+      expect(find.text('冇特別偏好，跟綜合評分排序。'), findsOneWidget);
+      expect(find.text('優先排咪錶位，其次先睇停車場。'), findsOneWidget);
+      expect(find.byKey(const Key('pref_INDOOR_ONLY')), findsOneWidget);
+      expect(find.byKey(const Key('pref_SMART_HYBRID')), findsOneWidget);
+      expect(find.byKey(const Key('pref_METERS_FOCUS')), findsOneWidget);
+      expect(find.byIcon(Icons.home_work_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.auto_awesome_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.local_parking_rounded), findsOneWidget);
+    });
+
+    testWidgets('settings shows granted ticks and necessary-permission summary pill', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), (call) async => null);
+      messenger.setMockMethodCallHandler(OverlayChannel.channel, (call) async {
+        if (call.method == 'getTripPermissions') {
+          return {
+            'location': {'state': 'granted', 'canRequest': false, 'askedBefore': true},
+            'notifications': {'state': 'notApplicable', 'canRequest': false, 'askedBefore': true},
+            'bluetooth': {'state': 'denied', 'canRequest': true, 'askedBefore': true},
+            'microphone': {'state': 'denied', 'canRequest': false, 'askedBefore': true},
+            'locationServicesOn': true,
+          };
+        }
+        if (call.method == 'getPermissionStatus') return 'OK';
+        return null;
+      });
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: const SettingsPage()));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('perm_summary_pill')), findsOneWidget);
+      expect(find.text('必要權限已齊'), findsOneWidget);
+      expect(find.byKey(const Key('perm_granted_location')), findsOneWidget);
+      expect(find.byKey(const Key('perm_granted_bluetooth')), findsNothing);
+      expect(find.byKey(const Key('perm_action_bluetooth')), findsOneWidget);
+      expect(find.byKey(const Key('perm_granted_notifications')), findsNothing);
+      messenger.setMockMethodCallHandler(OverlayChannel.channel, null);
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), null);
+    });
+  });
+
 }

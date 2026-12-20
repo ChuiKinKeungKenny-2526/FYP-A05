@@ -58,7 +58,7 @@ class V2Panel extends StatelessWidget {
       color: raised ? V2.panelRaised : V2.panel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
-        side: side ? const BorderSide(color: V2.hairline, width: 1) : BorderSide.none,
+        side: side ? BorderSide(color: V2.hairline, width: 1) : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(padding: padding, child: child),
@@ -71,16 +71,16 @@ class V2Pill extends StatelessWidget {
   const V2Pill({
     super.key,
     required this.label,
-    this.foreground = V2.textSecondary,
-    this.background = V2.panelRaised,
+    this.foreground,
+    this.background,
     this.borderColor,
     this.leading,
     this.textKey,
   });
 
   final String label;
-  final Color foreground;
-  final Color background;
+  final Color? foreground;
+  final Color? background;
   final Color? borderColor;
   final Widget? leading;
   final Key? textKey;
@@ -90,7 +90,7 @@ class V2Pill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
-        color: background,
+        color: background ?? V2.panelRaised,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: borderColor ?? V2.hairlineSoft, width: 1),
       ),
@@ -104,7 +104,7 @@ class V2Pill extends StatelessWidget {
               key: textKey,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: foreground, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.2),
+              style: TextStyle(color: foreground ?? V2.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.2),
             ),
           ),
         ],
@@ -311,7 +311,7 @@ class V2GroupLabel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(6, 22, 6, 10),
       child: Text(
         text,
-        style: const TextStyle(color: V2.textMuted, fontSize: 12.5, fontWeight: FontWeight.w700, letterSpacing: 0.5),
+        style: TextStyle(color: V2.textMuted, fontSize: 12.5, fontWeight: FontWeight.w700, letterSpacing: 0.5),
       ),
     );
   }
