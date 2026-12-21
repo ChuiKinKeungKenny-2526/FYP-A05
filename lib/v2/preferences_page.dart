@@ -4,6 +4,7 @@ import 'package:copilot/app/trip_runtime.dart';
 import 'package:copilot/core/platform/overlay_channel.dart';
 import 'package:copilot/core/platform/trip_permissions.dart';
 import 'package:copilot/core/preferences/preference_manager.dart';
+import 'package:copilot/core/voice/hotword_ui_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -32,6 +33,18 @@ class _PreferencesPageState extends State<PreferencesPage> {
     super.initState();
     _preferences.preference = DriverPreference.fromWire(TripRuntime.instance.preferenceCode);
     _preferences.hotwordEnabled = TripRuntime.instance.hotwordEnabled;
+    HotwordUiState.instance.addListener(_onHotwordChanged);
+    unawaited(HotwordUiState.instance.refresh());
+  }
+
+  @override
+  void dispose() {
+    HotwordUiState.instance.removeListener(_onHotwordChanged);
+    super.dispose();
+  }
+
+  void _onHotwordChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _selectPreference(DriverPreference value) async {
@@ -79,6 +92,7 @@ class _PreferencesPageState extends State<PreferencesPage> {
         deriveVoiceCapability(await TripPermissionPort().voiceFacts(), userVoiceEnabled: _preferences.hotwordEnabled),
       );
     }
+    unawaited(HotwordUiState.instance.refresh());
     if (mounted) setState(() {});
   }
 
@@ -127,17 +141,69 @@ class _PreferencesPageState extends State<PreferencesPage> {
           const SizedBox(height: 14),
           V2Panel(
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: SwitchListTile(
-              key: const Key('pref_hotword'),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-              title: Text('本程熱詞「泊車助手」', style: TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w600)),
-              subtitle: Text('可以喺度開關本程語音熱詞', style: TextStyle(color: V2.textMuted, fontSize: 12.5)),
-              value: _preferences.hotwordEnabled,
-              onChanged: (enabled) => unawaited(_toggleHotword(enabled)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  key: const Key('pref_hotword'),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+                  title: Text('本程熱詞「泊車助手」', style: TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w600)),
+                  subtitle: Text(_hotwordSubtitle(HotwordUiState.instance), style: TextStyle(color: V2.textMuted, fontSize: 12.5)),
+                  value: _preferences.hotwordEnabled,
+                  onChanged: (enabled) => unawaited(_toggleHotword(enabled)),
+                ),
+                if (HotwordUiState.instance.modelDownloading)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                    child: Column(
+                      key: const Key('hotword_model_downloading'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LinearProgressIndicator(
+                          key: const Key('hotword_model_progress'),
+                          value: HotwordUiState.instance.progress > 0 ? HotwordUiState.instance.progress : null,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '下載熱詞模型中… ${(HotwordUiState.instance.progress * 100).round()}%（約 240MB，之後離線可用）',
+                          key: const Key('hotword_model_status'),
+                          style: TextStyle(color: V2.textMuted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (HotwordUiState.instance.model == 'ERROR')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 10, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '熱詞模型下載失敗${HotwordUiState.instance.error == null ? '' : '（${HotwordUiState.instance.error}）'}，請檢查網絡再試。',
+                            key: const Key('hotword_model_status'),
+                            style: TextStyle(color: V2.textMuted, fontSize: 12),
+                          ),
+                        ),
+                        TextButton(
+                          key: const Key('hotword_model_retry'),
+                          onPressed: () => unawaited(HotwordUiState.instance.retryModelDownload()),
+                          child: const Text('重試'),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ),
         ],
       ),
     );
   }
+}
+
+String _hotwordSubtitle(HotwordUiState state) {
+  if (state.modelDownloading) return '首次啟用會下載熱詞模型（約 240MB），之後離線用';
+  if (state.model == 'ERROR') return '熱詞模型下載失敗';
+  if (state.model == 'READY') return '已下載熱詞模型，可以喺度開關本程語音熱詞';
+  return '可以喺度開關本程語音熱詞（首次啟用會下載模型，約 240MB）';
 }

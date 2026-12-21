@@ -56,6 +56,11 @@ class MainActivity : FlutterActivity() {
       if (host.channelMounted) host.emit("onTodayTripsChanged", emptyMap())
     }
     val bridge = OverlayBridge(host)
+    com.hkparking.copilot.hotword.HotwordRuntime.eventSink = object : com.hkparking.copilot.hotword.HotwordRuntime.EventSink {
+      override fun emit(method: String, args: Map<String, Any?>) {
+        host.emit(method, args)
+      }
+    }
     channel.setMethodCallHandler { call, result ->
       val args = when (val raw = call.arguments) {
         is Map<*, *> -> raw.entries.associate { it.key.toString() to it.value }
@@ -150,9 +155,22 @@ class MainActivity : FlutterActivity() {
     )
   }
 
+  override fun onStart() {
+    super.onStart()
+    com.hkparking.copilot.di.Bindings.attachAppContext(applicationContext)
+    com.hkparking.copilot.hotword.HotwordRuntime.init(applicationContext)
+    com.hkparking.copilot.hotword.HotwordRuntime.setAppVisible(true)
+  }
+
+  override fun onStop() {
+    com.hkparking.copilot.hotword.HotwordRuntime.setAppVisible(false)
+    super.onStop()
+  }
+
   override fun onResume() {
     super.onResume()
     AppVisibility.foreground = true
+    com.hkparking.copilot.hotword.HotwordRuntime.refreshFromSystem()
   }
 
   override fun onPause() {
@@ -183,12 +201,14 @@ class MainActivity : FlutterActivity() {
       val pending = pendingPermission ?: return
       pendingPermission = null
       pending.second.success(TripPermissions.status(pending.first, permissionHost))
+      com.hkparking.copilot.hotword.HotwordRuntime.refreshFromSystem()
       return
     }
     if (requestCode != REQUEST_RECORD_AUDIO) return
     val granted = grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
     pendingAudioResult?.success(granted)
     pendingAudioResult = null
+    com.hkparking.copilot.hotword.HotwordRuntime.refreshFromSystem()
   }
 
   override fun onDestroy() {
@@ -199,6 +219,7 @@ class MainActivity : FlutterActivity() {
     // RT-6：卸 channel；之後回呼見 channelMounted=false 就唔 emit。
     overlayHost?.channelMounted = false
     Bindings.todayTripsChangedEmitter = null
+    com.hkparking.copilot.hotword.HotwordRuntime.eventSink = null
     overlayHost = null
     super.onDestroy()
   }
@@ -271,6 +292,11 @@ class OverlayBridge(private val host: OverlayHost) {
       "startBubbleService" -> startBubbleService(args)
       "getPermissionStatus" -> ok(permissionStatus())
       "getVoiceCapability" -> ok(voiceCapability())
+      "getHotwordStatus" -> ok(com.hkparking.copilot.hotword.HotwordRuntime.statusMap())
+      "retryHotwordModelDownload" -> {
+        com.hkparking.copilot.hotword.HotwordRuntime.retryModelDownload()
+        ok(null)
+      }
       "startVoiceCapture" -> startVoiceCapture(args)
       "stopVoiceCapture" -> stopVoiceCapture()
       "setPreferences" -> setPreferences(args)
@@ -334,6 +360,7 @@ class OverlayBridge(private val host: OverlayHost) {
     val hotwordEnabled = args["hotwordEnabled"] as? Boolean ?: true
     host.writeString(PREF_KEY, preference)
     host.writeBoolean(HOTWORD_KEY, hotwordEnabled)
+    com.hkparking.copilot.hotword.HotwordRuntime.onPrefChanged(hotwordEnabled)
     return ok(mapOf(PREF_KEY to preference, HOTWORD_KEY to hotwordEnabled))
   }
 

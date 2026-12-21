@@ -32,7 +32,7 @@
 | `trip_cockpit.dart` | 行程中 HUD：左上唔再擺嘢，成個頂部留返俾 SDK 轉向指示／車道箭咀；**細粒狀態膠囊**泊喺左下（目的地＋`DEMO` 細 tag＋空位燈／1 km 狀態），撳一下彈**行程詳情 pop-up overlay**（起點／終點／狀態 pills／導航目標行／改目的地；X、撳出面、返回鍵收埋；鍵盤升起自動上移）；**右側 4 個有標籤圓掣**：靜音／開聲、泊車（琥珀 P＋卡數 badge）、總覽、結束；**附近停車場牌堆**一次一張（頁點、示範／未更新誠實標示、第 3 次換場原卡變「確認／取消」）。 |
 | `parking_deck.dart` | 停車場牌堆卡：240+ 字階、空位 pill、距離／咪錶後備、收費、警告（資料未更新／舊版伺服器）、CTA（示範數據／空位未確認／只供參考＝停用）。 |
 | `trips_page.dart` | 今日行程：收據式卡、候選「確認已泊妥」、三格大掣反饋（中文標籤：好／一般／差；有效／無效／冇優惠；備註 140 字）、失敗訊息、已提交。wire value 照舊 `GOOD/OK/BAD`、`VALID/INVALID/NONE`。 |
-| `preferences_page.dart` | 偏好：3 個泊車口味（trailing radio）、本程熱詞開關。 |
+| `preferences_page.dart` | 偏好：3 個泊車口味（trailing radio）、本程熱詞開關（首次啟用顯示模型下載進度／失敗重試，約 240MB）。 |
 | `settings_page.dart` | 設定：模式標籤、DEMO 模式開關、權限狀態（刷新、4 個權限列、允許／系統設定）、新手教學入口、原生狀態（診斷，可收合）。 |
 | `tutorial_page.dart` | 新手教學 4 頁、進度條、下一步／完成。 |
 | `widgets.dart` | `ModeBadge`、`V2Panel`、`V2Pill`、`BreathingDot`、`RailButton`（caption＋badge）、`V2GroupLabel`。 |
@@ -50,8 +50,22 @@
 ## 5. 冇變（刻意保留）
 
 - `TripController`／`TripRuntime`／`TripStateMachine`／API 合約／鎖位／第 3 次換場要明確確認／今日行程存儲／反饋 payload／語音能力。
-- 原生 Kotlin（overlay 膠囊、FloatingCardView、FGS 通知、TTS／STT）同 MethodChannel 全部冇改。
+- 原生 Kotlin（overlay 膠囊、FloatingCardView、FGS 通知、TTS／STT）同 MethodChannel 嘅原有方法全部保留。
 - 誠實文案：示範數據、資料未更新、唔保證、只供參考、唔可以預留等全部保留原意。
+
+## 5A. 熱詞長聽（sherpa-onnx）
+
+- 新 Kotlin（`android/app/src/main/kotlin/com/hkparking/copilot/hotword/`）：
+  - `HotwordMatcher`：正簡體／標點容忍，抽熱詞後文字／目的地（純 Kotlin）。
+  - `HotwordCoordinator`：`IDLE → HOTWORD_LISTENING → COMMAND_LISTENING → COOLDOWN` 狀態機，TTS／audio focus／isClientSilenced 暫停（純 Kotlin）。
+  - `HotwordModelManager`：首次啟用下載 `sherpa-onnx-streaming-paraformer-trilingual-zh-cantonese-en` int8（encoder 166MB＋decoder 72MB＋tokens，約 240MB）到 app 私有目錄，`.part`＋atomic rename、進度／錯誤／重試。
+  - `SherpaHotwordEngine`：AudioRecord 16k mono（`VOICE_RECOGNITION`→`UNPROCESSED`）＋能量 gate＋3 chunk pre-roll＋sherpa online recognizer；`AudioRecordingCallback` 偵測 `isClientSilenced`。
+  - `HotwordRuntime`：程序級協調；App 前台未出發或行程中 FGS 長聽，其他人聲／自己 TTS／系統靜音會暫停；events 經 `com.hkparking.copilot/overlay`：`getHotwordStatus`、`retryHotwordModelDownload`、`onHotwordStatus`、`onHotwordCommand{kind:destination,text}`、`onHotwordError`。
+- 依賴：官方 release `sherpa-onnx-2.0.4.aar` 放 `android/app/libs/`（含 Kotlin API 同各 ABI JNI；`app/build.gradle.kts` 用 `implementation(files("libs/sherpa-onnx-2.0.4.aar"))`）。JitPack 預設 artifact 係 JVM jar（唔啱 Android），所以用官方 AAR。
+- 現有流程接駁：`DartBridgeRuntime`／`FloatingBubbleService` 開系統語音前先停熱詞；系統辨識結果／錯誤解鎖冷卻；`TtsService.onSpeakingChanged`＋`onAudioFocusChanged`＋權限變更同步閘門。
+- Flutter：`OverlayChannel` 加熱詞 events／方法；`HotwordUiState` 統一狀態；未出發熱詞填「終點」欄（`cockpit_screen.dart` _HomeDock 同 legacy `DestinationInputBar`）＋提示「聽緊…去邊度？」；偏好頁顯示模型下載進度／重試。原有 `destination_field`、`pref_hotword` 等 Keys 保留。
+- 未改動 principal：今日行程／評分／鎖位／API；debug 語音輸入仍係 `SimVoiceInput`。
+- 測試：Kotlin `HotwordTest`（matcher／coordinator／model manager）；Flutter `test/core/voice/hotword_ui_state_test.dart`。
 
 ## 6. 測試與建置
 

@@ -322,11 +322,26 @@ object TripPlatformBridge {
       NativeConfig.TODAY_TRIPS_HKT_DATE_KEY to prefs.getString(NativeConfig.TODAY_TRIPS_HKT_DATE_KEY),
       APP_MODE_PREFS_KEY to prefs.getString(APP_MODE_PREFS_KEY),
       TAG_DEMO_PREFS_KEY to prefs.getString(TAG_DEMO_PREFS_KEY),
+      com.hkparking.copilot.hotword.HotwordRuntime.PREF_HOTWORD_KEY_DART to
+        prefs.getString(com.hkparking.copilot.hotword.HotwordRuntime.PREF_HOTWORD_KEY_DART),
     )
   }
 
   private fun mutatePrefs(args: Map<String, Any?>, remove: Boolean): com.hkparking.copilot.BridgeResult {
     val key = args["key"] as? String ?: ""
+    val hotwordKey = com.hkparking.copilot.hotword.HotwordRuntime.PREF_HOTWORD_KEY_DART
+    if (key == hotwordKey) {
+      val prefs = prefStore() ?: return ok(null)
+      if (remove) {
+        prefs.remove(key)
+        com.hkparking.copilot.hotword.HotwordRuntime.onPrefChanged(true)
+      } else {
+        val value = args["value"] as? String ?: "true"
+        prefs.putString(key, value)
+        com.hkparking.copilot.hotword.HotwordRuntime.onPrefChanged(value != "false")
+      }
+      return ok(null)
+    }
     if (key != NativeConfig.TODAY_TRIPS_JSON_KEY &&
       key != NativeConfig.TODAY_TRIPS_HKT_DATE_KEY &&
       key != APP_MODE_PREFS_KEY &&

@@ -70,6 +70,9 @@ class FloatingBubbleService : android.app.Service {
     this.delayMs = clockDelay
     this.networkStatus = networkStatus
     this.ttsService = TtsService(null, capabilityChecker)
+    this.ttsService.onSpeakingChanged = { speaking ->
+      com.hkparking.copilot.hotword.HotwordRuntime.onTtsSpeakingChanged(speaking)
+    }
     this.apiClient = com.hkparking.copilot.net.ApiClient(
       com.hkparking.copilot.di.Bindings.activeApiTransport,
       tripStateMachine,
@@ -174,6 +177,10 @@ class FloatingBubbleService : android.app.Service {
     return true
   }
 
+  fun syncHotwordTripGate() {
+    com.hkparking.copilot.hotword.HotwordRuntime.setTripGate(isFgsRunning, capabilityChecker.hotwordActive)
+  }
+
   override fun onDestroy() {
     bridgeRuntime.onDestroy()
     unregisterEngineReceiver()
@@ -183,6 +190,8 @@ class FloatingBubbleService : android.app.Service {
     detachCapsuleWindow()
     isFgsRunning = false
     isCapsuleVisible = false
+    syncHotwordTripGate()
+    com.hkparking.copilot.hotword.HotwordRuntime.onExternalListenerRemoved()
     super.onDestroy()
   }
   var isFgsRunning: Boolean = false
@@ -350,6 +359,7 @@ class FloatingBubbleService : android.app.Service {
         capabilityChecker.fgsType
       }
       tripStateMachine.syncVoiceCapability(updated, capabilityChecker.hasConfirmed)
+      syncHotwordTripGate()
       logVoiceCapability("recheck")
     }
     worker.isDaemon = true
@@ -402,6 +412,7 @@ class FloatingBubbleService : android.app.Service {
     wirePorts()
     registerEngineReceiver()
     updateCapsuleVisual()
+    syncHotwordTripGate()
   }
 
   internal fun enterForeground(): Boolean {
@@ -457,6 +468,11 @@ class FloatingBubbleService : android.app.Service {
     com.hkparking.copilot.di.Bindings.locationSource.applySamplingTier(distanceTracker.tier)
     com.hkparking.copilot.di.Bindings.voiceInput.setUtteranceListener { text, confidence ->
       onUtterance(text, confidence)
+      com.hkparking.copilot.hotword.HotwordRuntime.onSystemCommandFinished()
+    }
+    com.hkparking.copilot.hotword.HotwordRuntime.onExternalListenerInstalled()
+    com.hkparking.copilot.hotword.HotwordRuntime.updateTripRemainderSink { text ->
+      onUtterance(text, null)
     }
   }
 
@@ -549,6 +565,7 @@ class FloatingBubbleService : android.app.Service {
     if (isMicActive) persistentNotificationText = LISTENING
     val reason = if (previous != tripStateMachine.tripVoiceMode) "mode_changed" else "applied"
     logVoiceCapability(reason)
+    syncHotwordTripGate()
   }
 
   fun onListenSilence(elapsedS: Double?) {
@@ -1707,6 +1724,7 @@ class FloatingBubbleService : android.app.Service {
   }
 
   fun onAudioFocusChanged(focusLostToMapsOrCall: Boolean) {
+    com.hkparking.copilot.hotword.HotwordRuntime.onAudioFocusLost(focusLostToMapsOrCall)
     if (!isMicActive) return
     if (focusLostToMapsOrCall) {
       isAudioRecordPausedByFocus = true
@@ -1815,6 +1833,7 @@ class FloatingBubbleService : android.app.Service {
     abandonedBySystemKill = true
     tripEndedReason = ABANDONED_OEM_KILL
     tripStateMachine.onOemKilled()
+    syncHotwordTripGate()
   }
 
   internal fun onEngineSignal(signal: EngineShutdownDetector.Signal, disconnected: Boolean) {
@@ -1943,6 +1962,7 @@ class FloatingBubbleService : android.app.Service {
     isMicActive = false
     isAudioRecordRunning = false
     portsWired = false
+    syncHotwordTripGate()
     tripStateMachine.onAlertCueReady = null
     com.hkparking.copilot.di.Bindings.clearPorts()
     runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }

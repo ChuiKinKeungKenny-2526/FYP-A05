@@ -6,6 +6,7 @@ import 'package:copilot/core/platform/overlay_channel.dart';
 import 'package:copilot/core/platform/trip_permissions.dart';
 import 'package:copilot/core/trip/trip_controller.dart';
 import 'package:copilot/core/trip/trip_types.dart';
+import 'package:copilot/core/voice/hotword_ui_state.dart';
 import 'package:copilot/core/voice/voice_capability.dart';
 import 'package:copilot/features/nav_shell/home_map_backdrop.dart';
 import 'package:flutter/material.dart';
@@ -407,12 +408,40 @@ class _HomeDock extends StatefulWidget {
 
 class _HomeDockState extends State<_HomeDock> {
   final TextEditingController _text = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  int _lastDestinationSeq = 0;
+  bool _wasCommandListening = false;
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    _lastDestinationSeq = HotwordUiState.instance.destinationSeq;
+    HotwordUiState.instance.addListener(_onHotwordChanged);
+  }
+
+  @override
   void dispose() {
+    HotwordUiState.instance.removeListener(_onHotwordChanged);
+    _focusNode.dispose();
     _text.dispose();
     super.dispose();
+  }
+
+  void _onHotwordChanged() {
+    final state = HotwordUiState.instance;
+    if (state.destinationSeq != _lastDestinationSeq && (state.destinationText?.isNotEmpty ?? false)) {
+      _lastDestinationSeq = state.destinationSeq;
+      _text.text = state.destinationText!;
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+      _focusNode.requestFocus();
+    }
+    final commandListening = state.isCommandListening;
+    if (commandListening && !_wasCommandListening) {
+      _focusNode.requestFocus();
+    }
+    _wasCommandListening = commandListening;
+    if (mounted) setState(() {});
   }
 
   Future<void> _submit() async {
@@ -432,6 +461,22 @@ class _HomeDockState extends State<_HomeDock> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (HotwordUiState.instance.isCommandListening)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                key: const Key('hotword_hint'),
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.mic_rounded, color: V2.signal, size: 16),
+                  const SizedBox(width: 6),
+                  Text(
+                    '聽緊…去邊度？',
+                    style: TextStyle(color: V2.signal, fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
           Container(
             height: 56,
             decoration: BoxDecoration(
@@ -448,6 +493,7 @@ class _HomeDockState extends State<_HomeDock> {
                   child: TextField(
                     key: const Key('destination_field'),
                     controller: _text,
+                    focusNode: _focusNode,
                     style: TextStyle(color: V2.text, fontSize: 17),
                     cursorColor: V2.signal,
                     textInputAction: TextInputAction.done,

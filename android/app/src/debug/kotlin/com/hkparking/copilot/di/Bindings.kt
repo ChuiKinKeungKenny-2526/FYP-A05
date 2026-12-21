@@ -201,6 +201,8 @@ object Bindings {
     SimJoystickOverlay.hide()
   }
 
+  fun attachAppContext(context: android.content.Context) = Unit
+
   fun clearPorts() {
     // RT-2：每次清 port 都強制拉返 fixture／sim，避免上一輪測試／local.properties 殘留真通道。
     useRealApi = false

@@ -85,6 +85,26 @@ object NativeConfig {
   const val API_IO_POOL_CORE = 2
   const val API_IO_POOL_MAX = 6                // 滿載拒絕 → networkError
   const val ON_SITE_GPS_ACCURACY_MAX_M = 100
+
+  // --- 熱詞長聽（sherpa-onnx streaming 粵語 paraformer int8；首次啟用下載到 app 私有目錄）---
+  const val HOTWORD_MODEL_BASE_URL =
+    "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-trilingual-zh-cantonese-en/resolve/main/"
+  const val HOTWORD_MODEL_ENCODER_FILE = "encoder.int8.onnx"
+  const val HOTWORD_MODEL_DECODER_FILE = "decoder.int8.onnx"
+  // 只作進度估算／下載後長度核對；tokens.txt 太細唔核對長度。
+  val HOTWORD_MODEL_EXPECTED_BYTES: Map<String, Long> = mapOf(
+    HOTWORD_MODEL_ENCODER_FILE to 166_362_800L,
+    HOTWORD_MODEL_DECODER_FILE to 72_062_549L,
+  )
+  const val HOTWORD_SAMPLE_RATE = 16_000
+  const val HOTWORD_CHUNK_SAMPLES = 1_600 // 100 ms @16k
+  const val HOTWORD_RMS_THRESHOLD = 600.0 // Int16 RMS；起始值，真機調校
+  const val HOTWORD_SPEECH_HANGOVER_MS = 500L
+  const val HOTWORD_PREROLL_CHUNKS = 3
+  const val HOTWORD_NUM_THREADS = 2
+  const val HOTWORD_COOLDOWN_MS = 800L
+  const val HOTWORD_COMMAND_TIMEOUT_MS = 12_000L
+  val HOTWORD_PHRASES: List<String> = listOf("泊車助手", "泊車副駕", "泊車副手", "泊得住")
   // MVP：不設 outbox / DataStore / SQLite 通用離線同步；唯一本機保留項為今日行程待確認（網絡恢復自動送出；香港時間 00:00 清除）
   // 數據新鮮度：只讀伺服器回傳 data_age_seconds／is_stale／source_status；客戶端嚴禁以手機時鐘計算
 }

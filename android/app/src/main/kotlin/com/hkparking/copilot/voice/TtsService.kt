@@ -25,6 +25,8 @@ class TtsService(
 ) {
   var isSpeaking: Boolean = false
     private set
+  /** 自己 TTS 開始／完結（熱詞長聽要暫停／恢復）。 */
+  var onSpeakingChanged: ((Boolean) -> Unit)? = null
   val spokenCues = ArrayDeque<String>()
 
   private var engine: TtsEngine? = engine
@@ -115,9 +117,15 @@ class TtsService(
     playbackEpoch += 1
     val pending = queue.toList()
     queue.clear()
-    isSpeaking = false
+    setSpeaking(false)
     pending.forEach { finishOnce(it, false) }
     engine?.stop()
+  }
+
+  private fun setSpeaking(value: Boolean) {
+    if (isSpeaking == value) return
+    isSpeaking = value
+    runCatching { onSpeakingChanged?.invoke(value) }
   }
 
   private fun enqueue(text: String, onFinished: ((Boolean) -> Unit)?) {
@@ -167,7 +175,7 @@ class TtsService(
     val head = queue.firstOrNull() ?: return
     playbackEpoch += 1
     val epoch = playbackEpoch
-    isSpeaking = true
+    setSpeaking(true)
     val active = engine
     if (active == null) {
       logEngineFailure("engine_missing")
@@ -197,10 +205,10 @@ class TtsService(
     finishOnce(item, if (accepted) played else false)
     if (!accepted) return
     if (queue.isNotEmpty()) {
-      isSpeaking = true
+      setSpeaking(true)
       playHead()
     } else {
-      isSpeaking = false
+      setSpeaking(false)
     }
   }
 

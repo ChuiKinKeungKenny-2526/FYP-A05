@@ -34,6 +34,8 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
     active = true
     DartBridgeRuntime.active = this
     if (wired) {
+      com.hkparking.copilot.hotword.HotwordRuntime.setTripGate(true, true)
+      com.hkparking.copilot.hotword.HotwordRuntime.refreshFromSystem()
       emitShare(intent)
       TripPlatformBridge.notifyForegroundReady(true)
       return android.app.Service.START_NOT_STICKY
@@ -50,6 +52,9 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
     Bindings.onBridgeStarted(service)
     wireLocation()
     wireVoice()
+    // Dart bridge 行程（v2 主流程）：FGS active 期間允許熱詞長聽；pref／咪權限／TTS／focus 由 HotwordRuntime 再把關。
+    com.hkparking.copilot.hotword.HotwordRuntime.setTripGate(true, true)
+    com.hkparking.copilot.hotword.HotwordRuntime.refreshFromSystem()
     registerEngine()
     emitShare(intent)
     TripPlatformEvents.emit("onNetworkChanged", mapOf("online" to Bindings.networkStatus.isOnline()))
@@ -60,11 +65,13 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
   fun onDestroy() {
     if (!active && !foregroundHeld) return
     releaseForeground(stopSelf = false)
+    com.hkparking.copilot.hotword.HotwordRuntime.setTripGate(false, false)
     unwire()
   }
 
   fun stopTripFgs(reason: String) {
     releaseForeground(stopSelf = true)
+    com.hkparking.copilot.hotword.HotwordRuntime.setTripGate(false, false)
     TripPlatformEvents.emit("onFgsStopped", mapOf("reason" to reason))
     unwire()
   }
@@ -161,8 +168,18 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
   /// Phase 3b：原生 STT（VoiceInput port；debug＝SimVoiceInput，release＝SttVoiceInput）認到嘅文字
   /// 用現有 CommandCodes 解析，經 trip_platform channel `onVoiceUtterance` 交 Dart 派發；行程邏輯喺 Dart。
   private fun wireVoice() {
-    Bindings.voiceInput.setUtteranceListener { text, confidence -> emitUtterance(text, confidence) }
-    Bindings.voiceInput.setErrorListener { code -> emitVoiceError(code) }
+    Bindings.voiceInput.setUtteranceListener { text, confidence ->
+      emitUtterance(text, confidence)
+      com.hkparking.copilot.hotword.HotwordRuntime.onSystemCommandFinished()
+    }
+    Bindings.voiceInput.setErrorListener { code ->
+      emitVoiceError(code)
+      com.hkparking.copilot.hotword.HotwordRuntime.onSystemCommandError()
+    }
+    com.hkparking.copilot.hotword.HotwordRuntime.onExternalListenerInstalled()
+    com.hkparking.copilot.hotword.HotwordRuntime.updateTripRemainderSink { text ->
+      emitUtterance(text, null)
+    }
   }
 
   internal fun emitVoiceError(code: String) {
@@ -201,8 +218,11 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
       emitVoiceError(APP_NOT_VISIBLE_ERROR)
       return false
     }
+    // 先停熱詞長聽（放返個咪）再開系統 one-shot 辨識。
+    com.hkparking.copilot.hotword.HotwordRuntime.onExternalCommandStart()
     val started = runCatching { Bindings.voiceInput.startListening(hotword) }
     if (started.isFailure) {
+      com.hkparking.copilot.hotword.HotwordRuntime.onSystemCommandError()
       emitVoiceError(if (started.exceptionOrNull() is SecurityException) com.hkparking.copilot.voice.SpeechVoiceInput.NO_PERMISSION else com.hkparking.copilot.voice.SpeechVoiceInput.CLIENT)
       return false
     }
@@ -211,12 +231,15 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
 
   fun stopListening() {
     Bindings.voiceInput.stopListening()
+    com.hkparking.copilot.hotword.HotwordRuntime.onExternalStop()
   }
 
   private fun unwireVoice() {
     Bindings.voiceInput.stopListening()
     Bindings.voiceInput.setErrorListener(null)
     Bindings.voiceInput.setUtteranceListener(null)
+    com.hkparking.copilot.hotword.HotwordRuntime.updateTripRemainderSink(null)
+    com.hkparking.copilot.hotword.HotwordRuntime.onExternalListenerRemoved()
   }
 
   private fun wireLocation() {

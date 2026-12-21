@@ -102,6 +102,10 @@ object Bindings {
 
   fun clearPendingStart() {}
 
+  fun attachAppContext(context: android.content.Context) {
+    if (appContext == null) appContext = context.applicationContext
+  }
+
   @Volatile var allowFixturePost: Boolean = false
 
   fun transportUseRealApi(): Boolean = true

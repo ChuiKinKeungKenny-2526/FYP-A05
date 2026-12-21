@@ -1,5 +1,6 @@
 import 'package:copilot/app/trip_runtime.dart';
 import 'package:copilot/core/platform/overlay_channel.dart';
+import 'package:copilot/core/voice/hotword_ui_state.dart';
 import 'package:copilot/features/trip_history/feedback_fixture_app.dart';
 import 'package:copilot/v2/cockpit_screen.dart';
 import 'package:copilot/v2/theme.dart';
@@ -14,6 +15,7 @@ Future<void> main(List<String> args) async {
     return;
   }
   OverlayChannel.attach();
+  HotwordUiState.instance.attach();
   Object? attachError;
   try {
     await TripRuntime.instance.attach();

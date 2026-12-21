@@ -98,6 +98,9 @@ flutter {
 dependencies {
     // google_navigation_flutter 0.11.2 pulls navigation:7.9.0, which rejects desugar_jdk_libs < 2.1.5.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+    // 熱詞長聽：sherpa-onnx streaming 粵語 ASR（on-device；model 首次啟用先下載到 app 私有目錄）。
+    // 官方 release v2.0.4 Android AAR（含 Kotlin API＋各 ABI libsherpa-onnx-jni.so）；放 app/libs。
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
 }

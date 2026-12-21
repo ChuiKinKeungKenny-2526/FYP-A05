@@ -4,6 +4,9 @@ typedef TripStateListener = void Function(String state, String dataJson);
 typedef TodayTripsListener = void Function();
 typedef TripEndedListener = void Function(String reason);
 typedef MicSessionListener = void Function(bool isActive, String reason);
+typedef HotwordStatusListener = void Function(Map<Object?, Object?> status);
+typedef HotwordCommandListener = void Function(String kind, String text);
+typedef HotwordErrorListener = void Function(String code);
 
 class OverlayChannel {
   static const String name = 'com.hkparking.copilot/overlay';
@@ -13,6 +16,9 @@ class OverlayChannel {
   static final List<TodayTripsListener> todayTripsListeners = [];
   static final List<TripEndedListener> tripEndedListeners = [];
   static final List<MicSessionListener> micSessionListeners = [];
+  static final List<HotwordStatusListener> hotwordStatusListeners = [];
+  static final List<HotwordCommandListener> hotwordCommandListeners = [];
+  static final List<HotwordErrorListener> hotwordErrorListeners = [];
 
   static bool _attached = false;
 
@@ -30,7 +36,20 @@ class OverlayChannel {
     todayTripsListeners.clear();
     tripEndedListeners.clear();
     micSessionListeners.clear();
+    hotwordStatusListeners.clear();
+    hotwordCommandListeners.clear();
+    hotwordErrorListeners.clear();
     channel.setMethodCallHandler(null);
+  }
+
+  /// 熱詞長聽狀態（phase／model 下載進度／錯誤…）。
+  static Future<Map<Object?, Object?>> getHotwordStatus() async {
+    final raw = await channel.invokeMethod<dynamic>('getHotwordStatus');
+    return raw is Map ? Map<Object?, Object?>.from(raw) : const {};
+  }
+
+  static Future<void> retryHotwordModelDownload() {
+    return channel.invokeMethod<void>('retryHotwordModelDownload');
   }
 
   @Deprecated('Step3b: use TripRuntime')
@@ -121,6 +140,24 @@ class OverlayChannel {
         final reason = map['reason'] as String;
         for (final listener in List<MicSessionListener>.from(micSessionListeners)) {
           listener(isActive, reason);
+        }
+      case 'onHotwordStatus':
+        final map = args is Map ? Map<Object?, Object?>.from(args) : const <Object?, Object?>{};
+        for (final listener in List<HotwordStatusListener>.from(hotwordStatusListeners)) {
+          listener(map);
+        }
+      case 'onHotwordCommand':
+        final map = args is Map ? Map<Object?, Object?>.from(args) : const <Object?, Object?>{};
+        final kind = map['kind'] as String? ?? '';
+        final text = map['text'] as String? ?? '';
+        for (final listener in List<HotwordCommandListener>.from(hotwordCommandListeners)) {
+          listener(kind, text);
+        }
+      case 'onHotwordError':
+        final map = args is Map ? Map<Object?, Object?>.from(args) : const <Object?, Object?>{};
+        final code = map['code'] as String? ?? 'UNKNOWN';
+        for (final listener in List<HotwordErrorListener>.from(hotwordErrorListeners)) {
+          listener(code);
         }
     }
   }
