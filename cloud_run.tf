@@ -125,7 +125,7 @@ resource "google_storage_bucket" "state_snapshots" {
     }
   }
 
-  # Raw ingest archives are deleted after 90 days. Live snapshots, static/, regions/,
+  # Raw ingest archives are deleted after 7 days. Live snapshots, static/, regions/,
   # manifest.json, and the history/ ladder are unaffected.
   lifecycle_rule {
     action {
@@ -133,8 +133,21 @@ resource "google_storage_bucket" "state_snapshots" {
     }
 
     condition {
-      age            = 90
+      age            = 7
       matches_prefix = ["raw/"]
+    }
+  }
+
+  # Immutable per-refresh region snapshots are superseded by manifest.json; keep 7 days.
+  # Root manifest.json and regions/MK_DEMO/snapshot.json are unaffected.
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+
+    condition {
+      age            = 7
+      matches_prefix = ["regions/HK_TD/snapshots/", "regions/HK_TD_METERS/snapshots/"]
     }
   }
 
@@ -177,10 +190,10 @@ resource "google_cloud_run_v2_service" "backend" {
     containers {
       image = local.backend_image
       resources {
-        cpu_idle = false # live: CPU always allocated (run.googleapis.com/cpu-throttling = false)
+        cpu_idle = true # request-based CPU throttling to reduce idle cost
         limits = {
-          cpu    = "2"
-          memory = "2Gi"
+          cpu    = "1"
+          memory = "1Gi"
         }
       }
       env {
