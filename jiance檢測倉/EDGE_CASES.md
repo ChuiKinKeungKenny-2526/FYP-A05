@@ -34,6 +34,8 @@
 
 來源：[產品倉 `docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)、[產品倉 `docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)。邊界分鐘嘅例子以呢兩份為準，呢個資料夾唔另寫第二份排程表。
 
+**2026-12-24 更新（PR #165–#166，`DEC-028`）：** 上述 15 個擷取排程窗口已收斂為 2 個 `parking-data-ingest` 排程（`parking-data-ingest-day` `*/15 7-23 * * *` 及 `parking-data-ingest-night` `0 0-6 * * *`，每日 75 slots，`Asia/Hong_Kong`）；獨立 `history-occupancy-capture` 及 `context-worker-poll` Job 與其排程已退役（改以 `--with-history --with-context` 併入 `parking-data-ingest`，並停用 `--archive-raw`），連同 `hkparking-secret-backup`（`0 2 * * *`）全專案共 3 個免費額度 Cloud Scheduler。預設 tfvars 會關掉擷取並須失敗關閉嘅規則維持不變。
+
 用倉庫預設值跑 `terraform plan` 會把 `ingestion_enabled` 當成關閉，計劃可能提出拆掉而家運行緊嘅擷取工作同排程。呢類計劃必須失敗關閉，唔可以當跳過。見 [產品倉 `docs/CICD_DESIGN.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/CICD_DESIGN.md)。官方記憶資料夾唔寫入產品雲端，亦唔自動 `terraform apply`。
 
 審查攝取改動時要問：係想改而家已經生效嘅講定窗口、係想改返舊嘅 6:00–23:59／0:00–5:59 cron、定係無意間用錯變數令計劃拆掉擷取？三者唔係同一單。
@@ -41,6 +43,8 @@
 ## 儲存生命週期
 
 `raw/` 生命週期已經寫入官方 Terraform，並已套用（2026-11-29 19:21 香港時間起生效）。`raw/td_carpark/` 同 `raw/td_meters/` 下面嘅物件 90 日後刪除。`history/` 階梯不變：30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。
+
+**2026-12-24 更新（PR #166，`DEC-028`）：** `raw/` 保留期已由 90 日收緊為 7 日自動刪除；`regions/HK_TD/snapshots/` 及 `regions/HK_TD_METERS/snapshots/` 亦已設為 7 日自動刪除；`history/` 階梯不變（30 日轉 Nearline、90 日轉 Coldline、365 日轉 Archive、730 日刪除，且 `history/grid_occupancy/` 改用 `.ndjson.gz` 壓縮）；`static/` 及 `manifest.json` 維持不受影響。
 
 來源：[產品倉 `docs/UNIFIED_BASELINE.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/UNIFIED_BASELINE.md)、[產品倉 `docs/OFFICIAL_STATUS.md`](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/docs/OFFICIAL_STATUS.md)、[產品倉 README](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/blob/main/README.md)。
 

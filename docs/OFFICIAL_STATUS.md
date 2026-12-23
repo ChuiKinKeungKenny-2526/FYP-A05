@@ -44,6 +44,13 @@
   - Cloud Run Jobs `history-occupancy-capture`（15 條排程均比 `parking-data-ingest` 遲 1 分鐘，確保記低當輪新快照）同 `context-worker-poll`（每 3 分鐘輪詢，寫入 `history/context/`、`state/context_latest.json`、`state/context_polling_state.json`）已上線。
   - `parking-data-ingest` 已獲專案層 `roles/bigquery.jobUser`（由 Terraform 管理）。
   - `server/` 已合併 Context Signals（含 HKO 4500s TTL 同運輸署 v2 XML 標籤解析）、3-Tier Semi-Open Tags（`issue_tags` 向下兼容可選欄位）以及 J2／J3 決定性模組（`context_bq.py`、`context_insights.py`）。
+- 2026-12-24 00:19（香港時間）雲端成本與 GCS 儲存瘦身已套用並完成線上實測（PR #165–#166，`DEC-028`；專案 `total-velocity-507606-q2`，`asia-east2`）：
+  - **Cloud Run Service (`backend-ai-service`)**：資源調優為 `1 vCPU`、`1Gi`、`cpu-throttling = true`（Terraform `cpu_idle = true`），100% 流量已切換至 `backend-ai-service-00018-chf`（image digest `sha256:5f9cf54c86eab32e3c7299ad9ec991d2b1c074c57a2cf6b49d89a5f481c5ed96`），`/health` HTTP 200。（此為 2026-12-24 實測紀錄，不取代上方 2026-11-29 當日紀錄。）
+  - **Cloud Run Jobs（共 2 個）**：`parking-data-ingest`（啟用 `--with-history --with-context`、停用 `--archive-raw`；2026-12-24 00:00 HKT 首次自動排程 `parking-data-ingest-f7j2q` 9.25 秒成功完成三步驟，0 WARNING / 0 ERROR）及 `hkparking-secret-backup`。原獨立 `history-occupancy-capture` 及 `context-worker-poll` Job 與其排程已停用（保留 `app.history` 與 `app.context_worker` 獨立 CLI 入口以便日後拆分）。
+  - **Cloud Scheduler（共 3 個，全入 GCP 免費額度，`ENABLED`，`Asia/Hong_Kong`）**：`parking-data-ingest-day`（`*/15 7-23 * * *`）、`parking-data-ingest-night`（`0 0-6 * * *`）、`hkparking-secret-backup`（`0 2 * * *`）。取樣視窗簡化為 `07:00–24:00` 每 15 分鐘、`00:00–07:00` 每 60 分鐘（75 slots/日）。
+  - **GCS Lifecycle Rules（`gs://total-velocity-507606-q2-state-snapshots`）**：`raw/` 改為 7 日自動刪除、`regions/HK_TD/snapshots/` 與 `regions/HK_TD_METERS/snapshots/` 設為 7 日自動刪除；`history/` 維持 30 日 Nearline → 90 日 Coldline → 365 日 Archive → 730 日刪除。`history/grid_occupancy/` 改用 `.ndjson.gz` 壓縮（實測體積縮減 ~96%，單次兩區合計僅 46 KiB；`history_bq.py` 保持向下兼容舊 `.ndjson`）。
+  - **BigQuery 歷史驗證備忘（2026-12-23）**：已透過臨時預覽表驗證 9 日歷史數據零斷層（三張正式表仍待後續 J2 Job 載入），並記錄 3 個數據注意事項供後續 J2／分析使用：`99` 疑似上限封頂值、4 個停車場連續 813 次長報 `0`、62 個停車場 100% `SOURCE_STALE/NO_COUNT`。
+  - **App 近期合併備忘**：PR #164（`94fbb09`）已合入 `main`，`泊得住 2.0` 支援 Light/Dark/System 主題、偏好輔助與權限勾選顯示。
 
 ## 未整好，所以最後一步做唔到
 
@@ -52,7 +59,7 @@
 - 原文欄位精簡仍待研究。
 - 而家範圍仍未包括官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
-- J2 每晚 GCS→BigQuery 自動入庫未加排程。
+- J2 每晚 GCS→BigQuery 自動入庫未加排程（三張正式表仍待後續 J2 Job 載入）。
 - J3（`context_insights.py`）未接上即時搵位路徑。
 - 手機端計分遷移同 Context／標籤 UI 卡片留待基本 Flutter UI 完成後接手。
 
