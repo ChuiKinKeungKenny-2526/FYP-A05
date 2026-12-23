@@ -26,6 +26,7 @@ code dictionary for opening in Excel without BigQuery.
 from __future__ import annotations
 
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -169,7 +170,7 @@ class LoadPlan:
 
 def plan_load(store: Any, bucket: str, project: str, dataset: str, day: date, *, demo: bool = False) -> LoadPlan:
     prefix = f"{HISTORY_DEMO_PREFIX if demo else HISTORY_PREFIX}/dt={day:%Y%m%d}/"
-    objects = sorted(o for o in store.list(prefix) if o[0].endswith(".ndjson"))
+    objects = sorted(o for o in store.list(prefix) if o[0].endswith((".ndjson", ".ndjson.gz")))
     table = DEMO_TABLE if demo else TABLE
     digest = hashlib.sha256("\n".join(f"{n}@{g}" for n, g in objects).encode()).hexdigest()[:12]
     return LoadPlan(day, f"{project}.{dataset}.{table}", f"{project}.{dataset}.stg_{table}_{day:%Y%m%d}_{digest}",
@@ -331,8 +332,14 @@ def dictionary_csv_bytes() -> bytes:
     return to_csv_bytes(["欄位 / field", "中文名", "單位", "說明", "代碼 / code", "代碼意思", "出處 / provenance"], rows)
 
 
+def _decode_ndjson_bytes(blob: bytes) -> str:
+    if blob.startswith(b"\x1f\x8b"):
+        blob = gzip.decompress(blob)
+    return blob.decode("utf-8")
+
+
 def load_ndjson(blobs: Iterable[bytes]) -> list[dict[str, Any]]:
-    return [json.loads(line) for b in blobs for line in b.decode("utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for b in blobs for line in _decode_ndjson_bytes(b).splitlines() if line.strip()]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -370,7 +377,8 @@ def main(argv: list[str] | None = None) -> int:
             store = GcsObjectStore(a.bucket)
             day = date.fromisoformat(a.date)
             for name, _ in store.list(f"{HISTORY_PREFIX}/dt={day:%Y%m%d}/"):
-                blobs.append(store.read(name)[0] or b"")
+                if name.endswith((".ndjson", ".ndjson.gz")):
+                    blobs.append(store.read(name)[0] or b"")
         headers, rows = readable_rows(load_ndjson(blobs))
         Path(a.out).write_bytes(to_csv_bytes(headers, rows))
         Path(a.out).with_name(Path(a.out).stem + "_字典.csv").write_bytes(dictionary_csv_bytes())
