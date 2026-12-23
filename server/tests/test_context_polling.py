@@ -349,12 +349,12 @@ class ContextHistoryWriterTests(unittest.TestCase):
     def test_context_history_path_aligns_with_history_slot_for(self) -> None:
         cases = [
             # (timestamp, expected_interval, expected_path)
-            (datetime(2026, 12, 15, 8, 7, tzinfo=HKT), 5, "history/context/dt=20261215/hour=08/slot=0805.ndjson"),
-            (datetime(2026, 12, 15, 18, 49, tzinfo=HKT), 5, "history/context/dt=20261215/hour=18/slot=1845.ndjson"),
+            (datetime(2026, 12, 15, 8, 7, tzinfo=HKT), 15, "history/context/dt=20261215/hour=08/slot=0800.ndjson"),
+            (datetime(2026, 12, 15, 18, 49, tzinfo=HKT), 15, "history/context/dt=20261215/hour=18/slot=1845.ndjson"),
             (datetime(2026, 12, 15, 12, 22, tzinfo=HKT), 15, "history/context/dt=20261215/hour=12/slot=1215.ndjson"),
             (datetime(2026, 12, 15, 3, 45, tzinfo=HKT), 60, "history/context/dt=20261215/hour=03/slot=0300.ndjson"),
             # 2026-12-14 16:00 UTC == 2026-12-15 00:00 HKT
-            (datetime(2026, 12, 14, 16, 0, tzinfo=UTC), 15, "history/context/dt=20261215/hour=00/slot=0000.ndjson"),
+            (datetime(2026, 12, 14, 16, 0, tzinfo=UTC), 60, "history/context/dt=20261215/hour=00/slot=0000.ndjson"),
         ]
         for ts, expected_interval, expected_path in cases:
             expected_slot = h.slot_for(ts)

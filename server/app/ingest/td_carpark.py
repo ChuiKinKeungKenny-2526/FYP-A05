@@ -326,10 +326,16 @@ class GcsObjectStore:
     def write(self, name: str, data: bytes, if_generation_match: int) -> int:
         blob = self._bucket.blob(name)
         blob.cache_control = "no-store"
+        if name.endswith(".gz"):
+            content_type = "application/gzip"
+        elif name.endswith(".csv"):
+            content_type = "text/csv"
+        else:
+            content_type = "application/json"
         try:
             blob.upload_from_string(
                 data,
-                content_type="text/csv" if name.endswith(".csv") else "application/json",
+                content_type=content_type,
                 if_generation_match=if_generation_match,
             )
         except self._gexc.PreconditionFailed as error:
@@ -456,26 +462,122 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _run_post_ingest_tasks(
+    store: ObjectStore,
+    *,
+    with_history: bool,
+    with_context: bool,
+    include_demo: bool = False,
+) -> None:
+    """Run optional cold-path tasks after a successful live ingest.
+
+    Each task runs in an independent try/except block so failures emit WARNING logs
+    without affecting the other task or the live ingest exit code.
+    """
+    if with_history:
+        try:
+            from .. import history
+
+            hist_result = history.capture_once(store, include_demo=include_demo)
+            hist_failed = hist_result.outcome == "bad_manifest" or any(
+                v.startswith("failed") for v in hist_result.regions.values()
+            )
+            print(
+                json.dumps(
+                    {
+                        "severity": "WARNING" if hist_failed else "INFO",
+                        "component": "td_carpark_ingest",
+                        "task": "history_capture",
+                        "outcome": hist_result.outcome,
+                        "slot": hist_result.slot.start.isoformat(),
+                        "regions": hist_result.regions,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate post-ingest failure from live exit code
+            print(
+                json.dumps(
+                    {
+                        "severity": "WARNING",
+                        "component": "td_carpark_ingest",
+                        "task": "history_capture",
+                        "outcome": "exception",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+    if with_context:
+        try:
+            from .. import context_worker
+
+            ctx_result = context_worker.run_context_worker_once(execute=True, store=store)
+            ctx_warn = bool(
+                (ctx_result.history_write_outcome and ctx_result.history_write_outcome.startswith("failed:"))
+                or ctx_result.failed_sources
+                or ctx_result.warnings
+            )
+            print(
+                json.dumps(
+                    {
+                        "severity": "WARNING" if ctx_warn else "INFO",
+                        "component": "td_carpark_ingest",
+                        "task": "context_worker",
+                        "summary": ctx_result.summary(),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate post-ingest failure from live exit code
+            print(
+                json.dumps(
+                    {
+                        "severity": "WARNING",
+                        "component": "td_carpark_ingest",
+                        "task": "context_worker",
+                        "outcome": "exception",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.ingest.td_carpark")
     parser.add_argument("--dry-run", action="store_true", help="fetch + transform only; no GCS")
     parser.add_argument("--out", help="with --dry-run: write the snapshot JSON here")
     parser.add_argument("--archive-raw", action="store_true", help="also archive original feeds in GCS")
+    parser.add_argument(
+        "--with-history",
+        action="store_true",
+        help="also capture occupancy history after live ingest succeeds",
+    )
+    parser.add_argument(
+        "--with-context",
+        action="store_true",
+        help="also run context worker after live ingest succeeds",
+    )
     parser.add_argument("--bucket", default=os.environ.get("GCS_STATE_BUCKET", ""))
     args = parser.parse_args(argv)
-    if args.dry_run and args.archive_raw:
-        parser.error("--archive-raw requires GCS and cannot be combined with --dry-run")
+    if args.dry_run and (args.archive_raw or args.with_history or args.with_context):
+        parser.error("--archive-raw, --with-history, and --with-context require GCS and cannot be combined with --dry-run")
 
+    store: ObjectStore | None = None
+    include_demo = _env_flag("INCLUDE_DEMO_REGION")
     if args.dry_run:
         result = dry_run(http_fetch, args.out)
     else:
         if not args.bucket:
             print(json.dumps({"severity": "ERROR", "message": "GCS_STATE_BUCKET is not set"}))
             return 2
+        store = GcsObjectStore(args.bucket)
         result = run_once(
-            GcsObjectStore(args.bucket),
+            store,
             http_fetch,
-            include_demo=_env_flag("INCLUDE_DEMO_REGION"),
+            include_demo=include_demo,
             meters_enabled=_env_flag("METER_REFRESH_ENABLED"),
             archive_raw=args.archive_raw,
         )
@@ -491,6 +593,14 @@ def main(argv: list[str] | None = None) -> int:
             ensure_ascii=False,
         )
     )
+    if not args.dry_run and result.exit_code == 0 and (args.with_history or args.with_context):
+        assert store is not None
+        _run_post_ingest_tasks(
+            store,
+            with_history=args.with_history,
+            with_context=args.with_context,
+            include_demo=include_demo,
+        )
     return result.exit_code
 
 
