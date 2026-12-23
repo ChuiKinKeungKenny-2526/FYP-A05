@@ -23,9 +23,11 @@ Knobs: the sole configured changes are one or more official Cloud Run knobs, and
 nothing else. The knobs are the SECRET_RELOAD_TS env value
 (backend_secret_reload_ts), the SNAPSHOT_ON_DEMAND_REFRESH_ENABLED env value
 (backend_snapshot_on_demand_refresh_enabled), the CAPACITY_BOOTSTRAP_ENABLED env
-value (backend_capacity_bootstrap_enabled), and template
-max_instance_request_concurrency (backend_max_concurrency). The container image,
-traffic, and every other setting stay unchanged. This path does not call gcloud.
+value (backend_capacity_bootstrap_enabled), template
+max_instance_request_concurrency (backend_max_concurrency), and container
+resources (cpu_idle boolean, limits.cpu in 1..4, limits.memory in
+512Mi/1Gi/2Gi/4Gi). The container image, traffic, and every other setting stay
+unchanged. This path does not call gcloud.
 
 Computed outputs such as latest_ready_revision may be unknown or refreshed on
 any of the three paths. The plan identity already has project roles/viewer, which
@@ -84,6 +86,40 @@ FORBIDDEN_DESTROY = (
     "google_secret_manager_secret_iam_member.secret_backup_api_key_viewer",
     "google_secret_manager_secret_iam_member.secret_backup_crowd_hash_accessor",
     "google_secret_manager_secret_iam_member.secret_backup_crowd_hash_viewer",
+)
+
+# Exact retired-resource deletions approved for the cost/storage consolidation PR.
+# Applies ONLY to actions == ["delete"] (never replace ["delete", "create"]).
+# Active ingestion schedulers ["day"] and ["night"] remain protected by FORBIDDEN_DESTROY.
+ALLOWED_RETIRED_DELETE_ADDRESSES = frozenset(
+    {
+        f'google_cloud_scheduler_job.ingestion["{key}"]'
+        for key in (
+            "daytime",
+            "overnight",
+            "peak_am_7",
+            "peak_am_8",
+            "peak_am_9",
+            "peak_pm_17",
+            "peak_pm_18_19",
+            "peak_pm_20",
+            "offpeak_6",
+            "offpeak_7",
+            "offpeak_9",
+            "offpeak_17",
+            "offpeak_20",
+            "offpeak_21_23",
+            "offpeak_0",
+        )
+    }
+)
+ALLOWED_RETIRED_DELETE_BASES = (
+    "google_cloud_run_v2_job.history_capture",
+    "google_cloud_run_v2_job_iam_member.history_capture_scheduler",
+    "google_cloud_scheduler_job.history_capture",
+    "google_cloud_run_v2_job.context_worker",
+    "google_cloud_run_v2_job_iam_member.context_worker_scheduler",
+    "google_cloud_scheduler_job.context_worker",
 )
 
 CLOUD_RUN_BACKEND = "google_cloud_run_v2_service.backend"
@@ -155,6 +191,12 @@ _KNOB_ENV_NAMES = frozenset(
 _TEMPLATE_PREFIX = r"template(?:\[\d+\])?(?:\.template(?:\[\d+\])?)?"
 _CONCURRENCY_PATH = re.compile(rf"^{_TEMPLATE_PREFIX}\.max_instance_request_concurrency$")
 _ENV_VALUE_PATH = re.compile(rf"^{_TEMPLATE_PREFIX}\.containers\[\d+\]\.env\[\d+\]\.value$")
+_RESOURCES_PREFIX = rf"{_TEMPLATE_PREFIX}\.containers\[\d+\]\.resources(?:\[\d+\])?"
+_CPU_IDLE_PATH = re.compile(rf"^{_RESOURCES_PREFIX}\.cpu_idle$")
+_CPU_LIMIT_PATH = re.compile(rf"^{_RESOURCES_PREFIX}\.limits\.cpu$")
+_MEMORY_LIMIT_PATH = re.compile(rf"^{_RESOURCES_PREFIX}\.limits\.memory$")
+_ALLOWED_CPU_LIMIT = re.compile(r"^[1-4]$")
+_ALLOWED_MEMORY_LIMIT = re.compile(r"^(?:512Mi|1Gi|2Gi|4Gi)$")
 
 BACKUP_BUCKET_NAME = "total-velocity-507606-q2-secret-backups"
 APPLY_SA_TOKEN = "fyp-terraform-apply@"
@@ -197,6 +239,15 @@ def _address_matches(address: str, base: str) -> bool:
 
 def _is_forbidden_destroy(address: str) -> bool:
     return any(_address_matches(address, base) for base in FORBIDDEN_DESTROY)
+
+
+def _is_allowed_retired_delete(address: str, actions: list[str]) -> bool:
+    """True only for pure deletes of explicitly retired scheduler/context-job resources."""
+    if actions != ["delete"]:
+        return False
+    if address in ALLOWED_RETIRED_DELETE_ADDRESSES:
+        return True
+    return any(_address_matches(address, base) for base in ALLOWED_RETIRED_DELETE_BASES)
 
 
 def _is_backend_service(address: str) -> bool:
@@ -680,11 +731,19 @@ def _is_official_knob_change(path: str, before: Any, after: Any, new: Any) -> bo
     """True when this diff is only an official knob value.
 
     Concurrency must be template max_instance_request_concurrency, and the after
-    value must be an integer. An env diff counts only when both sides still name
-    the same official env and the changed field is that env's string value.
+    value must be an integer. Container resource knobs allow cpu_idle (bool),
+    limits.cpu ("1"-"4"), and limits.memory ("512Mi"/"1Gi"/"2Gi"/"4Gi"). An
+    env diff counts only when both sides still name the same official env and
+    the changed field is that env's string value.
     """
     if _CONCURRENCY_PATH.fullmatch(path):
         return isinstance(new, int) and not isinstance(new, bool)
+    if _CPU_IDLE_PATH.fullmatch(path):
+        return isinstance(new, bool)
+    if _CPU_LIMIT_PATH.fullmatch(path):
+        return isinstance(new, str) and _ALLOWED_CPU_LIMIT.fullmatch(new) is not None
+    if _MEMORY_LIMIT_PATH.fullmatch(path):
+        return isinstance(new, str) and _ALLOWED_MEMORY_LIMIT.fullmatch(new) is not None
     if _ENV_VALUE_PATH.fullmatch(path) is None or not isinstance(new, str):
         return False
     env_path = path[: -len(".value")]
@@ -724,7 +783,8 @@ def _backend_rejection(
             "a traffic retarget onto one existing Ready revision, "
             "or an isolated official knob update "
             "(SECRET_RELOAD_TS, SNAPSHOT_ON_DEMAND_REFRESH_ENABLED, "
-            "CAPACITY_BOOTSTRAP_ENABLED, max_instance_request_concurrency) "
+            "CAPACITY_BOOTSTRAP_ENABLED, max_instance_request_concurrency, "
+            "resources.cpu_idle, resources.limits.cpu, resources.limits.memory) "
             "is allowed"
         )
     return f"{address}: " + "; ".join(reasons) + "."
@@ -817,8 +877,9 @@ def _backend_service_failure(
       that revision exists and is Ready.
     - Knobs: the only configured differences are one or more of SECRET_RELOAD_TS,
       SNAPSHOT_ON_DEMAND_REFRESH_ENABLED, CAPACITY_BOOTSTRAP_ENABLED env values,
-      and template max_instance_request_concurrency. Image, traffic, and every
-      other setting stay unchanged. This path does not call gcloud.
+      template max_instance_request_concurrency, and container resource knobs
+      (cpu_idle, limits.cpu, limits.memory). Image, traffic, and every other
+      setting stay unchanged. This path does not call gcloud.
 
     Mixing two paths fails closed. Computed outputs such as latest_ready_revision
     may be unknown or refreshed.
@@ -1187,6 +1248,9 @@ def evaluate(
         actions = _actions(change)
         action_text = ",".join(actions) or "unknown"
 
+        if _is_allowed_retired_delete(address, actions):
+            continue
+
         if _includes_delete(actions) and _is_forbidden_destroy(address):
             failures.append(
                 f"{address}: plan would destroy or replace a protected ingest, secret, registry, or secret-backup resource ({action_text})."
@@ -1448,6 +1512,21 @@ def _self_test() -> int:
 
     def _string_concurrency(resource: dict[str, Any]) -> None:
         resource["template"][0]["max_instance_request_concurrency"] = "80"
+
+    def _invalid_cpu_idle(resource: dict[str, Any]) -> None:
+        resource["template"][0]["containers"][0]["resources"][0]["cpu_idle"] = "true"
+
+    def _invalid_cpu(resource: dict[str, Any]) -> None:
+        resource["template"][0]["containers"][0]["resources"][0]["limits"]["cpu"] = "8"
+
+    def _invalid_memory(resource: dict[str, Any]) -> None:
+        resource["template"][0]["containers"][0]["resources"][0]["limits"]["memory"] = "16Gi"
+
+    def _rightsize_backend(resource: dict[str, Any]) -> None:
+        res = resource["template"][0]["containers"][0]["resources"][0]
+        res["cpu_idle"] = True
+        res["limits"]["cpu"] = "1"
+        res["limits"]["memory"] = "1Gi"
 
     traffic_only = backend_plan(old_image, old_image, mutate_after=_retarget)
     computed_unknown = {
@@ -2457,9 +2536,9 @@ def _self_test() -> int:
             backend_plan(old_image, old_image, mutate_after=_knob_and_secret),
             True,
         ),
-        ("cloud run cpu idle only", backend_plan(old_image, old_image, mutate_after=_cpu_idle), True),
-        ("cloud run memory only", backend_plan(old_image, old_image, mutate_after=_memory), True),
-        ("cloud run cpu only", backend_plan(old_image, old_image, mutate_after=_cpu), True),
+        ("cloud run cpu idle only", backend_plan(old_image, old_image, mutate_after=_cpu_idle), False),
+        ("cloud run memory only", backend_plan(old_image, old_image, mutate_after=_memory), False),
+        ("cloud run cpu only", backend_plan(old_image, old_image, mutate_after=_cpu), False),
         (
             "cloud run min instances only",
             backend_plan(old_image, old_image, mutate_after=_min_instances),
@@ -2512,12 +2591,149 @@ def _self_test() -> int:
         (
             "cloud run knob plus cpu idle",
             backend_plan(old_image, old_image, mutate_after=_knob_and_cpu_idle),
-            True,
+            False,
         ),
         (
             "cloud run knob non-string concurrency",
             backend_plan(old_image, old_image, mutate_after=_string_concurrency),
             True,
+        ),
+        (
+            "cloud run knob invalid cpu idle type",
+            backend_plan(old_image, old_image, mutate_after=_invalid_cpu_idle),
+            True,
+        ),
+        (
+            "cloud run knob invalid cpu limit",
+            backend_plan(old_image, old_image, mutate_after=_invalid_cpu),
+            True,
+        ),
+        (
+            "cloud run knob invalid memory limit",
+            backend_plan(old_image, old_image, mutate_after=_invalid_memory),
+            True,
+        ),
+        (
+            "retired ingestion scheduler delete allowed",
+            {
+                "resource_changes": [
+                    {
+                        "address": 'google_cloud_scheduler_job.ingestion["peak_am_8"]',
+                        "change": {"actions": ["delete"]},
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "active ingestion day scheduler delete blocked",
+            {
+                "resource_changes": [
+                    {
+                        "address": 'google_cloud_scheduler_job.ingestion["day"]',
+                        "change": {"actions": ["delete"]},
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "active ingestion night scheduler delete blocked",
+            {
+                "resource_changes": [
+                    {
+                        "address": 'google_cloud_scheduler_job.ingestion["night"]',
+                        "change": {"actions": ["delete"]},
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "retired context job delete allowed",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_cloud_run_v2_job.history_capture[0]",
+                        "change": {"actions": ["delete"]},
+                    },
+                    {
+                        "address": "google_cloud_run_v2_job.context_worker[0]",
+                        "change": {"actions": ["delete"]},
+                    },
+                    {
+                        "address": 'google_cloud_scheduler_job.history_capture["daytime"]',
+                        "change": {"actions": ["delete"]},
+                    },
+                    {
+                        "address": "google_cloud_scheduler_job.context_worker[0]",
+                        "change": {"actions": ["delete"]},
+                    },
+                ]
+            },
+            False,
+        ),
+        (
+            "retired context job replace blocked",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_cloud_run_v2_job.history_capture[0]",
+                        "change": {"actions": ["delete", "create"]},
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "combined cost optimization plan allowed",
+            {
+                "resource_changes": [
+                    {
+                        "address": "google_cloud_run_v2_service.backend",
+                        "change": {
+                            "actions": ["update"],
+                            "before": backend_resource(old_image),
+                            "after": (
+                                lambda r: (_rightsize_backend(r), r)[1]
+                            )(backend_resource(old_image)),
+                        },
+                    },
+                    {
+                        "address": "google_storage_bucket.state_snapshots",
+                        "change": {"actions": ["update"], "before": {}, "after": {}},
+                    },
+                    {
+                        "address": "google_cloud_run_v2_job.ingestion[0]",
+                        "change": {"actions": ["update"], "before": {}, "after": {}},
+                    },
+                    {
+                        "address": 'google_cloud_scheduler_job.ingestion["day"]',
+                        "change": {"actions": ["create"], "after": {}},
+                    },
+                    {
+                        "address": 'google_cloud_scheduler_job.ingestion["night"]',
+                        "change": {"actions": ["create"], "after": {}},
+                    },
+                    {
+                        "address": 'google_cloud_scheduler_job.ingestion["daytime"]',
+                        "change": {"actions": ["delete"]},
+                    },
+                    {
+                        "address": "google_cloud_run_v2_job.context_worker[0]",
+                        "change": {"actions": ["delete"]},
+                    },
+                    {
+                        "address": "google_cloud_run_v2_job_iam_member.context_worker_scheduler[0]",
+                        "change": {"actions": ["delete"]},
+                    },
+                    {
+                        "address": "google_cloud_scheduler_job.context_worker[0]",
+                        "change": {"actions": ["delete"]},
+                    },
+                ]
+            },
+            False,
         ),
     ]
     # Self-test runs before WIF auth, so it must not call Artifact Registry or Cloud Run.
@@ -2576,6 +2792,14 @@ def _self_test() -> int:
         "cloud run knobs with unknown computed outputs",
         "cloud run knob concurrency dict template",
         "cloud run knob secret reload dict template",
+        "cloud run cpu idle only",
+        "cloud run memory only",
+        "cloud run cpu only",
+        "cloud run knob plus cpu idle",
+        "cloud run knob invalid cpu idle type",
+        "cloud run knob invalid cpu limit",
+        "cloud run knob invalid memory limit",
+        "combined cost optimization plan allowed",
     }
     revision_snippets = {
         "cloud run traffic revision not ready": f"revision {new_revision} is not Ready",
