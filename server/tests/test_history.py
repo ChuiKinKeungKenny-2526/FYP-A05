@@ -1,5 +1,6 @@
 """History cold path: schedule boundaries + idempotent capture, fake store only (no GCS)."""
 
+import gzip
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -18,10 +19,23 @@ def hkt(hh, mm, day=8):
 class ScheduleTests(unittest.TestCase):
     def test_boundaries_half_open(self):
         cases = {
-            (0, 59): (15, "0045"), (1, 0): (60, "0100"), (1, 5): (60, "0100"), (5, 59): (60, "0500"),
-            (6, 0): (15, "0600"), (7, 29): (15, "0715"), (7, 30): (5, "0730"), (9, 29): (5, "0925"),
-            (9, 30): (15, "0930"), (17, 29): (15, "1715"), (17, 30): (5, "1730"), (19, 59): (5, "1955"),
-            (20, 0): (15, "2000"), (23, 59): (15, "2345"), (0, 0): (15, "0000"),
+            (0, 0): (60, "0000"),
+            (0, 59): (60, "0000"),
+            (1, 0): (60, "0100"),
+            (1, 5): (60, "0100"),
+            (5, 59): (60, "0500"),
+            (6, 0): (60, "0600"),
+            (6, 59): (60, "0600"),
+            (7, 0): (15, "0700"),
+            (7, 29): (15, "0715"),
+            (7, 30): (15, "0730"),
+            (9, 29): (15, "0915"),
+            (9, 30): (15, "0930"),
+            (17, 29): (15, "1715"),
+            (17, 30): (15, "1730"),
+            (19, 59): (15, "1945"),
+            (20, 0): (15, "2000"),
+            (23, 59): (15, "2345"),
         }
         for (hh, mm), (interval, key) in cases.items():
             s = h.slot_for(hkt(hh, mm))
@@ -29,10 +43,24 @@ class ScheduleTests(unittest.TestCase):
 
     def test_slot_anchors(self):
         self.assertEqual(h.slot_for(hkt(8, 4)).key, "0800")
-        self.assertEqual(h.slot_for(hkt(8, 5)).key, "0805")
+        self.assertEqual(h.slot_for(hkt(8, 15)).key, "0815")
         self.assertEqual(h.slot_for(hkt(10, 14)).key, "1000")
         self.assertEqual(h.slot_for(hkt(10, 15)).key, "1015")
         self.assertEqual(h.slot_for(hkt(3, 59)).key, "0300")
+        self.assertEqual(h.slot_for(hkt(6, 59)).key, "0600")
+        self.assertEqual(h.slot_for(hkt(7, 0)).key, "0700")
+
+    def test_full_day_has_75_distinct_slots(self):
+        slots = {
+            h.slot_for(hkt(hh, mm))
+            for hh in range(24)
+            for mm in range(60)
+        }
+        night_slots = {s for s in slots if s.interval_minutes == 60}
+        day_slots = {s for s in slots if s.interval_minutes == 15}
+        self.assertEqual(len(night_slots), 7)
+        self.assertEqual(len(day_slots), 68)
+        self.assertEqual(len(slots), 75)
 
     def test_utc_to_hkt_date_and_midnight(self):
         utc = datetime(2026, 11, 7, 16, 0, tzinfo=UTC)  # = 2026-11-08 00:00 HKT
@@ -64,7 +92,8 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(second.regions, {"HK_TD": "exists"})
         objs = self.history_objects(store)
         self.assertEqual(len(objs), 1)
-        self.assertIn("history/grid_occupancy/dt=20261105/hour=22/region=HK_TD/slot=2230.ndjson", objs)
+        self.assertIn("history/grid_occupancy/dt=20261105/hour=22/region=HK_TD/slot=2230.ndjson.gz", objs)
+        self.assertTrue(store.objects[objs[0]][0].startswith(b"\x1f\x8b"))
         for k, v in live_before.items():
             self.assertEqual(store.objects[k], v)  # live manifest/snapshots untouched
 
@@ -72,7 +101,9 @@ class CaptureTests(unittest.TestCase):
         store = live_store()
         t = NOW + timedelta(minutes=1)
         h.capture_once(store, clock=at(t))
-        rows = [json.loads(line) for line in store.objects[self.history_objects(store)[0]][0].decode().splitlines()]
+        raw = store.objects[self.history_objects(store)[0]][0]
+        self.assertTrue(raw.startswith(b"\x1f\x8b"))
+        rows = [json.loads(line) for line in gzip.decompress(raw).decode("utf-8").splitlines()]
         by = {r["grid_id"]: r for r in rows}
         a = by["tdc_a_fresh"]
         self.assertEqual(a["vacant_count"], 42)
@@ -93,8 +124,9 @@ class CaptureTests(unittest.TestCase):
         h.capture_once(store, clock=at(later))
         objs = self.history_objects(store)
         self.assertEqual(len(objs), 2)
-        row = json.loads(store.objects[objs[-1]][0].decode().splitlines()[0])
-        self.assertEqual(row["source_snapshot_ts"], json.loads(store.objects[objs[0]][0].decode().splitlines()[0])["source_snapshot_ts"])
+        first_row = json.loads(gzip.decompress(store.objects[objs[0]][0]).decode("utf-8").splitlines()[0])
+        row = json.loads(gzip.decompress(store.objects[objs[-1]][0]).decode("utf-8").splitlines()[0])
+        self.assertEqual(row["source_snapshot_ts"], first_row["source_snapshot_ts"])
         self.assertGreater(row["snapshot_source_age_seconds"], 20 * 60)
         self.assertEqual(row["checked_at"], later.isoformat())
 
@@ -134,7 +166,7 @@ class CaptureTests(unittest.TestCase):
         self.assertIsNotNone(store.json(sc.MANIFEST_OBJECT)["sources"]["td_meters"]["checked_at"])
         h.capture_once(store, clock=at(NOW), include_demo=True)
         name = next(k for k in store.objects if k.startswith("history/demo/"))
-        row = json.loads(store.objects[name][0].decode().splitlines()[0])
+        row = json.loads(gzip.decompress(store.objects[name][0]).decode("utf-8").splitlines()[0])
         self.assertIsNone(row["checked_at"])
 
     def test_meters_off_means_no_meter_history(self):

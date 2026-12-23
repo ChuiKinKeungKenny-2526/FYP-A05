@@ -6,11 +6,11 @@ of instances/retries produce at most one object per slot. Recommendation never r
 a History failure never touches the live path.
 
 Schedule (Asia/Hong_Kong, half-open [start, end)), slots anchored at 00:00 HKT:
-  07:30–09:30 and 17:30–20:00 -> every 5 min; 01:00–06:00 -> every 60 min; otherwise 15 min.
+  00:00–07:00 -> every 60 min; 07:00–24:00 -> every 15 min (75 slots/day).
 Only the CURRENT slot is captured: missed slots are never back-filled; nothing runs unless a
 caller (CLI/Job) runs it, so without an external trigger there are no guaranteed observations.
 
-Object: history/grid_occupancy/dt=YYYYMMDD/hour=HH/region={id}/slot=HHMM.ndjson
+Object: history/grid_occupancy/dt=YYYYMMDD/hour=HH/region={id}/slot=HHMM.ndjson.gz
 (deviation from §12.3's one hourly file: per-slot objects keep writes immutable/idempotent;
 the daily BQ load can read the hour=HH/ prefix). Demo regions go under history/demo/… only when
 asked, and never into the real prefix.
@@ -18,6 +18,7 @@ asked, and never into the real prefix.
 
 from __future__ import annotations
 
+import gzip
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -31,9 +32,7 @@ from .shared_cache import read_manifest
 HKT = ZoneInfo("Asia/Hong_Kong")
 # (start, end, interval_minutes); half-open; must align with interval from 00:00.
 HISTORY_WINDOWS: tuple[tuple[time, time, int], ...] = (
-    (time(7, 30), time(9, 30), 5),    # morning peak
-    (time(17, 30), time(20, 0), 5),   # evening peak
-    (time(1, 0), time(6, 0), 60),     # night
+    (time(0, 0), time(7, 0), 60),     # night (00:00–07:00 HKT)
 )
 HISTORY_DEFAULT_INTERVAL_MINUTES = 15
 HISTORY_PREFIX = "history/grid_occupancy"
@@ -70,7 +69,7 @@ def slot_for(now: datetime) -> Slot:
 
 def object_name(slot: Slot, region_id: str, demo: bool) -> str:
     prefix = HISTORY_DEMO_PREFIX if demo else HISTORY_PREFIX
-    return f"{prefix}/dt={slot.start:%Y%m%d}/hour={slot.start:%H}/region={region_id}/slot={slot.key}.ndjson"
+    return f"{prefix}/dt={slot.start:%Y%m%d}/hour={slot.start:%H}/region={region_id}/slot={slot.key}.ndjson.gz"
 
 
 def records(region: RegionSnapshot, slot: Slot, *, manifest_entry: dict, checked_at: str | None,
@@ -157,7 +156,8 @@ def capture_once(store: td.ObjectStore, *, clock: Callable[[], datetime] = lambd
             source = payload.get("source") or ("DEMO" if demo else "")
             rows = records(region, slot, manifest_entry=entry, checked_at=_checked_at(model, region_id),
                            captured_at=captured_at, source=source)
-            body = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows).encode()
+            raw_body = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows).encode("utf-8")
+            body = gzip.compress(raw_body)
         except Exception as error:  # noqa: BLE001 - one bad region must not stop the others
             out[region_id] = f"failed:{type(error).__name__}"
             continue

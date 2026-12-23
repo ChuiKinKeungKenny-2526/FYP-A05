@@ -1,6 +1,7 @@
 """History -> BigQuery adapter + readable layer. Fake BigQuery client only; no cloud calls."""
 
 import csv
+import gzip
 import io
 import json
 import unittest
@@ -85,7 +86,7 @@ class SchemaTests(unittest.TestCase):
     def test_schema_matches_history_rows_exactly(self):
         store = captured_store(1)
         name = next(k for k in store.objects if k.startswith("history/"))
-        row = json.loads(store.objects[name][0].decode().splitlines()[0])
+        row = hb.load_ndjson([store.objects[name][0]])[0]
         self.assertEqual(set(row), {f[0] for f in hb.FIELDS})
         for f in hb.bq_schema():
             self.assertTrue(f["description"])
@@ -184,6 +185,28 @@ class LoadTests(unittest.TestCase):
         demo = hb.plan_load(self.store, "b", "p", "d", DAY, demo=True)
         self.assertEqual((demo.table, demo.uris), ("p.d.grid_occupancy_history_demo", []))
 
+    def test_plan_and_load_accepts_both_legacy_ndjson_and_gzip(self):
+        store = captured_store(1)
+        gz_name = next(k for k in store.objects if k.startswith("history/") and k.endswith(".ndjson.gz"))
+        legacy_raw = gzip.decompress(store.objects[gz_name][0])
+        legacy_row = json.loads(legacy_raw.decode("utf-8").splitlines()[0])
+        legacy_row["slot_start"] = "2026-11-05T22:00:00+08:00"
+        legacy_name = "history/grid_occupancy/dt=20261105/hour=22/region=HK_TD/slot=2200.ndjson"
+        legacy_bytes = (json.dumps(legacy_row, ensure_ascii=False) + "\n").encode("utf-8")
+        store.objects[legacy_name] = (legacy_bytes, 1)
+        store.objects["history/grid_occupancy/dt=20261105/hour=22/region=HK_TD/ignored.txt"] = (b"skip", 1)
+
+        plan = hb.plan_load(store, "b", "proj", "ds", DAY)
+        self.assertEqual(
+            plan.uris,
+            [f"gs://b/{legacy_name}", f"gs://b/{gz_name}"],
+        )
+        bq = FakeBQ(store)
+        self.assertEqual(hb.execute_load(plan, bq), "loaded")
+        loaded_slots = {r["slot_start"] for r in bq.target(plan)}
+        self.assertIn("2026-11-05T22:00:00+08:00", loaded_slots)
+        self.assertIn("2026-11-05T22:30:00+08:00", loaded_slots)
+
 
 class CsvTests(unittest.TestCase):
     def test_csv_bom_bilingual_hkt_and_null_blank(self):
@@ -203,15 +226,21 @@ class CsvTests(unittest.TestCase):
         self.assertEqual(a[col["來源更新時間（呢個地點）（原始） / record_source_updated_at"]], "2026-11-05T22:25:00+08:00")
         self.assertTrue(hb.dictionary_csv_bytes().startswith(b"\xef\xbb\xbf"))
 
+    def test_load_ndjson_handles_mixed_raw_and_gzip(self):
+        plain = b'{"grid_id":"a","vacant_count":1}\n\n{"grid_id":"b","vacant_count":2}\n'
+        gz = gzip.compress(b'{"grid_id":"c","vacant_count":3}\n')
+        rows = hb.load_ndjson([plain, gz])
+        self.assertEqual([r["grid_id"] for r in rows], ["a", "b", "c"])
+
     def test_cli_export_writes_csv_and_dictionary(self):
         import tempfile
 
         store = captured_store(1)
         with tempfile.TemporaryDirectory() as d:
-            nd = Path(d) / "slot.ndjson"
-            nd.write_bytes(next(v for k, (v, _) in store.objects.items() if k.startswith("history/")))
+            nd_gz = Path(d) / "slot.ndjson.gz"
+            nd_gz.write_bytes(next(v for k, (v, _) in store.objects.items() if k.startswith("history/")))
             out = Path(d) / "history.csv"
-            self.assertEqual(hb.main(["export-csv", "--out", str(out), "--ndjson", str(nd)]), 0)
+            self.assertEqual(hb.main(["export-csv", "--out", str(out), "--ndjson", str(nd_gz)]), 0)
             self.assertTrue(out.exists() and (Path(d) / "history_字典.csv").exists())
 
     def test_load_cli_defaults_to_plan_only(self):

@@ -227,6 +227,221 @@ class ModuleEntryPointTests(unittest.TestCase):
         self.assertEqual(exit_info.exception.code, 0)
 
 
+class PostIngestFlagsAndContentTypeTests(unittest.TestCase):
+    def _capture_stdout_logs(self, buf):
+        return [json.loads(line) for line in buf.getvalue().splitlines() if line.strip()]
+
+    def test_dry_run_rejects_with_history_and_with_context(self):
+        for flag in ("--archive-raw", "--with-history", "--with-context"):
+            with self.assertRaises(SystemExit) as exit_info:
+                td.main(["--dry-run", flag])
+            self.assertEqual(exit_info.exception.code, 2, flag)
+
+    def test_with_history_and_with_context_run_in_order_on_success(self):
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from app import context_worker, history
+
+        fake_store = FakeStore()
+        order = []
+
+        def fake_capture(store, *, include_demo=False):
+            order.append(("history", store, include_demo))
+            return SimpleNamespace(
+                outcome="captured",
+                slot=history.slot_for(NOW),
+                regions={"HK_TD": "written"},
+            )
+
+        def fake_context(*, execute=False, store=None):
+            order.append(("context", execute, store))
+            return SimpleNamespace(
+                history_write_outcome="written",
+                failed_sources=[],
+                warnings=[],
+                summary=lambda: {"dry_run": False, "history_write_outcome": "written"},
+            )
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(td, "GcsObjectStore", return_value=fake_store),
+            mock.patch.object(td, "run_once", return_value=td.RunResult(0, "published")),
+            mock.patch.object(history, "capture_once", side_effect=fake_capture),
+            mock.patch.object(context_worker, "run_context_worker_once", side_effect=fake_context),
+            redirect_stdout(buf),
+        ):
+            code = td.main(["--bucket", "gs://test", "--with-history", "--with-context"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(order, [("history", fake_store, False), ("context", True, fake_store)])
+        logs = self._capture_stdout_logs(buf)
+        self.assertEqual([l["severity"] for l in logs], ["INFO", "INFO", "INFO"])
+        self.assertEqual(logs[1]["task"], "history_capture")
+        self.assertEqual(logs[2]["task"], "context_worker")
+
+    def test_history_exception_warns_without_blocking_context_or_exit_code(self):
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from app import context_worker, history
+
+        fake_store = FakeStore()
+        ctx_called = []
+
+        def fake_context(*, execute=False, store=None):
+            ctx_called.append((execute, store))
+            return SimpleNamespace(
+                history_write_outcome="written",
+                failed_sources=[],
+                warnings=[],
+                summary=lambda: {"dry_run": False},
+            )
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(td, "GcsObjectStore", return_value=fake_store),
+            mock.patch.object(td, "run_once", return_value=td.RunResult(0, "published")),
+            mock.patch.object(history, "capture_once", side_effect=RuntimeError("history boom")),
+            mock.patch.object(context_worker, "run_context_worker_once", side_effect=fake_context),
+            redirect_stdout(buf),
+        ):
+            code = td.main(["--bucket", "gs://test", "--with-history", "--with-context"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(ctx_called, [(True, fake_store)])
+        logs = self._capture_stdout_logs(buf)
+        self.assertEqual(logs[0]["severity"], "INFO")
+        self.assertEqual((logs[1]["task"], logs[1]["severity"], logs[1]["outcome"]), ("history_capture", "WARNING", "exception"))
+        self.assertIn("history boom", logs[1]["error"])
+        self.assertEqual((logs[2]["task"], logs[2]["severity"]), ("context_worker", "INFO"))
+
+    def test_history_region_failure_and_context_exception_warn_but_exit_zero(self):
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from app import context_worker, history
+
+        fake_store = FakeStore()
+        buf = io.StringIO()
+        with (
+            mock.patch.object(td, "GcsObjectStore", return_value=fake_store),
+            mock.patch.object(td, "run_once", return_value=td.RunResult(0, "published")),
+            mock.patch.object(
+                history,
+                "capture_once",
+                return_value=SimpleNamespace(
+                    outcome="captured",
+                    slot=history.slot_for(NOW),
+                    regions={"HK_TD": "failed:OSError"},
+                ),
+            ),
+            mock.patch.object(context_worker, "run_context_worker_once", side_effect=RuntimeError("context boom")),
+            redirect_stdout(buf),
+        ):
+            code = td.main(["--bucket", "gs://test", "--with-history", "--with-context"])
+
+        self.assertEqual(code, 0)
+        logs = self._capture_stdout_logs(buf)
+        self.assertEqual(logs[0]["severity"], "INFO")
+        self.assertEqual((logs[1]["task"], logs[1]["severity"]), ("history_capture", "WARNING"))
+        self.assertEqual((logs[2]["task"], logs[2]["severity"], logs[2]["outcome"]), ("context_worker", "WARNING", "exception"))
+        self.assertIn("context boom", logs[2]["error"])
+
+    def test_context_history_write_failure_warns_but_exit_zero(self):
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from app import context_worker
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(td, "GcsObjectStore", return_value=FakeStore()),
+            mock.patch.object(td, "run_once", return_value=td.RunResult(0, "published")),
+            mock.patch.object(
+                context_worker,
+                "run_context_worker_once",
+                return_value=SimpleNamespace(
+                    history_write_outcome="failed:OSError",
+                    failed_sources=[],
+                    warnings=[],
+                    summary=lambda: {"history_write_outcome": "failed:OSError"},
+                ),
+            ),
+            redirect_stdout(buf),
+        ):
+            code = td.main(["--bucket", "gs://test", "--with-context"])
+
+        self.assertEqual(code, 0)
+        logs = self._capture_stdout_logs(buf)
+        self.assertEqual((logs[1]["task"], logs[1]["severity"]), ("context_worker", "WARNING"))
+
+    def test_live_ingest_failure_skips_post_ingest_tasks(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from app import context_worker, history
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(td, "GcsObjectStore", return_value=FakeStore()),
+            mock.patch.object(td, "run_once", return_value=td.RunResult(1, "failed")),
+            mock.patch.object(history, "capture_once") as mock_hist,
+            mock.patch.object(context_worker, "run_context_worker_once") as mock_ctx,
+            redirect_stdout(buf),
+        ):
+            code = td.main(["--bucket", "gs://test", "--with-history", "--with-context"])
+
+        self.assertEqual(code, 1)
+        mock_hist.assert_not_called()
+        mock_ctx.assert_not_called()
+
+    def test_gcs_object_store_write_content_types(self):
+        uploads = []
+
+        class FakeBlob:
+            def __init__(self, name):
+                self.name = name
+                self.cache_control = None
+                self.generation = 7
+
+            def upload_from_string(self, data, *, content_type, if_generation_match):
+                uploads.append((self.name, content_type, if_generation_match, self.cache_control))
+
+        class FakeBucket:
+            def blob(self, name):
+                return FakeBlob(name)
+
+        class FakeGexc:
+            PreconditionFailed = td.PreconditionFailed
+
+        store = object.__new__(td.GcsObjectStore)
+        store._gexc = FakeGexc
+        store._bucket = FakeBucket()
+
+        store.write("history/grid_occupancy/slot=0800.ndjson.gz", b"\x1f\x8b", 0)
+        store.write("raw/meters.csv", b"a,b\n", 0)
+        store.write("regions/HK_TD/snapshot.json", b"{}", 0)
+
+        self.assertEqual(
+            uploads,
+            [
+                ("history/grid_occupancy/slot=0800.ndjson.gz", "application/gzip", 0, "no-store"),
+                ("raw/meters.csv", "text/csv", 0, "no-store"),
+                ("regions/HK_TD/snapshot.json", "application/json", 0, "no-store"),
+            ],
+        )
+
+
 class HttpFetchTests(unittest.TestCase):
     def test_backoff_retries_then_raises(self):
         sleeps = []

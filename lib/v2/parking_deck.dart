@@ -4,7 +4,6 @@ import 'package:copilot/core/net/recommendation_card.dart';
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
-import 'widgets.dart';
 
 /// 行程中「附近停車場」牌堆：一次顯示一張、左右掃、頁點；第 3 次換場只改原本嗰張卡做「確認／取消」。
 class ParkingDeck extends StatefulWidget {
@@ -68,34 +67,36 @@ class _ParkingDeckState extends State<ParkingDeck> {
         scenario?.tagsForCard(carparkId: widget.cards[i].carparkId, index: i) ?? const <DemoTag>[],
     ];
     final hasDemoTags = perCardTags.any((tags) => tags.isNotEmpty);
+    final hasStaleOrLegacy = widget.cards.any((c) => c.isStale || c.legacyContract);
     final scaler = MediaQuery.textScalerOf(context);
     final extra = (scaler.scale(14) - 14).clamp(0.0, 16.0);
-    final cardHeight = hasDemoTags ? 298 + extra * 2.4 : 214 + extra * 1.8;
+    // 矮身版：距離同收費併一行、示範標籤單行橫掃、間距收緊（字級完全唔變）。
+    final cardHeight = 136.0 + (hasStaleOrLegacy ? 19.0 : 0.0) + (hasDemoTags ? 26.0 : 0.0) + extra * 3.0;
     return Material(
       color: V2.panel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(V2.rPanel),
-        side: const BorderSide(color: V2.hairline, width: 1),
+        side: BorderSide(color: V2.hairline, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                const Icon(Icons.garage_rounded, size: 18, color: V2.textSecondary),
+                Icon(Icons.garage_rounded, size: 18, color: V2.textSecondary),
                 const SizedBox(width: 8),
-                const Text(
+                Text(
                   '附近停車場',
                   style: TextStyle(color: V2.textSecondary, fontSize: 13.5, fontWeight: FontWeight.w700, letterSpacing: 0.3),
                 ),
                 const Spacer(),
                 Text(
                   '${_index + 1}/${widget.cards.length}',
-                  style: const TextStyle(color: V2.textMuted, fontSize: 12.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(color: V2.textMuted, fontSize: 12.5, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(width: 2),
                 SizedBox(
@@ -106,30 +107,30 @@ class _ParkingDeckState extends State<ParkingDeck> {
                     tooltip: '收埋',
                     padding: EdgeInsets.zero,
                     iconSize: 20,
-                    icon: const Icon(Icons.close_rounded, color: V2.textSecondary),
+                    icon: Icon(Icons.close_rounded, color: V2.textSecondary),
                     onPressed: widget.onDismiss,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 2),
             if (widget.allTightBackupOnly) ...[
               Container(
                 key: const Key('deck_tight_backup_notice'),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
                   color: V2.noticePanel,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: V2.notice.withValues(alpha: 0.45), width: 1),
                 ),
-                child: const Text(
+                child: Text(
                   '附近空位偏緊 · 以下為後備參考',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: V2.notice, fontSize: 12, fontWeight: FontWeight.w700),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
             ],
             SizedBox(
               height: cardHeight,
@@ -155,7 +156,7 @@ class _ParkingDeckState extends State<ParkingDeck> {
               ),
             ),
             if (widget.cards.length > 1) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -235,7 +236,7 @@ class _ParkingCard extends StatelessWidget {
                 card.name.isEmpty ? card.carparkId : card.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.1, height: 1.25),
+                style: TextStyle(color: V2.text, fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.1, height: 1.25),
               ),
             ),
             if (isBackup) ...[
@@ -248,7 +249,7 @@ class _ParkingCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(color: V2.notice.withValues(alpha: 0.55), width: 1),
                 ),
-                child: const Text(
+                child: Text(
                   '後備',
                   style: TextStyle(color: V2.notice, fontSize: 10.5, fontWeight: FontWeight.w800, height: 1.2),
                 ),
@@ -256,63 +257,89 @@ class _ParkingCard extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 8),
-        V2Pill(label: vacancy, foreground: V2.textSecondary, background: V2.panelRaised),
-        const SizedBox(height: 10),
-        Text(
-          ['${card.distanceMeters} m', if (card.isFallback) '咪錶後備'].join('・'),
-          style: const TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w800),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: V2.panelRaised,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            vacancy,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: V2.textSecondary, fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
         ),
-        const SizedBox(height: 1),
-        Text(
-          card.feeSummary,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: V2.textSecondary, fontSize: 13.5),
+        const SizedBox(height: 6),
+        // 距離（粗）＋收費（次）同一行：慳高度，字級不變。
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(
+              ['${card.distanceMeters} m', if (card.isFallback) '咪錶後備'].join('・'),
+              style: TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                card.feeSummary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: V2.textSecondary, fontSize: 13.5),
+              ),
+            ),
+          ],
         ),
         if (card.isStale || card.legacyContract)
           Padding(
-            padding: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.only(top: 2),
             child: Text(
               [if (card.isStale) '資料未更新', if (card.legacyContract) '舊版伺服器'].join('・'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: V2.notice, fontSize: 12.5, fontWeight: FontWeight.w700),
+              style: TextStyle(color: V2.notice, fontSize: 12.5, fontWeight: FontWeight.w700),
             ),
           ),
         if (demoTags.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Wrap(
-              key: Key('demo_tags_wrap_$index'),
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Container(
-                  key: Key('demo_tags_badge_$index'),
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: V2.signal,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    '示範',
-                    style: TextStyle(
-                      color: V2.onSignal,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      height: 1.2,
+            padding: const EdgeInsets.only(top: 4),
+            // 示範標籤單行橫掃（唔換行），字級／badge／tooltip 不變。
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                key: Key('demo_tags_wrap_$index'),
+                children: [
+                  Container(
+                    key: Key('demo_tags_badge_$index'),
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: V2.signal,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '示範',
+                      style: TextStyle(
+                        color: V2.onSignal,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        height: 1.2,
+                      ),
                     ),
                   ),
-                ),
-                for (final tag in demoTags) _DemoTagChip(cardIndex: index, tag: tag),
-              ],
+                  for (final tag in demoTags)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: _DemoTagChip(cardIndex: index, tag: tag),
+                    ),
+                ],
+              ),
             ),
           ),
         const Spacer(),
         SizedBox(
-          height: 50,
+          height: 48,
           width: double.infinity,
           child: pending
               ? Row(
@@ -349,7 +376,7 @@ class _ParkingCard extends StatelessWidget {
 }
 
 final ButtonStyle _cardButtonStyle = FilledButton.styleFrom(
-  minimumSize: const Size(0, 50),
+  minimumSize: const Size(0, 48),
   padding: const EdgeInsets.symmetric(horizontal: 16),
   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   shape: const StadiumBorder(),
@@ -357,7 +384,7 @@ final ButtonStyle _cardButtonStyle = FilledButton.styleFrom(
 );
 
 final ButtonStyle _cardOutlineStyle = OutlinedButton.styleFrom(
-  minimumSize: const Size(0, 50),
+  minimumSize: const Size(0, 48),
   padding: const EdgeInsets.symmetric(horizontal: 16),
   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   shape: const StadiumBorder(),
