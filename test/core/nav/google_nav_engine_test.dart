@@ -89,6 +89,8 @@ class FakeView implements NavViewOps {
       calls.add('navUi:$enabled');
   @override
   Future<void> showRouteOverview() async => calls.add('overview');
+  @override
+  Future<void> setMapTheme({required bool dark}) async {}
 }
 
 void main() {

@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'preferences_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'theme_controller.dart';
 import 'trip_cockpit.dart';
 import 'trips_page.dart';
 import 'tutorial_page.dart';
@@ -36,6 +37,7 @@ class _CockpitScreenState extends State<CockpitScreen> with WidgetsBindingObserv
   bool _starting = false;
   TripController? _watched;
   StreamSubscription<TripSnapshot>? _tripChanges;
+  bool _lastMapDark = true;
 
   NavEngine? get _navEngine => TripRuntime.instance.navEngine ?? TripRuntime.instance.controller?.navEngine;
 
@@ -45,22 +47,42 @@ class _CockpitScreenState extends State<CockpitScreen> with WidgetsBindingObserv
     WidgetsBinding.instance.addObserver(this);
     OverlayChannel.attach();
     TripRuntime.instance.generation.addListener(_onRuntimeRebuilt);
+    V2ThemeController.instance.addListener(_onThemeChanged);
     unawaited(_ensureRuntime());
   }
 
   @override
   void dispose() {
+    V2ThemeController.instance.removeListener(_onThemeChanged);
     WidgetsBinding.instance.removeObserver(this);
     _tripChanges?.cancel();
     TripRuntime.instance.generation.removeListener(_onRuntimeRebuilt);
     super.dispose();
   }
 
+  void _onThemeChanged() {
+    if (mounted) setState(() {});
+    _syncMapBrightness();
+  }
+
+  /// 地圖／SDK 導航指示跟 app 主題轉深／淺色。
+  void _syncMapBrightness() {
+    final dark = V2.isDark;
+    if (dark == _lastMapDark) return;
+    _lastMapDark = dark;
+    final engine = _navEngine;
+    if (engine != null) unawaited(engine.setMapBrightness(dark: dark));
+  }
+
   Future<void> _ensureRuntime() async {
     try {
       await TripRuntime.instance.attach();
       final engine = _navEngine;
-      if (engine != null) unawaited(engine.ensureInitialized());
+      if (engine != null) {
+        unawaited(engine.ensureInitialized());
+        unawaited(engine.setMapBrightness(dark: V2.isDark));
+        _lastMapDark = V2.isDark;
+      }
     } catch (_) {}
     _watchTrip();
     if (mounted) setState(() {});
@@ -126,7 +148,7 @@ class _CockpitScreenState extends State<CockpitScreen> with WidgetsBindingObserv
       context: context,
       builder: (ctx) => AlertDialog(
         key: const Key('location_explain_dialog'),
-        icon: const Icon(Icons.location_on_rounded, color: V2.signal, size: 30),
+        icon: Icon(Icons.location_on_rounded, color: V2.signal, size: 30),
         title: const Text('需要精確位置'),
         content: const Text('泊車副駕要用精確位置計你同目的地嘅距離，喺大約 1 km 前推介停車場。只會喺行程期間（App 開住或前景服務通知顯示時）使用，唔會背景追蹤。'),
         actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -274,6 +296,10 @@ class _CockpitScreenState extends State<CockpitScreen> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // 主題切換時成頁跟住 rebuild
+    if (V2.isDark != _lastMapDark) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncMapBrightness());
+    }
     final controller = TripRuntime.instance.controller;
     final inTrip = controller != null && controller.snapshot.sessionId != null;
     final engine = _navEngine ?? controller?.navEngine;
@@ -311,13 +337,13 @@ class _HomeMenuButton extends StatelessWidget {
       color: V2.panel,
       elevation: 4,
       shadowColor: Colors.black,
-      shape: const CircleBorder(side: BorderSide(color: V2.hairline, width: 1)),
+      shape: CircleBorder(side: BorderSide(color: V2.hairline, width: 1)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: const Key('home_menu'),
         customBorder: const CircleBorder(),
         onTap: onTap,
-        child: const SizedBox(width: 48, height: 48, child: Icon(Icons.apps_rounded, color: V2.text, size: 24)),
+        child: SizedBox(width: 48, height: 48, child: Icon(Icons.apps_rounded, color: V2.text, size: 24)),
       ),
     );
   }
@@ -349,9 +375,9 @@ class _PermissionNotice extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.warning_amber_rounded, color: V2.signal, size: 20)),
+              Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.warning_amber_rounded, color: V2.signal, size: 20)),
               const SizedBox(width: 10),
-              Expanded(child: Text(message, style: const TextStyle(color: V2.text, fontSize: 14.5, height: 1.45))),
+              Expanded(child: Text(message, style: TextStyle(color: V2.text, fontSize: 14.5, height: 1.45))),
             ],
           ),
           Row(
@@ -416,17 +442,17 @@ class _HomeDockState extends State<_HomeDock> {
             child: Row(
               children: [
                 const SizedBox(width: 16),
-                const Icon(Icons.search_rounded, color: V2.textSecondary, size: 24),
+                Icon(Icons.search_rounded, color: V2.textSecondary, size: 24),
                 const SizedBox(width: 10),
                 Expanded(
                   child: TextField(
                     key: const Key('destination_field'),
                     controller: _text,
-                    style: const TextStyle(color: V2.text, fontSize: 17),
+                    style: TextStyle(color: V2.text, fontSize: 17),
                     cursorColor: V2.signal,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _submit(),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       hintText: '去邊度？',
                       hintStyle: TextStyle(color: V2.textMuted, fontSize: 17),
                       filled: false,
@@ -482,7 +508,7 @@ class _HomeDockState extends State<_HomeDock> {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     shape: const StadiumBorder(),
                     foregroundColor: V2.text,
-                    side: const BorderSide(color: V2.hairline, width: 1.2),
+                    side: BorderSide(color: V2.hairline, width: 1.2),
                     textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                   ),
                   onPressed: widget.onHere,
@@ -529,7 +555,7 @@ class _GarageSheet extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
               child: Text(
                 '今日行程、偏好、設定同教學都喺呢度。',
-                style: const TextStyle(color: V2.textMuted, fontSize: 13),
+                style: TextStyle(color: V2.textMuted, fontSize: 13),
               ),
             ),
             _GarageTile(
@@ -595,7 +621,7 @@ class _GarageTile extends StatelessWidget {
             Container(
               width: 46,
               height: 46,
-              decoration: const BoxDecoration(color: V2.panelRaised, shape: BoxShape.circle),
+              decoration: BoxDecoration(color: V2.panelRaised, shape: BoxShape.circle),
               child: Icon(icon, color: V2.text, size: 22),
             ),
             const SizedBox(width: 14),
@@ -603,13 +629,13 @@ class _GarageTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: const TextStyle(color: V2.text, fontSize: 16.5, fontWeight: FontWeight.w700)),
+                  Text(title, style: TextStyle(color: V2.text, fontSize: 16.5, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 1),
-                  Text(subtitle, style: const TextStyle(color: V2.textMuted, fontSize: 12.5)),
+                  Text(subtitle, style: TextStyle(color: V2.textMuted, fontSize: 12.5)),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right_rounded, color: V2.textMuted),
+            Icon(Icons.chevron_right_rounded, color: V2.textMuted),
           ],
         ),
       ),

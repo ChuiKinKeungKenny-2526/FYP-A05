@@ -29,6 +29,7 @@ class _TutorialPageState extends State<TutorialPage> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // 主題切換時成頁跟住 rebuild
     final last = _index == v2TutorialPages.length - 1;
     return Scaffold(
       backgroundColor: V2.canvas,
@@ -48,17 +49,17 @@ class _TutorialPageState extends State<TutorialPage> {
                   children: [
                     Text(
                       '第 ${i + 1} 步',
-                      style: const TextStyle(color: V2.signal, fontSize: 13.5, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                      style: TextStyle(color: V2.signal, fontSize: 13.5, fontWeight: FontWeight.w800, letterSpacing: 0.4),
                     ),
                     const SizedBox(height: 12),
                     Text(
                       v2TutorialPages[i].$1,
-                      style: const TextStyle(color: V2.text, fontSize: 30, fontWeight: FontWeight.w800, height: 1.2, letterSpacing: -0.4),
+                      style: TextStyle(color: V2.text, fontSize: 30, fontWeight: FontWeight.w800, height: 1.2, letterSpacing: -0.4),
                     ),
                     const SizedBox(height: 16),
                     Text(
                       v2TutorialPages[i].$2,
-                      style: const TextStyle(color: V2.textSecondary, fontSize: 16.5, height: 1.68),
+                      style: TextStyle(color: V2.textSecondary, fontSize: 16.5, height: 1.68),
                     ),
                   ],
                 ),

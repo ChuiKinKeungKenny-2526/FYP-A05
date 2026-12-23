@@ -10,10 +10,10 @@ import 'package:flutter/services.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const _preferenceItems = <(DriverPreference, String)>[
-  (DriverPreference.indoorOnly, '只揀室內停車場'),
-  (DriverPreference.smartHybrid, '智能混合（預設）'),
-  (DriverPreference.metersFocus, '咪錶優先'),
+const _preferenceItems = <(DriverPreference, String, IconData, String)>[
+  (DriverPreference.indoorOnly, '只揀室內停車場', Icons.home_work_rounded, '唔會推介咪錶位，只睇停車場。'),
+  (DriverPreference.smartHybrid, '智能混合（預設）', Icons.auto_awesome_rounded, '冇特別偏好，跟綜合評分排序。'),
+  (DriverPreference.metersFocus, '咪錶優先', Icons.local_parking_rounded, '優先排咪錶位，其次先睇停車場。'),
 ];
 
 /// 偏好頁：3 個泊車口味（寫 controller.preferenceCode ＋ prefs）＋ 本程熱詞開關。
@@ -84,6 +84,7 @@ class _PreferencesPageState extends State<PreferencesPage> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // 主題切換時成頁跟住 rebuild
     return Scaffold(
       backgroundColor: V2.canvas,
       appBar: AppBar(title: const Text('偏好')),
@@ -106,8 +107,18 @@ class _PreferencesPageState extends State<PreferencesPage> {
                       key: Key('pref_${item.$1.code}'),
                       value: item.$1,
                       controlAffinity: ListTileControlAffinity.trailing,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-                      title: Text(item.$2, style: const TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w600)),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+                      secondary: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(color: V2.panelRaised, shape: BoxShape.circle),
+                        child: Icon(item.$3, size: 20, color: V2.textSecondary),
+                      ),
+                      title: Text(item.$2, style: TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w600)),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(item.$4, style: TextStyle(color: V2.textMuted, fontSize: 12.5, height: 1.35)),
+                      ),
                     ),
                 ],
               ),
@@ -119,8 +130,8 @@ class _PreferencesPageState extends State<PreferencesPage> {
             child: SwitchListTile(
               key: const Key('pref_hotword'),
               contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-              title: const Text('本程熱詞「泊車助手」', style: TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w600)),
-              subtitle: const Text('可以喺度開關本程語音熱詞', style: TextStyle(color: V2.textMuted, fontSize: 12.5)),
+              title: Text('本程熱詞「泊車助手」', style: TextStyle(color: V2.text, fontSize: 16, fontWeight: FontWeight.w600)),
+              subtitle: Text('可以喺度開關本程語音熱詞', style: TextStyle(color: V2.textMuted, fontSize: 12.5)),
               value: _preferences.hotwordEnabled,
               onChanged: (enabled) => unawaited(_toggleHotword(enabled)),
             ),
