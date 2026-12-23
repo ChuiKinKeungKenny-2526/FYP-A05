@@ -21,6 +21,12 @@ Discord 現行用法係 `#計劃討論`、`#檢查通知`、`#待確認通知`�
 - **PR #160–#161（Step 4–5，已合入 `main`）：** 手機端推薦算分引擎 `ParkingScoringEngine`（`DEC-026`：1.5 km 粗篩、跨海排除、7.5 分鐘未知規則、兜路扣分、3 主＋2 備用）與 `TripController`／`lib/v2/` 接線及稀缺擴大範圍詢問流程。
 - **PR #162（Step 6，已合入 `main`）：** 廣東話自然指令動詞集、句尾助詞清理、防誤觸保護、`stt_typo_corpus.json` 擴至 50 條並於 `TripRuntime` 真正載入、以及商場別名補齊。
 
+**近期 `main` 同步摘要（截至 2026-12-24 00:19 HKT，PR #164–#166）：**
+- **PR #164（`94fbb09`，已合入 `main`）：** `泊得住 2.0` 支援 Light/Dark/System 主題、偏好輔助與權限勾選顯示。
+- **PR #165（`97f5be3`，已合入 `main`／已上雲）：** 後端將 `history` 快照同 `context_worker` 以獨立 `try/except` 併入 `app.ingest.td_carpark`（新增 `--with-history`、`--with-context`），取樣視窗簡化為 `07:00–24:00` 每 15 分鐘、`00:00–07:00` 每 60 分鐘（75 slots/日），`history/grid_occupancy/` 改用 `.ndjson.gz` 壓縮（實測體積縮減 ~96%，單次兩區合計僅 46 KiB）並於 `history_bq.py` 保持向下兼容舊 `.ndjson`。
+- **PR #166（`54ab2b5`，已合入 `main`／已透過官方 `apply.yml` 上雲，`DEC-028`）：** Terraform 停用獨立 `history-occupancy-capture` 及 `context-worker-poll` Job 與其排程、`parking-data-ingest` 改用 `--with-history --with-context`（停用 `--archive-raw`）並收斂為 2 個排程、`backend-ai-service` 調優為 `1 vCPU / 1Gi / cpu_idle = true`、GCS `raw/` 及 `regions/*/snapshots/` 改為 7 日自動刪除、`ci/check-terraform-plan.py` 補齊退役刪除白名單與資源旋鈕驗證。
+- **2026-12-24 00:19 HKT 線上實測與 BigQuery 抽檢摘要（專案 `total-velocity-507606-q2`，`asia-east2`）：** `backend-ai-service` 已完成 `1 vCPU / 1Gi / cpu-throttling = true` 調優與 100% 流量切換、`/health` HTTP 200（具體 live revision 名、image digest 與流量快照見產品倉 [`docs/OFFICIAL_STATUS.md`](../docs/OFFICIAL_STATUS.md)）；Cloud Run Jobs 共 2 個（`parking-data-ingest` 與 `hkparking-secret-backup`），2026-12-24 00:00 HKT 首次自動排程執行 9.25 秒完成三步驟（0 WARNING / 0 ERROR）；Cloud Scheduler 共 3 個（`parking-data-ingest-day` `*/15 7-23 * * *`、`parking-data-ingest-night` `0 0-6 * * *`、`hkparking-secret-backup` `0 2 * * *`，全入 GCP 免費額度，`ENABLED`，`Asia/Hong_Kong`）；GCS `gs://total-velocity-507606-q2-state-snapshots` 已生效 `raw/`、`regions/HK_TD/snapshots/`、`regions/HK_TD_METERS/snapshots/` 7 日刪除（`history/` 階梯不變）；BigQuery 2026-12-23 歷史驗證透過臨時預覽表確認 9 日歷史數據零斷層（三張正式表仍待後續 J2 Job 載入），並記錄 3 個數據注意事項供後續 J2／分析使用：`99` 疑似上限封頂值、4 個停車場連續 813 次長報 `0`、62 個停車場 100% `SOURCE_STALE/NO_COUNT`。
+
 ## 編號同欄位
 
 編號全倉唯一，前綴代表分類：

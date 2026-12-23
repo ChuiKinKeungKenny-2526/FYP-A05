@@ -330,6 +330,24 @@ links:
   - PACK.md
 ```
 
+### DEC-028 雲端成本與 GCS 儲存瘦身（方案 1 全合併＋停用 raw 歸檔＋7 日 Lifecycle＋gzip 壓縮）
+
+```decision-item
+id: DEC-028
+status: 已拍板
+title: "雲端成本與 GCS 儲存瘦身（方案 1 全合併、停用 --archive-raw、7 日 Lifecycle、.ndjson.gz 壓縮）"
+date: "2026-12-24"
+revision: v1
+supersedes: []
+superseded_by: null
+summary: "採納「方案 1 全合併」：單一 parking-data-ingest 容器順序執行即時快照 → 獨立 try/except 歷史快照（--with-history）→ 獨立 try/except 外部環境快照（--with-context），停用獨立 history-occupancy-capture 及 context-worker-poll Job 與其排程，保留 app.history 與 app.context_worker 獨立 CLI 入口以便日後隨時拆回獨立 Job。取樣視窗簡化為 07:00–24:00 每 15 分鐘（*/15 7-23 * * *）、00:00–07:00 每 60 分鐘（0 0-6 * * *），每日 75 slots；連同 hkparking-secret-backup（0 2 * * *）全專案收斂至 3 個 Cloud Scheduler（全入 GCP 免費額度，Asia/Hong_Kong）。backend-ai-service 調優為 1 vCPU / 1Gi / cpu_idle = true。關閉 --archive-raw（因 87% 為 static/ 已有之重複靜態檔），以 GCS 7 日自動刪除 Lifecycle 清理舊 raw/ 與 regions/HK_TD/snapshots/、regions/HK_TD_METERS/snapshots/（history/ 維持 30d Nearline → 90d Coldline → 365d Archive → 730d 刪除），並以 .ndjson.gz 壓縮 history/grid_occupancy/（實測體積縮減 ~96%，單次兩區合計僅 46 KiB；history_bq.py 保持向下兼容舊 .ndjson）。（代碼與 Terraform 已合入 main 並透過官方 apply 上雲，見 PR #165–#166。）"
+links:
+  - CURRENT_STATUS.md
+  - PACK.md
+  - MASTER_DESIGN.md
+  - EDGE_CASES.md
+```
+
 ## 已駁回
 
 ### DEC-012 用五個分開文字頻道代替論壇標籤

@@ -157,6 +157,8 @@ Demo 暫用必須寫「用到幾時」。過期之後，現況板再列出，以
 
 擷取排程同 `raw/` 生命週期已經按產品官方文件落地，唔再係現況板差距。官方 Terraform 排程（香港時間，時區 `Asia/Hong_Kong`）係：繁忙 07:30–09:30 同 17:30–20:00 每 5 分鐘（端點包含）、夜間 01:00–06:00 每 60 分鐘、其餘每 15 分鐘而且唔同繁忙／夜間時刻重疊。原有工作名 `parking-data-ingest` 同 `parking-data-ingest-overnight` 保留。2026-11-29 20:22（香港時間）官方 apply [46261781438](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46261781438)（產品 `main` `02ace77`）係 13 項新增、2 個排程更新、0 項銷毀；線上有 15 個 ENABLED 嘅 `parking-data-ingest*` 工作。其後 21:23:56（香港時間）官方 apply [46267081130](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/runs/46267081130) 對 13 個工作做咗原位 `retry_count=0` 更新，冇銷毀。`raw/td_carpark/` 同 `raw/td_meters/` 嘅物件 90 日後刪除（2026-11-29 19:21 香港時間起生效）。`history/` 階梯不變（30 日 Nearline、90 日 Coldline、365 日 Archive、730 日刪除）。即時快照、`regions/`、`static/`、`manifest.json` 不受影響。用預設 tfvars 跑計劃而會關掉擷取，必須失敗關閉。見 [`EDGE_CASES.md`](EDGE_CASES.md)。
 
+**2026-12-24 更新（PR #165–#166，`DEC-028`）：** 擷取已收斂為單一 `parking-data-ingest` 容器（啟用 `--with-history --with-context`、停用 `--archive-raw`），停用獨立 `history-occupancy-capture` 及 `context-worker-poll` Job 與其排程（保留獨立 CLI 入口以便日後拆分）；排程收斂為 2 個 `parking-data-ingest`（`parking-data-ingest-day` `*/15 7-23 * * *`、`parking-data-ingest-night` `0 0-6 * * *`，75 slots/日，連同 `hkparking-secret-backup` `0 2 * * *` 共 3 個免費額度 Cloud Scheduler）；`raw/`、`regions/HK_TD/snapshots/` 及 `regions/HK_TD_METERS/snapshots/` 改為 7 日自動刪除，`history/` 維持 30d/90d/365d/730d 階梯並以 `.ndjson.gz` 壓縮 `history/grid_occupancy/`；`backend-ai-service` 調優為 `1 vCPU / 1Gi / cpu_idle = true`。
+
 ## 10. 程式閘口同 AI 判斷
 
 以成果同穩陣為先，唔好為減少模型呼叫而把判斷改成脆弱死規則。
