@@ -77,7 +77,7 @@ resource "google_storage_bucket" "state_snapshots" {
     retention_duration_seconds = 604800
   }
 
-  # Cold-path history retention only. Live snapshots and static objects are unaffected.
+  # Raw feed retention counts from creation, not the transition to ARCHIVE.
   lifecycle_rule {
     action {
       type          = "SetStorageClass"
@@ -86,7 +86,7 @@ resource "google_storage_bucket" "state_snapshots" {
 
     condition {
       age                   = 1
-      matches_prefix        = ["history/"]
+      matches_prefix        = ["raw/"]
       matches_storage_class = ["STANDARD"]
     }
   }
@@ -98,12 +98,10 @@ resource "google_storage_bucket" "state_snapshots" {
 
     condition {
       age            = 365
-      matches_prefix = ["history/"]
+      matches_prefix = ["raw/"]
     }
   }
 
-  # Raw ingest archives are deleted after 7 days. Live snapshots, static/, regions/,
-  # manifest.json, and history/ are unaffected.
   lifecycle_rule {
     action {
       type = "Delete"
@@ -111,7 +109,7 @@ resource "google_storage_bucket" "state_snapshots" {
 
     condition {
       age            = 7
-      matches_prefix = ["raw/"]
+      matches_prefix = ["history/"]
     }
   }
 
