@@ -81,36 +81,13 @@ resource "google_storage_bucket" "state_snapshots" {
   lifecycle_rule {
     action {
       type          = "SetStorageClass"
-      storage_class = "NEARLINE"
-    }
-
-    condition {
-      age            = 30
-      matches_prefix = ["history/"]
-    }
-  }
-
-  lifecycle_rule {
-    action {
-      type          = "SetStorageClass"
-      storage_class = "COLDLINE"
-    }
-
-    condition {
-      age            = 90
-      matches_prefix = ["history/"]
-    }
-  }
-
-  lifecycle_rule {
-    action {
-      type          = "SetStorageClass"
       storage_class = "ARCHIVE"
     }
 
     condition {
-      age            = 365
-      matches_prefix = ["history/"]
+      age                   = 1
+      matches_prefix        = ["history/"]
+      matches_storage_class = ["STANDARD"]
     }
   }
 
@@ -120,13 +97,13 @@ resource "google_storage_bucket" "state_snapshots" {
     }
 
     condition {
-      age            = 730
+      age            = 365
       matches_prefix = ["history/"]
     }
   }
 
   # Raw ingest archives are deleted after 7 days. Live snapshots, static/, regions/,
-  # manifest.json, and the history/ ladder are unaffected.
+  # manifest.json, and history/ are unaffected.
   lifecycle_rule {
     action {
       type = "Delete"

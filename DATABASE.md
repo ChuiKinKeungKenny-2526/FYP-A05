@@ -286,17 +286,15 @@ seen in a later slot is recorded with its real age, not as a refresh. Only the c
 captured — missed slots are never back-filled — and without an external trigger nothing is
 recorded. Per-slot objects replace §12.3's single hourly file so writes stay immutable.
 
-Phase 4b collection is still not enabled: no history Job, no history scheduler, and nothing in this tree turns `server/app/history.py` on. The `history/` lifecycle rules from the sketch below are now in `cloud_run.tf` (Nearline 30 / Coldline 90 / Archive 365 / delete 730). That retention is not a collector. The Job and scheduler comments are still not resources. This run did not call GCP. New services still need confirmation; cost was not run:
+Phase 4b collection is still not enabled: no history Job, no history scheduler, and nothing in this tree turns `server/app/history.py` on. In `cloud_run.tf`, all `history/` objects become eligible for STANDARD-to-ARCHIVE transition at age 1 day if still STANDARD, and deletion at age 365 days regardless of class. Both ages count from object creation; the 7-day soft delete period follows deletion. That retention is not a collector. The Job and scheduler comments are still not resources. This run did not call GCP. New services still need confirmation; cost was not run:
 
 ```hcl
 # Cloud Run Job running `python -m app.history` (same image), triggered every 5 min; runs that
 # land in a 15/60-minute slot already recorded are 412 no-ops.
 # google_cloud_scheduler_job "history_capture" { schedule = "*/5 * * * *", time_zone = "Asia/Hong_Kong", paused = true }
 # Lifecycle, history/ prefix only (never regions/ or manifest.json):
-# rule { condition { age = 30,  matches_prefix = ["history/"] } action { type = "SetStorageClass" storage_class = "NEARLINE" } }
-# rule { condition { age = 90,  matches_prefix = ["history/"] } action { type = "SetStorageClass" storage_class = "COLDLINE" } }
-# rule { condition { age = 365, matches_prefix = ["history/"] } action { type = "SetStorageClass" storage_class = "ARCHIVE" } }
-# rule { condition { age = 730, matches_prefix = ["history/"] } action { type = "Delete" } }
+# rule { condition { age = 1, matches_prefix = ["history/"], matches_storage_class = ["STANDARD"] } action { type = "SetStorageClass" storage_class = "ARCHIVE" } }
+# rule { condition { age = 365, matches_prefix = ["history/"] } action { type = "Delete" } }
 ```
 The BigQuery daily load (§13 `history_loader.py`) is not implemented in this phase.
 
