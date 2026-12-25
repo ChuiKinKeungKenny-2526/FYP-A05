@@ -31,6 +31,7 @@ jobs:
   changes:
     name: detect-changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       app: ${{ steps.filter.outputs.app }}
       server: ${{ steps.filter.outputs.server }}
@@ -41,7 +42,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Detect path filters
         id: filter
@@ -52,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
-            git fetch --no-tags origin main
+            git fetch --no-tags --depth=1 origin main
             BASE_SHA="$(git rev-parse origin/main)"
             HEAD_SHA="$(git rev-parse HEAD)"
           fi
@@ -60,8 +61,8 @@ jobs:
             echo "::error::Could not determine the commits to diff. Failing closed."
             exit 1
           fi
-          if ! git cat-file -e "${BASE_SHA}^{commit}"; then
-            git fetch --no-tags origin "${BASE_SHA}"
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${BASE_SHA}"
           fi
           mapfile -t files < <(git -c core.quotepath=false diff --name-only --diff-filter=ACMRTUXB "${BASE_SHA}" "${HEAD_SHA}")
           app=false
