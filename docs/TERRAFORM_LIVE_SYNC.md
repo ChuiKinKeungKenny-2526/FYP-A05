@@ -20,7 +20,7 @@ for the four raw feeds, processed outputs, costs and verification steps.
 | `server/**`、`DATABASE.md`、`scripts/` | 同 PR #5（`15aab20`）一致；PR #5 已經 rebase 喺 `276c07e` 之上，所以係 fast-forward，冇衝突 |
 | `cloud_run.tf` | Cloud Run 對齊現況：`max_instance_request_concurrency = 160`、`cpu_idle = false`（CPU always-on）、`timeout = 300s`、三個 env flag、image 用 digest；`ignore_changes = [client, client_version]` |
 | `variables.tf` / `locals.tf` | `backend_image` 變成可選（預設 `null`）；預設用 `backend_image_digest`（現況 digest）拼出 `…/hkparking/server@sha256:…`；其餘 live 值做成有預設嘅變數 |
-| `firestore.tf` / `variables.tf` | Firestore 保護設定預設改為現況（PITR 關、刪除保護關、每日備份關；`concurrency_mode = PESSIMISTIC`、`app_engine_integration_mode = DISABLED`）；備份排程用 `count` 控制 |
+| `firestore.tf` / `variables.tf` | Firestore 保護設定最初跟 2026-11-11 現況（PITR 關、刪除保護關、每日備份關；`concurrency_mode = PESSIMISTIC`、`app_engine_integration_mode = DISABLED`）；2026-12-27 起 PITR 同刪除保護預設改為 `true`，見 3d。備份排程用 `count` 控制 |
 | `cloud_run.tf` | 另加 `google_storage_bucket_iam_member.snapshot_runtime_writer_live`（`roles/storage.objectUser`，雲端已存在，on-demand refresh 需要） |
 | `firestore.tf` + `imports.tf` | 新增 `google_firestore_index.virtual_locks_carpark_created`，用 `import` block 接入現有 index，**唔會 create** |
 | `provider.tf` | `required_version` 改為 `>= 1.7.0`（import 用變數同 `for_each`）；新增 `backend "gcs"`（新 bucket `total-velocity-507606-q2-tfstate`，prefix `hkparking`） |
@@ -81,14 +81,14 @@ Cloud Run 服務 `backend-ai-service`（`asia-east2`）：
 
 ## 3d. 開 PITR／刪除保護／備份係獨立嘅團隊決定（有成本）
 
-原本 `Terraform` 分支嘅預設係全部開；雲端現況係全部關。為免 plan 無端改動雲端，本分支預設跟現況（全部 `false`）。
-要開嘅話，要團隊另外決定、睇過成本，再喺 `terraform.tfvars` 設定：
+原本 `Terraform` 分支嘅預設係全部開；2026-11-11 雲端現況係全部關，所以接管時預設跟現況（全部 `false`）。
+2026-12-27 起 `firestore_enable_point_in_time_recovery` 同 `firestore_enable_delete_protection` 預設改為 `true`，經官方 apply 後 live 會啟用；每日備份仍然係獨立成本決定，保持 `false`。
 
-| 變數 | 現況預設 | 作用 |
+| 變數 | 預設 | 作用 |
 |---|---|---|
-| `firestore_enable_point_in_time_recovery` | `false` | 7 日 PITR（有額外儲存成本） |
-| `firestore_enable_delete_protection` | `false` | 開刪除保護 |
-| `firestore_enable_daily_backups` | `false` | 建立每日備份排程（`count`；保留日數 `firestore_backup_retention_days`，1 至 98） |
+| `firestore_enable_point_in_time_recovery` | `true`（2026-12-27 起；apply 後生效） | 7 日 PITR（有額外儲存成本） |
+| `firestore_enable_delete_protection` | `true`（2026-12-27 起；apply 後生效） | 開刪除保護 |
+| `firestore_enable_daily_backups` | `false`（未開，待成本決定） | 建立每日備份排程（`count`；保留日數 `firestore_backup_retention_days`，1 至 98） |
 
 `deletion_policy = ABANDON` 一直保留（只影響 Terraform destroy，唔會刪除雲端 database）。
 
