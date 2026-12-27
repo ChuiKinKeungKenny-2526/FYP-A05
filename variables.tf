@@ -65,14 +65,14 @@ variable "ingestion_image" {
 
 variable "firestore_enable_point_in_time_recovery" {
   type        = bool
-  description = "Enable Firestore point-in-time recovery for up to 7 days. Live is DISABLED (verified 2026-11-11), so the default is false; turning it on is a separate team decision with cost."
-  default     = false
+  description = "Enable Firestore point-in-time recovery for up to 7 days. Defaults to true (enabled 2026-12-27); the live database stays disabled until the official apply runs."
+  default     = true
 }
 
 variable "firestore_enable_delete_protection" {
   type        = bool
-  description = "Enable Firestore delete protection. Live is DELETE_PROTECTION_DISABLED (verified 2026-11-11), so the default is false; enabling it is a separate team decision."
-  default     = false
+  description = "Enable Firestore delete protection. Defaults to true (enabled 2026-12-27); the live database stays disabled until the official apply runs."
+  default     = true
 }
 
 variable "firestore_enable_daily_backups" {
