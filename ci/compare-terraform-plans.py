@@ -37,6 +37,9 @@ NOISY_KEYS = {
     "latest_created_revision",
     "latest_ready_revision",
     "traffic_statuses",
+    # Firestore output-only: now - version_retention_period, continuously updated.
+    "earliest_version_time",
+    "earliestVersionTime",
 }
 
 
@@ -238,6 +241,71 @@ def _self_test() -> int:
             }
         ]
     }
+
+    def firestore_update(
+        *,
+        earliest_version_time: str,
+        delete_protection_state: str = "DELETE_PROTECTION_ENABLED",
+        point_in_time_recovery_enablement: str = "POINT_IN_TIME_RECOVERY_ENABLED",
+        version_retention_period: str = "3600s",
+        earliest_version_time_key: str = "earliest_version_time",
+    ) -> dict[str, Any]:
+        after = {
+            "app_engine_integration_mode": "DISABLED",
+            "cmek_config": [],
+            "concurrency_mode": "PESSIMISTIC",
+            "delete_protection_state": delete_protection_state,
+            "deletion_policy": "ABANDON",
+            earliest_version_time_key: earliest_version_time,
+            "id": "projects/total-velocity-507606-q2/databases/(default)",
+            "key_prefix": "",
+            "location_id": "asia-east2",
+            "name": "(default)",
+            "point_in_time_recovery_enablement": point_in_time_recovery_enablement,
+            "project": "total-velocity-507606-q2",
+            "timeouts": None,
+            "type": "FIRESTORE_NATIVE",
+            "version_retention_period": version_retention_period,
+        }
+        return {
+            "resource_changes": [
+                {
+                    "address": "google_firestore_database.database",
+                    "mode": "managed",
+                    "type": "google_firestore_database",
+                    "name": "database",
+                    "index": None,
+                    "change": {"actions": ["update"], "after": after},
+                }
+            ]
+        }
+
+    firestore_reviewed = firestore_update(
+        earliest_version_time="2026-12-27T07:20:43.500648Z"
+    )
+    firestore_locked_timestamp_moved = firestore_update(
+        earliest_version_time="2026-12-27T07:21:27.507074Z"
+    )
+    firestore_locked_camel_timestamp_moved = firestore_update(
+        earliest_version_time="2026-12-27T07:21:27.507074Z",
+        earliest_version_time_key="earliestVersionTime",
+    )
+    firestore_reviewed_camel = firestore_update(
+        earliest_version_time="2026-12-27T07:20:43.500648Z",
+        earliest_version_time_key="earliestVersionTime",
+    )
+    firestore_delete_protection_changed = firestore_update(
+        earliest_version_time="2026-12-27T07:21:27.507074Z",
+        delete_protection_state="DELETE_PROTECTION_DISABLED",
+    )
+    firestore_pitr_changed = firestore_update(
+        earliest_version_time="2026-12-27T07:21:27.507074Z",
+        point_in_time_recovery_enablement="POINT_IN_TIME_RECOVERY_DISABLED",
+    )
+    firestore_retention_changed = firestore_update(
+        earliest_version_time="2026-12-27T07:21:27.507074Z",
+        version_retention_period="604800s",
+    )
     cases = [
         ("two empty plans", no_change, no_change, False),
         ("same update ignores etag", update, update_noisy, False),
@@ -250,6 +318,36 @@ def _self_test() -> int:
             False,
         ),
         ("cloud run v2 job image change fails", job_update_a, job_update_image_changed, True),
+        (
+            "firestore ignores moving earliest_version_time",
+            firestore_reviewed,
+            firestore_locked_timestamp_moved,
+            False,
+        ),
+        (
+            "firestore ignores moving earliestVersionTime",
+            firestore_reviewed_camel,
+            firestore_locked_camel_timestamp_moved,
+            False,
+        ),
+        (
+            "firestore delete_protection_state change fails",
+            firestore_reviewed,
+            firestore_delete_protection_changed,
+            True,
+        ),
+        (
+            "firestore point_in_time_recovery_enablement change fails",
+            firestore_reviewed,
+            firestore_pitr_changed,
+            True,
+        ),
+        (
+            "firestore version_retention_period change fails",
+            firestore_reviewed,
+            firestore_retention_changed,
+            True,
+        ),
     ]
     failed = 0
     for name, reviewed, locked, expect_fail in cases:
