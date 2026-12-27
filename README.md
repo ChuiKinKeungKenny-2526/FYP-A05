@@ -310,9 +310,11 @@ resources. A project Owner can bootstrap the stack; an
 administrator can instead grant narrower roles according to organization
 policy.
 
-> **This branch (`新確認版Terraform`) adopts the already-running cloud with `import` blocks** (see `imports.tf`
-> and `docs/TERRAFORM_LIVE_SYNC.md`, section 5). Do not follow the "create the foundation" steps below on the live
-> project: use the import flow, and only `terraform apply` when the plan shows 0 to add / change / destroy.
+> **The shared project was adopted into Terraform state with `import` blocks** (see
+> `docs/TERRAFORM_LIVE_SYNC.md`, section 5; the one-off `imports.tf` has since been removed once the
+> takeover completed). Do not follow the "create the foundation" steps below on the live project:
+> use the official `apply.yml` flow, and only `terraform apply` when the plan shows only the
+> intended changes.
 
 Official apply for the shared project goes only through
 `.github/workflows/apply.yml`: `workflow_dispatch` on `main`, confirm exactly
