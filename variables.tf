@@ -11,13 +11,13 @@ variable "region" {
 
 variable "backend_image" {
   type        = string
-  description = "Full container image URI for server/. Leave null to use the official digest pinned below (backend_image_digest). That pin is not a claim that live Cloud Run already serves it."
+  description = "Full container image URI for server/. Leave null to use the legacy bootstrap digest pinned below (backend_image_digest). The live Cloud Run service ignores image changes (see cloud_run.tf); routine releases go through .github/workflows/deploy-backend.yml."
   default     = null
 }
 
 variable "backend_image_digest" {
   type        = string
-  description = "Official pin for hkparking/server in Artifact Registry (tag dest-ea9a7d6, built from main ea9a7d6). Already in the registry. Live Cloud Run is unchanged until a later official apply."
+  description = "Legacy bootstrap pin for hkparking/server in Artifact Registry (tag dest-ea9a7d6, built from main ea9a7d6). Only used when Terraform creates a fresh Cloud Run service; the live service ignores image changes and is released by deploy-backend.yml. Not live state."
   default     = "sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7"
 }
 
@@ -52,7 +52,7 @@ variable "state_snapshot_bucket_name" {
 
 variable "ingestion_enabled" {
   type        = bool
-  description = "Create the TD ingestion job and daytime/overnight schedulers. Keep false during the existing-resource import."
+  description = "Create the TD ingestion job and daytime/overnight schedulers. CI/apply use ci/terraform-ci.tfvars (true); the false default keeps a fresh import from proposing live ingestion resources."
   default     = false
 }
 
@@ -124,7 +124,7 @@ variable "firestore_enable_ttl" {
 
 variable "backend_traffic_revision" {
   type        = string
-  description = "Git pin for the revision that receives 100% of traffic and the cand tag. A pin-only official apply cuts live traffic after the new revision is Ready, then a recording pull request updates this default. Reading this default is not a live Cloud Run probe."
+  description = "Legacy bootstrap pin for the revision that receives 100% of traffic and the cand tag. The live service ignores traffic changes (see cloud_run.tf); routine releases and rollbacks go through .github/workflows/deploy-backend.yml. Not live state."
   default     = "backend-ai-service-00009-tfb"
 }
 
@@ -132,11 +132,4 @@ variable "backend_traffic_tag" {
   type        = string
   description = "Traffic tag that exists live on the same revision."
   default     = "cand"
-}
-
-variable "context_jobs_image" {
-  type        = string
-  description = "Digest-pinned server/ image URI for J1 occupancy history capture and context polling Cloud Run jobs."
-  default     = "asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server@sha256:84ad1fb739cf65cf175eca75be6c94e27b07cff99b2a79bf4a6279646170c5e5"
-  nullable    = false
 }

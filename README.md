@@ -61,7 +61,7 @@ debug APK：`flutter build apk --debug`。覆蓋安裝用 `adb install -r`，唔
 
 ## 已知限制
 
-- 行程反饋：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。官方映像 pin 係 `dest-ea9a7d6`（見 [`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md)）。先前 pin `dest-15aab20` 未有呢兩項檢查。live Cloud Run 未因推映像而改，可能仍然跑緊舊 revision，所以唔好宣稱正在跑嘅 revision 已經有呢兩項。trip-report 仍然冇香港時間午夜截止，body 亦冇 `target_carpark_id`。
+- 行程反饋：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。日常 serving 映像由 `Deploy Backend` workflow（`.github/workflows/deploy-backend.yml`）部署，見 [`docs/CICD_DESIGN.md`](docs/CICD_DESIGN.md)；`variables.tf` 嘅 legacy bootstrap pin `dest-ea9a7d6` 只係建立新環境時用，唔代表線上 revision。trip-report 仍然冇香港時間午夜截止，body 亦冇 `target_carpark_id`。
 - 導航 SDK 轉彎語音跟裝置語言，App 控制唔到。App 自己嘅口播先係粵語。SDK 粵語未驗。
 - release 而家用 debug 簽名（`android/app/build.gradle.kts` 嘅 release `signingConfig`）。
 - 底欄留白同推薦卡 `BOTTOM OVERFLOWED BY 9.0 PIXELS` 交 UI。
@@ -201,21 +201,29 @@ sources on these non-overlapping schedules in `Asia/Hong_Kong`:
 
 | Time window | Interval | Cron |
 |---|---|---|
-| 06:00-23:59 | Every five minutes | `*/5 6-23 * * *` |
-| 00:00-05:59 | Every fifteen minutes | `*/15 0-5 * * *` |
+| 07:00-23:45 | Every 15 minutes | `*/15 7-23 * * *` |
+| 00:00-06:00 | Every 60 minutes on the hour | `0 0-6 * * *` |
 
-The overnight trigger last runs at 05:45; the daytime trigger starts at 06:00.
+The overnight trigger runs at 00:00, 01:00, …, 06:00; the daytime trigger runs
+every 15 minutes from 07:00 to 23:45. Total: 75 executions per day (68 daytime
+and 7 overnight) in `Asia/Hong_Kong`. A separate scheduler
+(`hkparking-secret-backup`) runs daily at 02:00 for secret backups.
 These schedules control the ingestion job only; enabled API on-demand refresh can still
 fetch more frequently, including overnight.
 
 The job reuses the
 `server/` image, overriding its API startup command with
-`python -m app.ingest.td_carpark --archive-raw` and `METER_REFRESH_ENABLED=true`.
-It uses dedicated service accounts: the job can read/write the snapshot bucket, while
-the scheduler can only invoke this job. No API key or application secrets are needed.
+`python -m app.ingest.td_carpark --with-history --with-context` and
+`METER_REFRESH_ENABLED=true`. Raw feed archiving (`--archive-raw`) is disabled
+in the current job. It uses dedicated service accounts: the job can read/write
+the snapshot bucket, while the scheduler can only invoke this job. No API key or
+application secrets are needed.
 
-Each execution downloads these four complete feeds without conditional requests and preserves
-the original bytes in GCS (run IDs contain a UTC timestamp and a random suffix):
+Each execution downloads these four complete feeds without conditional requests
+and feeds them into the history and context snapshot processors. The current
+job does not pass `--archive-raw`, so it does not write raw feed copies; the
+table shows where archived copies would go if raw archiving were enabled (run
+IDs contain a UTC timestamp and a random suffix):
 
 | Feed | URL | GCS object |
 |---|---|---|
@@ -229,17 +237,24 @@ The same downloaded responses feed the existing snapshot processor, without down
 - Processed objects: `regions/HK_TD/snapshots/*.json` and `regions/HK_TD_METERS/snapshots/*.json`.
 - `manifest.json` points to the latest published objects; do not assume fixed snapshot filenames.
 - Existing immutable metadata caches remain under `static/td_info/` and `static/td_meter_spaces/`.
-- Unchanged dynamic feeds do not create new processed snapshots. Raw files are still archived.
-- Raw archiving happens before the shared refresh lease/backoff checks, so another writer can
-  cause snapshot publication to be skipped even after this execution archives its raw feeds.
+- Unchanged dynamic feeds do not create new processed snapshots.
+- If raw archiving is enabled in a future image, it happens before the shared refresh
+  lease/backoff checks, so another writer can cause snapshot publication to be skipped even
+  after this execution archives its raw feeds.
 - Download failures are included in structured logs and produce a nonzero job exit code.
   Other successfully downloaded feeds are retained and independent sources can still publish.
-  Failed storage writes fail the job. Raw data is saved before parsing, including malformed feeds.
+  Failed storage writes fail the job. When raw archiving is enabled, raw data is saved before
+  parsing, including malformed feeds.
 - Neither Scheduler nor the job retries failed executions automatically; the next scheduled run
   tries again. Scheduler success means execution was requested, not that ingestion succeeded:
   check Cloud Run Job execution status and logs.
 
-**Deployment (manual, not performed by adding these files):**
+**Historical bootstrap deployment (manual; the current job is already live):**
+
+For the shared project, ingestion is already enabled in `ci/terraform-ci.tfvars`
+(`ingestion_enabled = true` with a pinned `ingestion_image`); changes go through
+the official `apply.yml` flow described below. The steps here are only for
+standing up a separate project:
 
 1. Complete the existing-resource import first, keeping `ingestion_enabled = false`.
    Follow [the live-sync procedure](docs/TERRAFORM_LIVE_SYNC.md); do not apply a fresh-create
@@ -253,14 +268,15 @@ The same downloaded responses feed the existing snapshot processor, without down
    then `terraform apply`. The deployer needs permission to create those resources and
    act as the scheduler/job service accounts. The Cloud Scheduler API must be enabled.
 5. Test immediately with `gcloud run jobs execute parking-data-ingest --region=asia-east2 --wait`
-   (use your configured region), inspect execution logs, and list the bucket's `raw/` objects
-   and the two region pointers in `manifest.json`.
+   (use your configured region), inspect execution logs, and check the processed snapshots
+   and `manifest.json`.
 
-The schedules start after apply. Expect 240 executions and up to 960 raw objects per day.
-Raw archives under `raw/` are deleted after 90 days. The `history/` ladder is unchanged.
-Live snapshots, `regions/`, `static/`, and `manifest.json` are unaffected.
-Cloud Run, Scheduler, network and storage operations may incur charges. Agree on retention
-and monitor actual costs before leaving this enabled long term.
+The schedules start after apply. Expect 75 executions per day (68 daytime + 7 overnight).
+Raw archives under `raw/`, if any (for example from older runs with `--archive-raw`), are
+deleted after 7 days. The `history/` ladder is unchanged. Live snapshots, `regions/`,
+`static/`, and `manifest.json` are unaffected. Cloud Run, Scheduler, network and storage
+operations may incur charges. Agree on retention and monitor actual costs before leaving
+this enabled long term.
 
 ## Cloud deployment
 
@@ -312,18 +328,21 @@ choose **Run workflow**, branch `main`, set confirm to exactly `APPLY`, then
 The `terraform apply` commands later in this section are for standing up a
 project you control. They are not the official apply.
 
-The official image happy path is one pin-only pull request and one of those
-applies. Build and push the server image into the existing `hkparking`
-repository yourself. Open a pull request that changes only
-`backend_image_digest` (plus the comments this repository already allows).
-After it merges, run official apply once. That run creates the Cloud Run
-revision, waits until the revision is Ready, then moves 100% traffic and the
-`cand` tag onto that named revision. It does not switch allocation to
-`LATEST`. It then opens a recording pull request that writes
-`backend_traffic_revision`. Do not open a second traffic pull request for
-this happy path, and do not run a second official apply for the recording
-pull request. Merging to `main` still does not apply. CI still does not apply.
-Official workflows still do not build or push the `hkparking` image.
+Day-to-day backend releases go through the manual **Deploy Backend** workflow
+(`.github/workflows/deploy-backend.yml`, `workflow_dispatch` on `main`). With
+`action=deploy` it builds and pushes the `server/` image into the existing
+`hkparking` repository, deploys it as a candidate revision
+(`--no-traffic --tag=cand`), checks `/health`, then moves 100% traffic and the
+`cand` tag to the new revision and adds a `deploy/YYYYMMDD-HHMM-<sha7>` tag.
+`action=rollback` switches traffic back to a named previous revision. Because
+`cloud_run.tf` ignores image and traffic changes, these releases do not need a
+Terraform plan or apply. The legacy Terraform pin-only happy path described in
+`docs/CICD_DESIGN.md` is bootstrap-only and is not the routine release path.
+Merging to `main` does not apply.
+
+The legacy Terraform pins (`backend_image_digest` and `backend_traffic_revision`)
+remain git defaults for standing up a fresh stack. They are not live Cloud Run
+state and do not track what `Deploy Backend` is serving.
 
 ### 2. Configure Terraform and create the foundation
 
@@ -387,18 +406,15 @@ separate switch (`firestore_enable_daily_backups`, currently **false**) because
 they may incur additional charges; review the cost in `terraform plan` before
 enabling. See `docs/TERRAFORM_LIVE_SYNC.md`.
 
-The official Cloud Run image pin is the digest in `variables.tf`
-(`backend_image_digest`; Artifact Registry tag `dest-ea9a7d6`, digest
+The legacy bootstrap pin in `variables.tf` is `backend_image_digest`
+(Artifact Registry tag `dest-ea9a7d6`, digest
 `sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7`,
 built from official `main` commit `ea9a7d6ae61a7e86b09740e6e62b739f5279ba92`).
 The image is already in Artifact Registry `hkparking`
 (`asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server:dest-ea9a7d6`).
-Pushing an image does not change live Cloud Run. The digest in `variables.tf`
-is the git pin, not a fresh probe of which revision is serving. Follow the
-one-apply happy path above. Current wording is in
-[`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md) and
-[`docs/CICD_DESIGN.md`](docs/CICD_DESIGN.md).
-Leave `backend_image` unset to use the pin. `server/main.py` reports API
+It is only used when Terraform creates a fresh Cloud Run service; the live
+service ignores image changes and is released by the `Deploy Backend` workflow
+above. Leave `backend_image` unset to use the pin. `server/main.py` reports API
 version `2.11.0`; that string is not an image tag in this repo. Do not use
 `:2.9.1` or invent a `:2.11.0` tag.
 
@@ -406,8 +422,9 @@ version `2.11.0`; that string is not an image tag in this repo. Do not use
 asia-east2-docker.pkg.dev/YOUR_GCP_PROJECT_ID/hkparking/server@sha256:1b95650ea9dc54be528ad4c2beb51f4e479b249d66ef23b75917ed9c4a1bfae7
 ```
 
-To build a different image, run `gcloud builds submit server` and set
-`backend_image` to the digest Cloud Build prints (`.../server@sha256:...`).
+To bootstrap a fresh project with a different image, run
+`gcloud builds submit server` and set `backend_image` to the digest Cloud Build
+prints (`.../server@sha256:...`).
 
 ### 4. Deploy and get the Cloud Run URL
 
@@ -455,7 +472,7 @@ official POI data, Gemini perk reconciliation, or the 7-day/14-day chronic
 hotspot escalation flow. The one-hour crowd-report penalty and two-source
 ranking cap are implemented by the API. The `history/` lifecycle ladder is unchanged
 (Nearline after 30 days, Coldline after 90 days, Archive after 365 days, deletion
-after 730 days). Objects under `raw/` are deleted after 90 days. Live snapshots,
-`regions/`, `static/`, and `manifest.json` are unaffected. Review the plan and
-deletion impact before applying it. This does not create history
-workers, a scheduler, or BigQuery resources.
+after 730 days). Objects under `raw/` are deleted after 7 days; the current job
+does not pass `--archive-raw`, so it does not write new raw archives. Live snapshots,
+`regions/`, `static/`, and `manifest.json` are unaffected. This does not create
+history workers, a scheduler, or BigQuery resources.

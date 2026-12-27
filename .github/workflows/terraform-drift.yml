@@ -1,0 +1,114 @@
+# Scheduled read-only Terraform drift detection for FYP-A05.
+#
+# This workflow only runs a read-only plan with the plan WIF identity using the
+# same non-secret inputs as CI (ci/terraform-ci.tfvars). It never runs
+# terraform apply and does not use the gcp-apply Environment. The official
+# apply path remains .github/workflows/apply.yml.
+#
+# weekly schedule runs Mondays 01:00 UTC (09:00 Asia/Hong_Kong).
+
+name: Terraform Drift
+
+"on":
+  schedule:
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: terraform-drift
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  drift:
+    name: drift
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+
+      - name: Require plan WIF configuration (fail closed)
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          PLAN_SA: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${WIF_PROVIDER}" || -z "${PLAN_SA}" ]]; then
+            echo "::error::GitHub Actions variables GCP_WORKLOAD_IDENTITY_PROVIDER and/or GCP_PLAN_SERVICE_ACCOUNT are not set. The read-only drift plan cannot run, so this check fails closed."
+            exit 1
+          fi
+          echo "Plan WIF repository variables are present; continuing with a read-only drift plan."
+
+      - name: Authenticate to Google Cloud (plan WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_PLAN_SERVICE_ACCOUNT }}
+
+      - name: terraform plan (read-only drift check, never apply)
+        id: plan
+        run: |
+          set -euo pipefail
+          terraform init -input=false -no-color
+          set +e
+          terraform plan -input=false -lock=false -no-color \
+            -var-file=ci/terraform-ci.tfvars \
+            -out=tfplan \
+            -detailed-exitcode \
+            | tee tfplan.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${code}" -eq 1 ]]; then
+            echo "::error::terraform plan failed to run (exit 1). The drift check fails closed."
+            exit 1
+          fi
+
+          if [[ "${code}" -eq 2 ]]; then
+            terraform show -no-color tfplan > tfplan.txt
+            {
+              echo "## Terraform drift detected"
+              echo
+              echo "The read-only plan against \`main\` (${GITHUB_SHA}) found changes that are not applied."
+              echo "Do not apply from this workflow. Review the plan artifact, then follow the official apply flow (or update \`ci/terraform-ci.tfvars\` if the live change was intentional)."
+              echo
+              echo '```text'
+              cat tfplan.txt
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::warning::Terraform drift detected: plan exited with code 2. See the job summary and artifact."
+            exit 1
+          fi
+
+          echo "No Terraform drift detected (plan exit 0)."
+          echo "No Terraform drift detected (\`main\` ${GITHUB_SHA})." >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload drift plan
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v6
+        with:
+          name: terraform-drift-plan
+          path: |
+            tfplan.txt
+            tfplan
+          if-no-files-found: ignore
+          retention-days: 14
