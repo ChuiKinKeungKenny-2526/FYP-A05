@@ -24,7 +24,8 @@ resource "google_firestore_backup_schedule" "daily" {
 }
 
 # TTL policies on expire_at. Live policies are ACTIVE on active_sessions, virtual_locks and reports
-# (verified 2026-11-11). Default on, and imports.tf imports them so plan must not create them.
+# (verified 2026-11-11). Default on; these are the three live policies in Terraform state
+# (imported during the live takeover, docs/TERRAFORM_LIVE_SYNC.md), so plan must not create them.
 locals {
   firestore_ttl_collections = var.firestore_enable_ttl ? {
     active_sessions = "active_sessions"
@@ -44,8 +45,8 @@ resource "google_firestore_field" "ttl" {
 }
 
 # Composite index used by the destination-release lock queries.
-# Already exists live (READY, created from firestore.indexes.json). It MUST be imported, never created:
-# see imports.tf and docs/TERRAFORM_LIVE_SYNC.md.
+# Already exists live (READY, created from firestore.indexes.json). It was imported during the live
+# takeover and now lives in Terraform state; never let plan create it (see docs/TERRAFORM_LIVE_SYNC.md).
 resource "google_firestore_index" "virtual_locks_carpark_created" {
   project     = var.project_id
   database    = google_firestore_database.database.name

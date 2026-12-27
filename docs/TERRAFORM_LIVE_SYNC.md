@@ -13,6 +13,8 @@ for the four raw feeds, processed outputs, costs and verification steps.
 疊上 PR #5 的後端 code（`15aab20`），再補上「雲端已經存在、但 Terraform 未有寫」的設定。
 原本的 `Terraform` 分支冇改動。**呢個分支冇可能喺呢部機證明 plan 結果**；目標係全新 state 之下，第一次 `terraform plan` 只顯示 import（0 add／0 change／0 destroy），見第 5 節。
 
+> **狀態（2026-12-27）：** 第 5 節嘅全新 state 接管已經完成。State 而家喺 `gs://total-velocity-507606-q2-tfstate`（prefix `hkparking`），官方 `apply.yml` 已多次成功 apply。一次性嘅 `imports.tf` 已喺 follow-up 刪除，資源留喺 state。第 5 節以下保留作歷史紀錄；日常改動跟 [`CICD_DESIGN.md`](CICD_DESIGN.md) 嘅 pull request → 官方 apply 流程。
+
 ## 1. 呢個分支加咗啲乜
 
 | 檔案 | 內容 |
@@ -22,9 +24,9 @@ for the four raw feeds, processed outputs, costs and verification steps.
 | `variables.tf` / `locals.tf` | `backend_image` 變成可選（預設 `null`）；預設用 `backend_image_digest`（現況 digest）拼出 `…/hkparking/server@sha256:…`；其餘 live 值做成有預設嘅變數 |
 | `firestore.tf` / `variables.tf` | Firestore 保護設定最初跟 2026-11-11 現況（PITR 關、刪除保護關、每日備份關；`concurrency_mode = PESSIMISTIC`、`app_engine_integration_mode = DISABLED`）；2026-12-27 起 PITR 同刪除保護預設改為 `true`，見 3d。備份排程用 `count` 控制 |
 | `cloud_run.tf` | 另加 `google_storage_bucket_iam_member.snapshot_runtime_writer_live`（`roles/storage.objectUser`，雲端已存在，on-demand refresh 需要） |
-| `firestore.tf` + `imports.tf` | 新增 `google_firestore_index.virtual_locks_carpark_created`，用 `import` block 接入現有 index，**唔會 create** |
+| `firestore.tf` | 新增 `google_firestore_index.virtual_locks_carpark_created`；接管時用 `import` block 接入現有 index，**唔會 create**（`imports.tf` 已刪除，資源留喺 state） |
 | `provider.tf` | `required_version` 改為 `>= 1.7.0`（import 用變數同 `for_each`）；新增 `backend "gcs"`（新 bucket `total-velocity-507606-q2-tfstate`，prefix `hkparking`） |
-| `imports.tf` | 每個雲端已存在嘅資源一個 `import` block（共 31 個，包括 3 個已驗證嘅 TTL），全新 state 接管用 |
+| `imports.tf`（已刪除） | 每個雲端已存在嘅資源一個 `import` block（共 31 個，包括 3 個已驗證嘅 TTL），全新 state 接管用；接管完成後已按 5a 第 6 步移除 |
 | `apis.tf` / `variables.tf` | API 清單改為變數 `project_services`（只可列已啟用嘅 API）；`disable_on_destroy = false` |
 | `firestore.tf` | TTL 政策改為 `google_firestore_field.ttl`（`for_each`），預設**開**並 import（`firestore_enable_ttl = true`；雲端三個政策已 ACTIVE） |
 | `cloud_run.tf`（traffic） | 加 `traffic` block，同現況一模一樣：100% 釘住 `backend-ai-service-00008-vef`，加 tag `cand`；env 次序同現況一致；`ignore_changes` 加 template labels／annotations／execution_environment |
@@ -47,7 +49,7 @@ Cloud Run 服務 `backend-ai-service`（`asia-east2`）：
 ## 3. 已驗證（2026-11-11 約 22:54 香港時間，由專案負責人喺 Cloud Shell 跑唯讀指令取得）
 
 - Firestore index `CICAgOjXh4EK`：collection group `virtual_locks`、COLLECTION scope、READY、欄位 `carpark_id`、`created_at`（再加隱含 `__name__`）。
-  Terraform 內嘅欄位次序同方向（`carpark_id` ASC、`created_at` ASC）同呢個一致，`imports.tf` 保持 import，唔 create。
+  Terraform 內嘅欄位次序同方向（`carpark_id` ASC、`created_at` ASC）同呢個一致，接管時已 import 入 state，唔 create。
 - Firestore `(default)` database：STANDARD edition、`FIRESTORE_NATIVE`、`asia-east2`、`concurrencyMode = PESSIMISTIC`、
   `appEngineIntegrationMode = DISABLED`、`deleteProtectionState = DELETE_PROTECTION_DISABLED`、
   `pointInTimeRecoveryEnablement = POINT_IN_TIME_RECOVERY_DISABLED`、`versionRetentionPeriod = 3600s`。
@@ -122,7 +124,7 @@ Cloud Run 服務 `backend-ai-service`（`asia-east2`）：
 
 **Cloud Run traffic 嘅選擇：** 照抄當時現況——兩個 `traffic` block，100% 同 tag `cand` 釘住同一個具名 revision（當時紀錄係 `backend-ai-service-00008-vef`）。原因：用 `LATEST` 會令 plan 顯示 traffic 改變；而且釘住嘅話，即使 template 有細微差異，apply 都只會多一個未接收流量嘅新 revision，唔會搶走流量。而家嘅官方快樂路徑唔係改 `LATEST`，亦唔使先改 `backend_traffic_revision` 再開第二張 pull request。人手 build 並 push 去已經存在嘅 `hkparking`，pull request 只改 digest，一次官方 apply 會等新 revision Ready，再把 100% 同 `cand` 指去嗰個 revision。見 [`CICD_DESIGN.md`](CICD_DESIGN.md)。上面嘅 revision 名係當時 import 紀錄，唔係重新探測 live。
 
-## 5. 全新 state 接管流程
+## 5. 全新 state 接管流程（已完成，只作歷史紀錄）
 
 重點：**呢個流程嘅 apply 只係寫入 state。**前提係 plan 顯示 `0 to add, 0 to change, 0 to destroy`；一有 add／change／destroy 就停，唔好 apply。
 
@@ -132,7 +134,7 @@ Cloud Run 服務 `backend-ai-service`（`asia-east2`）：
 3. 5c：clone 呢個分支（push 之後）、寫 `terraform.tfvars`、`terraform init`、`terraform plan`。
 4. 讀 plan（5d）。目標：`Plan: 31 to import, 0 to add, 0 to change, 0 to destroy.`
 5. 達標先可以 `terraform apply`（只會寫 state，唔會改雲端）。
-6. Apply 成功之後，開 follow-up PR 刪除 `imports.tf`（資源已留喺 state）。
+6. Apply 成功之後，開 follow-up PR 刪除 `imports.tf`（資源已留喺 state）。（已完成）
 7. 之後先用 `terraform plan` 做正常變更；開 PITR／刪除保護／備份、TTL、Scheduler 等都係獨立嘅團隊決定。
 
 ### 5b. 確認指令（只讀）
@@ -195,9 +197,9 @@ gcloud storage buckets create "gs://$TFSTATE_BUCKET" \
   --uniform-bucket-level-access --public-access-prevention
 gcloud storage buckets update "gs://$TFSTATE_BUCKET" --versioning
 
-# ===== clone（分支 push 之後）、tfvars、init、plan =====
+# ===== clone、tfvars、init、plan =====
 terraform version     # 要 >= 1.7.0
-git clone --branch '新確認版Terraform' https://github.com/YeeHimChow-2526/FYP-A05.git tf-confirmed
+git clone https://github.com/ChuiKinKeungKenny-2526/FYP-A05.git tf-confirmed
 cd tf-confirmed
 
 cat > terraform.tfvars <<'EOF'
