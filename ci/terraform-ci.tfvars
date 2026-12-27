@@ -10,8 +10,7 @@ state_snapshot_bucket_name = "total-velocity-507606-q2-state-snapshots"
 ingestion_enabled          = true
 ingestion_image            = "asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/server@sha256:5f9cf54c86eab32e3c7299ad9ec991d2b1c074c57a2cf6b49d89a5f481c5ed96"
 backend_secret_reload_ts   = "1795798559"
-# Git pin for official Cloud Run traffic. Overrides variables.tf when set.
-# Tag stays cand. A pin-only official apply cuts live traffic first; the
-# recording pull request updates this assignment afterwards. This line is not
-# a fresh probe of which revision is serving.
+# Legacy bootstrap pin for Terraform-managed traffic; ignored on the live
+# service (cloud_run.tf ignore_changes). Routine releases and rollbacks go
+# through .github/workflows/deploy-backend.yml. This line is not live state.
 backend_traffic_revision = "backend-ai-service-00009-tfb"
