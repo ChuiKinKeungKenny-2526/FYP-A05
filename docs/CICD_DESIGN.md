@@ -53,6 +53,8 @@ backend_secret_reload_ts  = "1795798559"
 
 有人**故意**改咗現況（例如換咗擷取映像、或者改咗 Cloud Run 範本上嘅 `SECRET_RELOAD_TS`），要同一張 pull request 或者隨即更新 `ci/terraform-ci.tfvars`，並喺說明寫明日期同原因。呢份檔唔係可以盲目前 apply 嘅許可；每次正式 apply 前都要再跑一次計劃確認。
 
+> **2026-12-27 更新：** 日常 serving 映像同流量由第 4 節嘅 `.github/workflows/deploy-backend.yml` 擁有。下面嘅 pin-only 同 traffic-revision-only 路徑只係 bootstrap／舊路徑；knob-only 仍然有效。`backend_image_digest` 同 `backend_traffic_revision` 唔代表線上狀態。
+
 後端服務映像用 `variables.tf` 嘅 `backend_image_digest` 釘住 Artifact Registry `hkparking` 入面嘅 `server` 映像，形式係 `asia-east2-docker.pkg.dev/<project>/hkparking/server@sha256:<64位小寫十六進制>`。官方 pull request 仍然有三條，而且要分開。快樂路徑係第一條：人手 build 並 push 一張映像入已經存在嘅 `hkparking`（官方 GitHub workflow 唔會 build，亦唔會 push 呢張映像），pull request 只改 digest，合併之後人手跑**一次**官方 apply。嗰一次 apply 先建立新 revision（git 入面嘅 `backend_traffic_revision` 未改，所以流量仲指住舊 revision），等到個新 revision Ready，然後喺同一輪做第二個帶鎖 plan/apply，只把兩個 traffic block 嘅 revision 名改去嗰個已經 Ready 嘅名。成功之後先自動開記錄 pull request，把新名寫入 `variables.tf`；如果 `ci/terraform-ci.tfvars` 而家有覆蓋，同一值寫入嗰一行。記錄 pull request 唔使第二次 apply。第二條仍然保留，用嚟明確回滾或者處理未切到流量嘅舊 revision：pull request 只改 `backend_traffic_revision`，再經一次官方 apply，而且唔會觸發上面嘅自動切流量。第三條：只用另一張 pull request 改官方 Cloud Run 旋鈕，即 `backend_secret_reload_ts`（環境變數 `SECRET_RELOAD_TS` 嘅值）、`backend_snapshot_on_demand_refresh_enabled`、`backend_capacity_bootstrap_enabled`、`backend_max_concurrency` 入面一項或者多項；呢條亦唔會觸發自動切流量。呢三條唔可以同一張 pull request，亦唔可以同一份計劃。自動切流量只發生喺 pin-only 官方 apply 入面、而且係 Ready 之後，唔係喺 pull request 嘅計劃入面。合併檢查 `ci/check-terraform-plan.py` 容許 `google_cloud_run_v2_service.backend` 嘅就地 update，但只限下面三種之一。
 
 只改映像 digest（pin-only）要全部成立：
@@ -124,6 +126,7 @@ CI **唔會**執行 `terraform apply`。
 - **後端日常部署通道（`.github/workflows/deploy-backend.yml`，2026-12-15 起）**：隊友部署 `server/` 改用呢條日常通道，以 `workflow_dispatch` 喺 `main` 觸發（刻意唔設 `environment:`，以配合 GitHub `use_immutable_subject=true` 嘅 OIDC subject 綁定），並使用窄權限 WIF 帳戶 `fyp-backend-deploy`。`action=deploy` 會先以 `--no-traffic --tag=cand` 部署候選修訂並驗證 `/health`，通過後再將 100% 流量同 `cand` 切去新修訂並打上 `deploy/YYYYMMDD-HHMM-<sha7>` 標籤；亦支援 `action=rollback` 30 秒切回指定舊修訂。
 - **後端服務與 Terraform 解耦**：`cloud_run.tf` 已對後端服務（`google_cloud_run_v2_service.backend`）嘅 `template[0].containers[0].image` 同 `traffic` 加上 `ignore_changes`，與 `Deploy Backend` 解耦，Terraform `Apply` 唔會再覆蓋線上後端映像或流量。
 - **計劃比較過濾與 Apply IAM 白名單更新**：`ci/compare-terraform-plans.py` 已喺 `NOISY_KEYS` 過濾 Cloud Run Job／Service 同 BigQuery 運行時只讀欄位（包括 `execution_count`、`latest_created_execution`、`latest_created_revision`、`latest_ready_revision`、`traffic_statuses`、`num_rows`、`num_bytes`、`num_long_term_bytes`），避免高頻排程觸發 plan drift 誤判；另外，`fyp-terraform-apply` 嘅條件式 `roles/resourcemanager.projectIamAdmin` 白名單已擴展至包含 `roles/bigquery.jobUser`。
+- **發佈擁有權（2026-12-27 釐清）**：日常後端映像同流量由 `deploy-backend.yml` 單一擁有；`backend_image_digest` 同 `backend_traffic_revision` 只係 bootstrap pin，唔係線上狀態。`cloud_run.tf` 對映像同 `traffic` 嘅 `ignore_changes` 已經生效，所以一般 `Deploy Backend` 發佈唔需要亦唔會觸發 Terraform apply；要改其他 Cloud Run 旋鈕或 Terraform 管理嘅資源，仍然行官方 apply。
 
 ## 5. AI 審查（第一版稍後加，規則先定）
 
