@@ -1,0 +1,85 @@
+name: Update Utility Datasets
+
+"on":
+  schedule:
+    # Monthly on the 1st at 20:00 UTC (04:00 HKT)
+    - cron: "0 20 1 * *"
+  workflow_dispatch:
+
+concurrency:
+  group: update-utility-datasets
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    name: update-utility-datasets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Build HK public utility datasets (strict)
+        run: |
+          set -euo pipefail
+          python3 tools/datasets/build_utility_datasets.py --output-dir assets/utility --strict | tee "${RUNNER_TEMP}/dataset-summary.txt"
+
+      - name: Commit and open PR if datasets changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain assets/utility)" ]]; then
+            echo "No changes in assets/utility; skipping commit and PR."
+            exit 0
+          fi
+
+          branch="chore/update-utility-datasets"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "${branch}"
+          git add assets/utility
+          git commit -m "chore(datasets): monthly update HK public utility datasets"
+          git push --force origin "${branch}"
+
+          updated_at="$(python3 -c "import json; print(json.load(open('assets/utility/manifest.json', encoding='utf-8'))['updated_at_utc'])")"
+          body_file="${RUNNER_TEMP}/utility-pr-body.md"
+          {
+            echo "## 改動摘要"
+            echo "- 自動更新 \`assets/utility/\` 香港 P0–P2 公共設施靜態資料集（\`updated_at_utc: ${updated_at}\`）。"
+            echo
+            echo '```text'
+            cat "${RUNNER_TEMP}/dataset-summary.txt"
+            echo '```'
+            echo
+            echo "## 邊界自檢"
+            echo "- [x] 僅更新 \`assets/utility/\`，無修改程式碼、Terraform 或核心 workflows"
+            echo "- [x] 以 \`--strict\` 模式完成全部資料集校驗與離線配對"
+            echo
+            echo "## 來源"
+            echo "- 由 \`.github/workflows/update-utility-datasets.yml\` 自動產生（${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}）"
+          } > "${body_file}"
+
+          existing_pr="$(gh pr list --base main --head "${branch}" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "${existing_pr}" ]]; then
+            gh pr edit "${existing_pr}" --body-file "${body_file}"
+            echo "Updated existing PR #${existing_pr}."
+          else
+            gh pr create \
+              --base main \
+              --head "${branch}" \
+              --title "chore(datasets): update HK public utility static datasets" \
+              --body-file "${body_file}"
+          fi
