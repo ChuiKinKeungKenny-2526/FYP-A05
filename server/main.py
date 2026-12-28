@@ -22,6 +22,9 @@ from app.models import (
 from app.poi import PoiCatalog, PoiCatalogUnavailable
 from app.recommend import RecommendationService
 from app.snapshots import GcsSnapshotSource, SnapshotSource, SnapshotUnavailable
+from app.utility_lookup import UtilityLookupService
+from app.voice_intent_schema import VoiceIntentRequest, VoiceIntentResponse
+from app.voice_intent_service import VoiceIntentService, VoiceIntentValidationError
 
 
 def create_app(
@@ -30,6 +33,8 @@ def create_app(
     repository: Any | None = None,
     snapshots: SnapshotSource | None = None,
     poi_catalog: PoiCatalog | None = None,
+    utility_lookup: UtilityLookupService | None = None,
+    voice_intent_service: VoiceIntentService | None = None,
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
     catalog = (
@@ -57,6 +62,15 @@ def create_app(
             catalog,
             snapshot_source,
             firestore_repository,
+        )
+        lookup_service = (
+            utility_lookup if utility_lookup is not None else UtilityLookupService(config)
+        )
+        app.state.utility_lookup = lookup_service
+        app.state.voice_intent = (
+            voice_intent_service
+            if voice_intent_service is not None
+            else VoiceIntentService(config, lookup_service)
         )
         yield
         close = getattr(firestore_repository, "close", None)
@@ -240,6 +254,13 @@ def create_app(
             )
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @app.post("/v1/voice/intent", response_model=VoiceIntentResponse)
+    async def voice_intent(body: VoiceIntentRequest, request: Request):
+        try:
+            return await request.app.state.voice_intent.handle(body)
+        except VoiceIntentValidationError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
 
     return app
 

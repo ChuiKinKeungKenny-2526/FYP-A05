@@ -69,6 +69,17 @@ class Settings(BaseSettings):
     firestore_txn_max_attempts: int = Field(default=10, gt=0, le=30)
     firestore_txn_outer_rounds: int = Field(default=3, gt=0, le=10)
     capacity_max_leases: int = Field(default=3000, gt=0, le=5000)
+    # Step 2: Unified Cantonese voice intent router + static utility lookup.
+    utility_assets_dir: str = "assets/utility"
+    voice_cloud_enabled: bool = False
+    gemini_api_key: str = ""
+    gemini_api_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_decision_model: str = "gemini-decision-2"
+    gemini_flash_lite_model: str = "gemini-3.1-flash-lite"
+    voice_cloud_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    ha_ae_wait_time_url: str = "https://www.ha.org.hk/opendata/aed/aedwtdata2-tc.json"
+    ha_ae_cache_ttl_seconds: int = Field(default=300, gt=0)
+    ha_ae_fetch_timeout_seconds: float = Field(default=4.0, gt=0, le=15)
 
     @model_validator(mode="after")
     def retention_covers_windows(self) -> "Settings":
