@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       app: ${{ steps.filter.outputs.app }}
+      android: ${{ steps.filter.outputs.android }}
       server: ${{ steps.filter.outputs.server }}
       terraform: ${{ steps.filter.outputs.terraform }}
       memory: ${{ steps.filter.outputs.memory }}
@@ -66,6 +67,7 @@ jobs:
           fi
           mapfile -t files < <(git -c core.quotepath=false diff --name-only --diff-filter=ACMRTUXB "${BASE_SHA}" "${HEAD_SHA}")
           app=false
+          android=false
           server=false
           terraform=false
           memory=false
@@ -76,6 +78,11 @@ jobs:
             case "$f" in
               lib/*|test/*|android/*|pubspec.yaml|pubspec.lock|analysis_options.yaml|assets/*|tools/*)
                 app=true
+                ;;
+            esac
+            case "$f" in
+              android/*)
+                android=true
                 ;;
             esac
             case "$f" in
@@ -114,6 +121,7 @@ jobs:
             case "$f" in
               .github/workflows/*)
                 app=true
+                android=true
                 server=true
                 terraform=true
                 memory=true
@@ -123,11 +131,12 @@ jobs:
           done
           # Changing the workflow itself re-runs every check it owns.
           echo "app=${app}" >> "$GITHUB_OUTPUT"
+          echo "android=${android}" >> "$GITHUB_OUTPUT"
           echo "server=${server}" >> "$GITHUB_OUTPUT"
           echo "terraform=${terraform}" >> "$GITHUB_OUTPUT"
           echo "memory=${memory}" >> "$GITHUB_OUTPUT"
           echo "discuss_bot=${discuss_bot}" >> "$GITHUB_OUTPUT"
-          echo "Path filter: app=${app} server=${server} terraform=${terraform} memory=${memory} discuss_bot=${discuss_bot}"
+          echo "Path filter: app=${app} android=${android} server=${server} terraform=${terraform} memory=${memory} discuss_bot=${discuss_bot}"
 
   flutter:
     name: flutter
@@ -174,6 +183,21 @@ jobs:
 
       - name: flutter test
         run: flutter test
+
+      - name: Set up Java 17
+        if: needs.changes.outputs.android == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Android Kotlin unit tests
+        if: needs.changes.outputs.android == 'true'
+        run: |
+          set -euo pipefail
+          chmod +x gradlew android/gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon
 
   server:
     name: server
