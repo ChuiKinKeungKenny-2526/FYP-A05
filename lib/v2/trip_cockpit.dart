@@ -39,7 +39,6 @@ class _TripCockpitState extends State<TripCockpit> {
   /// 底部 ETA overlay bar 佔用嘅安全帶（右側圓掣同停車場牌堆都泊喺佢上面）。
   static const double footerBand = 76;
 
-  bool _muted = false;
   bool _detailsOpen = false;
   final GlobalKey _deckKey = GlobalKey();
   double? _reportedBottom;
@@ -113,12 +112,6 @@ class _TripCockpitState extends State<TripCockpit> {
     _cancelPendingFixTimer();
     unawaited(widget.navEngine.setMapPadding(EdgeInsets.zero));
     super.dispose();
-  }
-
-  Future<void> _toggleMute() async {
-    final next = !_muted;
-    setState(() => _muted = next);
-    await widget.navEngine.setTurnByTurnAudioEnabled(!next);
   }
 
   void _openDetails() {
@@ -242,10 +235,10 @@ class _TripCockpitState extends State<TripCockpit> {
                 children: [
                   RailButton(
                     buttonKey: const Key('chrome_mute'),
-                    tooltip: _muted ? '轉彎聲' : '靜音',
-                    caption: _muted ? '開聲' : '靜音',
-                    icon: _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                    onTap: () => unawaited(_toggleMute()),
+                    tooltip: data.navMuted ? '轉彎聲' : '靜音',
+                    caption: data.navMuted ? '開聲' : '靜音',
+                    icon: data.navMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                    onTap: () => unawaited(widget.controller.toggleNavMute()),
                   ),
                   const SizedBox(height: 8),
                   RailButton(
@@ -295,6 +288,7 @@ class _TripCockpitState extends State<TripCockpit> {
                     demoScenario: TripRuntime.instance.effectiveDemoScenario,
                     primaryCardCount: data.primaryCardCount,
                     allTightBackupOnly: data.allTightBackupOnly,
+                    activeIndex: data.activeCardIndex,
                     onConfirm: (index) => unawaited(widget.controller.confirmCandidate(index)),
                     onAcceptPending: () => unawaited(widget.controller.acceptPendingSwitch()),
                     onRejectPending: widget.controller.rejectPendingSwitch,

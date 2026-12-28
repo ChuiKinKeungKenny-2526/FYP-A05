@@ -52,6 +52,9 @@ class TripSnapshot {
     this.needsExpansionPrompt = false,
     this.recommendedExpandedRadiusMeters,
     this.searchExpanded = false,
+    this.activeCardIndex = 0,
+    this.navMuted = false,
+    this.copilotMuted = false,
   });
 
   final TripState state;
@@ -112,6 +115,15 @@ class TripSnapshot {
 
   /// 本目的地是否已擴大過搜尋範圍。
   final bool searchExpanded;
+
+  /// 目前語音／牌堆指向嘅推薦卡索引。
+  final int activeCardIndex;
+
+  /// 導航轉彎語音靜音狀態（單一真相 SoT）。
+  final bool navMuted;
+
+  /// 副駕主動對話靜音狀態（單一真相 SoT；唔阻斷司機主動喚醒／落指令）。
+  final bool copilotMuted;
 }
 
 /// 改目的地時舊車位鎖嘅釋放狀態（合約 v2 `DESTINATION_CHANGED`）。
@@ -221,8 +233,15 @@ class TripController {
   bool _allTightBackupOnly = false;
   bool _needsExpansionPrompt = false;
   double? _recommendedExpandedRadiusMeters;
+  int _activeCardIndex = 0;
+  bool _navMuted = false;
+  bool _copilotMuted = false;
+  int voiceRetryCount = 0;
   bool get searchExpanded => _searchExpanded;
   double? get expandedSearchRadiusMeters => _expandedSearchRadiusMeters;
+  int get activeCardIndex => _activeCardIndex;
+  bool get navMuted => _navMuted;
+  bool get copilotMuted => _copilotMuted;
   String? shareDroppedReason;
   LocFix? _lastFix;
   Future<void>? _jitRecommend;
@@ -255,6 +274,9 @@ class TripController {
         needsExpansionPrompt: _needsExpansionPrompt,
         recommendedExpandedRadiusMeters: _recommendedExpandedRadiusMeters,
         searchExpanded: _searchExpanded,
+        activeCardIndex: _activeCardIndex,
+        navMuted: _navMuted,
+        copilotMuted: _copilotMuted,
       );
   HeldLock? heldLock;
   PendingLockRelease? pendingLockRelease;
@@ -360,6 +382,7 @@ class TripController {
     vacancyFresh = false;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
+    _activeCardIndex = 0;
     _resetScoringState();
     tsm.onDestinationChanged();
     if (wasGuiding) developer.log('destination changed during gate guidance', name: 'TripController');
@@ -468,11 +491,33 @@ class TripController {
     return padded.length > 128 ? padded.substring(0, 128) : padded;
   }
 
+  /// 導航轉彎語音靜音控制（單一真相 SoT；畫面喇叭掣同語音指令共用）。
+  Future<void> setNavMuted(bool muted) async {
+    _navMuted = muted;
+    _emit();
+    await navEngine.setTurnByTurnAudioEnabled(!muted);
+  }
+
+  Future<void> toggleNavMute() => setNavMuted(!_navMuted);
+
+  /// 副駕主動對話靜音控制（只靜音主動播報，唔阻斷司機主動喚醒／落指令）。
+  void setCopilotMuted(bool muted) {
+    _copilotMuted = muted;
+    if (muted) {
+      _pendingListen = null;
+      platform.interruptSpeech();
+    }
+    _emit();
+  }
+
+  void toggleCopilotMute() => setCopilotMuted(!_copilotMuted);
+
   /// 原生 STT 文字（已由現有 CommandCodes 解析）派發。只喺全語音（有 STT、開咗語音輸入）＋行程中生效。
   String onVoiceUtterance({
     required String code,
     String text = '',
     String? destinationName,
+    String? preferenceOverride,
     bool confirmed = false,
     bool lowConfidence = false,
     bool blockedAsSelfHearing = false,
@@ -483,42 +528,158 @@ class TripController {
     switch (code) {
       case 'SHOW_DETAILS':
         if (cards.isEmpty) return 'NO_CARDS';
+        voiceRetryCount = 0;
         showCardDetails();
         return 'SHOW_DETAILS';
       case 'FIND_PARKING':
+        voiceRetryCount = 0;
         unawaited(requestRecommendation());
         return 'FIND_PARKING';
       case 'SET_DESTINATION':
         final name = destinationName?.trim() ?? '';
         if (name.isEmpty) return 'IGNORED_NO_DESTINATION';
+        voiceRetryCount = 0;
         unawaited(submitDestinationText(name));
         return 'SET_DESTINATION';
       case 'CONFIRM_TARGET':
         if (!confirmed) return 'IGNORED_UNCONFIRMED';
         if (pendingSwitchCarparkId != null) {
+          voiceRetryCount = 0;
           unawaited(acceptPendingSwitch());
           return 'CONFIRM_TARGET';
         }
         if (cards.isEmpty) return 'IGNORED_UNCONFIRMED';
-        // 只確認實際首選（第一張 viable）；佢唔可以預留就拒絕，唔會跳去鎖另一張冇講過嘅卡。
-        unawaited(confirmCandidate(leadIndex ?? 0));
+        voiceRetryCount = 0;
+        unawaited(confirmCandidate(_currentCardIndex));
         return 'CONFIRM_TARGET';
       case 'CANCEL':
+        voiceRetryCount = 0;
+        _pendingListen = null;
         platform.interruptSpeech();
+        platform.stopListening();
         if (pendingSwitchCarparkId != null) {
           rejectPendingSwitch();
-          return 'CANCEL';
         }
-        if (cardsOpen) {
-          cardsOpen = false;
-          _emit();
-        }
+        _needsExpansionPrompt = false;
+        _recommendedExpandedRadiusMeters = null;
+        cardsOpen = false;
+        _emit();
         return 'CANCEL';
       case 'NEXT_OPTION':
-        return 'UNSUPPORTED';
+        voiceRetryCount = 0;
+        _selectNextOption();
+        return 'NEXT_OPTION';
+      case 'ON_SITE':
+        voiceRetryCount = 0;
+        _triggerOnSiteFromVoice();
+        return 'ON_SITE';
+      case 'METER_PREFERENCE_OVERRIDE':
+        voiceRetryCount = 0;
+        preferenceCode = _resolvePreferenceOverride(preferenceOverride).code;
+        unawaited(requestRecommendation());
+        _emit();
+        return 'METER_PREFERENCE_OVERRIDE';
+      case 'MUTE_NAV':
+        voiceRetryCount = 0;
+        unawaited(setNavMuted(true));
+        return 'MUTE_NAV';
+      case 'UNMUTE_NAV':
+        voiceRetryCount = 0;
+        unawaited(setNavMuted(false));
+        return 'UNMUTE_NAV';
+      case 'MUTE_COPILOT':
+        voiceRetryCount = 0;
+        setCopilotMuted(true);
+        return 'MUTE_COPILOT';
+      case 'UNMUTE_COPILOT':
+        voiceRetryCount = 0;
+        setCopilotMuted(false);
+        return 'UNMUTE_COPILOT';
+      case 'UNKNOWN':
       default:
+        _handleVoiceMisunderstood();
         return 'UNKNOWN';
     }
+  }
+
+  DriverPreference _resolvePreferenceOverride(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isNotEmpty && trimmed != 'NONE') {
+      try {
+        return DriverPreference.fromWire(trimmed);
+      } on ArgumentError {
+        return DriverPreference.metersFocus;
+      }
+    }
+    return DriverPreference.metersFocus;
+  }
+
+  int get _currentCardIndex {
+    if (cards.isEmpty) return 0;
+    if (_activeCardIndex >= 0 && _activeCardIndex < cards.length && cards[_activeCardIndex].isViable) {
+      return _activeCardIndex;
+    }
+    return leadIndex ?? 0;
+  }
+
+  void _selectNextOption() {
+    if (cards.isEmpty || leadIndex == null) {
+      _speak(ZhHkTemplates.NO_MORE_OPTIONS, driverAsked: true);
+      _emit();
+      return;
+    }
+    final start = _currentCardIndex;
+    int? nextIdx;
+    for (var i = start + 1; i < cards.length; i++) {
+      final candidate = cards[i];
+      if (candidate.isViable && !fullCarparkIds.contains(candidate.carparkId)) {
+        nextIdx = i;
+        break;
+      }
+    }
+    if (nextIdx == null) {
+      _speak(ZhHkTemplates.NO_MORE_OPTIONS, driverAsked: true);
+      _emit();
+      return;
+    }
+    _activeCardIndex = nextIdx;
+    final card = cards[nextIdx];
+    final cue = card.spokenCue.trim().isNotEmpty ? card.spokenCue : ZhHkTemplates.cardDetails(card);
+    _speak(cue, driverAsked: true, listenAfter: _voiceUsable);
+    _emit();
+  }
+
+  void _triggerOnSiteFromVoice() {
+    final fix = _lastFix;
+    if (fix != null && fix.accuracyM <= NativeConfig.ON_SITE_GPS_ACCURACY_MAX_M) {
+      lockDestinationAt(onSiteDestinationName, fix.lat, fix.lng, autoPrefetch: false);
+      unawaited(requestRecommendation());
+      return;
+    }
+    if (!tsm.destinationLocked) {
+      tsm.onSitePendingFix = true;
+    }
+    _speak(ZhHkTemplates.ON_SITE_LOCATION_MISSED, driverAsked: true);
+    _emit();
+  }
+
+  void _handleVoiceMisunderstood() {
+    if (_disposed || !tsm.fgsRunning || shutdownInProgress || !_voiceUsable) {
+      _emit();
+      return;
+    }
+    if (voiceRetryCount == 0) {
+      voiceRetryCount = 1;
+      final prompt = network.isOnline() ? ZhHkTemplates.VOICE_RETRY_ONLINE : ZhHkTemplates.VOICE_RETRY_OFFLINE;
+      _speak(prompt, driverAsked: true, listenAfter: _voiceUsable);
+      _emit();
+      return;
+    }
+    voiceRetryCount = 0;
+    _pendingListen = null;
+    platform.stopListening();
+    _speak(ZhHkTemplates.VOICE_RETRY_EXHAUSTED, driverAsked: true, listenAfter: false);
+    _emit();
   }
 
   /// 車場卡掣：明確打開／收起。
@@ -528,12 +689,22 @@ class TripController {
   }
 
   /// 原生辨識錯誤：永久（NO_PERMISSION／NO_RECOGNIZER／LANGUAGE_UNAVAILABLE）→ 本次行程停用語音、轉手動。
-  /// 暫時性（NO_MATCH、SPEECH_TIMEOUT、HOTWORD_UNSUPPORTED…）只記低，唔重試開咪（避免長開）。
+  /// 暫時性（NO_MATCH、SPEECH_TIMEOUT）最多重問 1 次後優雅退回待命，避免無限循環。
   void onVoiceError(String code, {bool permanent = false}) {
     lastVoiceError = code;
-    if (permanent && voiceInputBlockedReason == null) {
-      voiceInputBlockedReason = code;
-      if (cards.isNotEmpty) cardsOpen = true;
+    if (permanent) {
+      voiceRetryCount = 0;
+      _pendingListen = null;
+      if (voiceInputBlockedReason == null) {
+        voiceInputBlockedReason = code;
+        if (cards.isNotEmpty) cardsOpen = true;
+      }
+      _emit();
+      return;
+    }
+    if (code == 'NO_MATCH' || code == 'SPEECH_TIMEOUT') {
+      _handleVoiceMisunderstood();
+      return;
     }
     _emit();
   }
@@ -544,7 +715,7 @@ class TripController {
   bool get _voiceUsable =>
       tsm.tripVoiceMode == TripVoiceMode.fullVoice && tsm.voiceInputEnabled && voiceInputBlockedReason == null;
 
-  /// 「詳細啲」：彈出當前卡片並同步讀出首選（語音指令接駁喺 Dart 未有；呢個係畀之後接嘅入口）。
+  /// 「詳細啲」：彈出當前卡片並同步讀出目前焦點卡（預設首選）。
   /// 實際首選：第一張 viable 卡；全部係參考卡 → null。
   int? get leadIndex {
     final i = cards.indexWhere((card) => card.isViable);
@@ -554,8 +725,8 @@ class TripController {
   void showCardDetails() {
     if (cards.isEmpty) return;
     cardsOpen = true;
-    // 有首選讀首選；只得參考卡就讀第一張參考卡（伺服器文字已講明「只供參考」）。
-    _speak(cards[leadIndex ?? 0].spokenCue, driverAsked: true);
+    // 有首選讀目前焦點卡（預設首選）；只得參考卡就讀第一張參考卡（伺服器文字已講明「只供參考」）。
+    _speak(cards[_currentCardIndex].spokenCue, driverAsked: true);
     _emit();
   }
 
@@ -564,10 +735,11 @@ class TripController {
   int? _releaseRevision;
   bool _releaseLegacy = false;
 
-  void lockDestinationAt(String name, double? lat, double? lng, {String? poiId}) {
+  void lockDestinationAt(String name, double? lat, double? lng, {String? poiId, bool autoPrefetch = true}) {
     // destinationEpoch 每次鎖都 +1：舊 recommend／commit 結果（包括 A→B→A 嘅 A 舊請求）一律作廢。
     _releaseNeededFor = null;
     serverIssue = null;
+    voiceRetryCount = 0;
     _pendingListen = null; // 改目的地：未講完嗰句嘅 onSpeechDone 唔可以再開咪
     final changed = _isDestinationChange(lat, lng, poiId);
     if (changed) _resetForNewDestination();
@@ -605,7 +777,7 @@ class TripController {
       }
     }
     _rearmDistanceFromLastFix();
-    _publishJitEdge(wasJitTriggered);
+    if (autoPrefetch) _publishJitEdge(wasJitTriggered);
     _emit();
   }
 
@@ -1111,6 +1283,8 @@ class TripController {
     if (_disposed) return;
     _lifecycleToken += 1;
     shutdownInProgress = false;
+    voiceRetryCount = 0;
+    _activeCardIndex = 0;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
     _resetScoringState();
@@ -1254,9 +1428,11 @@ class TripController {
           ..addAll(next);
         _primaryCardCount = adapted.primaryCardCount;
         _allTightBackupOnly = adapted.result.allTightBackupOnly;
+        _activeCardIndex = leadIndex ?? 0;
       } else if (cards.isEmpty) {
         _primaryCardCount = 0;
         _allTightBackupOnly = false;
+        _activeCardIndex = 0;
       }
       if (pendingLockRelease?.state == LockReleaseState.failed) unawaited(_flushDestinationRelease());
       // 空位 pip 只由今次成功結果計；結果空就唔沿用舊數字當新鮮。
@@ -1311,14 +1487,14 @@ class TripController {
   }
 
   void _speakAlert(bool mutedBefore) {
-    if (mutedBefore && !_driverAsked) return;
+    if ((mutedBefore || _copilotMuted) && !_driverAsked) return;
     _speak(tsm.lastSpokenCue, driverAsked: _driverAsked || tsm.state == TripState.alertBreathing);
   }
 
   void _speak(String? text, {required bool driverAsked, bool listenAfter = false}) {
     if (text == null || text.isEmpty) return;
     if (tsm.tripVoiceMode == TripVoiceMode.manualOnly) return;
-    if (tsm.state == TripState.approachMuted && !driverAsked) return;
+    if ((tsm.state == TripState.approachMuted || _copilotMuted) && !driverAsked) return;
     // 任何新一句都取代未完成嘅「講完開咪」：唔會喺下一句播緊時開咪。
     _pendingListen = null;
     if (!listenAfter) {
@@ -1360,6 +1536,7 @@ class TripController {
     if (_disposed || !tsm.fgsRunning || shutdownInProgress) return;
     if (!_stillCurrent(pending.session, pending.epoch)) return;
     if (!played) {
+      voiceRetryCount = 0;
       if (cards.isNotEmpty && !cardsOpen) {
         cardsOpen = true;
         _emit();
@@ -1406,6 +1583,9 @@ class TripController {
     _commitInFlight = false;
     _greyRetryInFlight = false;
     _enteredApproachMuted = false;
+    voiceRetryCount = 0;
+    _activeCardIndex = 0;
+    _copilotMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
     _resetScoringState();
     shutdownInProgress = false;
@@ -1425,6 +1605,9 @@ class TripController {
   void _resetTripFields() {
     serverIssue = null;
     _pendingListen = null;
+    voiceRetryCount = 0;
+    _activeCardIndex = 0;
+    _copilotMuted = false;
     voiceInputBlockedReason = null;
     lastVoiceError = null;
     cards.clear();

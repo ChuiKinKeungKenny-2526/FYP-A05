@@ -63,7 +63,6 @@ class InTripOverlay extends StatefulWidget {
 }
 
 class _InTripOverlayState extends State<InTripOverlay> {
-  bool _muted = false;
   final GlobalKey _bottomStackKey = GlobalKey();
   double? _reportedMapBottom;
 
@@ -83,12 +82,6 @@ class _InTripOverlayState extends State<InTripOverlay> {
   void dispose() {
     unawaited(widget.navEngine.setMapPadding(EdgeInsets.zero));
     super.dispose();
-  }
-
-  Future<void> _toggleMute() async {
-    final next = !_muted;
-    setState(() => _muted = next);
-    await widget.navEngine.setTurnByTurnAudioEnabled(!next);
   }
 
   @override
@@ -165,7 +158,7 @@ class _InTripOverlayState extends State<InTripOverlay> {
                     InTripCircularChrome(
                       cardCount: data.cards.length,
                       cardsOpen: data.cardsOpen,
-                      muted: _muted,
+                      muted: data.navMuted,
                       onCompass: () {
                         unawaited(widget.navEngine.showRouteOverview());
                       },
@@ -174,7 +167,7 @@ class _InTripOverlayState extends State<InTripOverlay> {
                       },
                       onCards: widget.controller.toggleCards,
                       onMute: () {
-                        unawaited(_toggleMute());
+                        unawaited(widget.controller.toggleNavMute());
                       },
                       onExit: () {
                         unawaited(widget.controller.abortTripByUser());

@@ -122,6 +122,36 @@ class Step3dVoiceBridgeTest {
     service.bridgeRuntime.speak("", "u3")
     assertEquals("排唔到隊即時 played=false（Dart 唔會等死）", false, sink.events.last { it.first == "onSpeechDone" }.second["played"])
   }
+
+  @Test
+  fun v5_forwardsPreferenceOverrideAndDualMuteAndRelaxedCancel() {
+    val sink = Sink()
+    TripPlatformEvents.sink = sink
+    val service = FloatingBubbleService(VoiceCapabilityChecker(Probe()))
+    service.enterForegroundGate = { true }
+    service.bridgeRuntime.onStartCommand(null)
+    assertTrue(service.bridgeRuntime.startListening(hotword = false))
+
+    val receiver = SimEventReceiver()
+    assertTrue(receiver.dispatchEvent("INJECT_UTTERANCE", stringValue = "搵個錶位"))
+    val meterEvent = sink.events.last { it.first == "onVoiceUtterance" }.second
+    assertEquals("METER_PREFERENCE_OVERRIDE", meterEvent["code"])
+    assertEquals("METERS_FOCUS", meterEvent["preferenceOverride"])
+
+    val expectedCodes = listOf(
+      "導航靜音" to "MUTE_NAV",
+      "開返導航聲" to "UNMUTE_NAV",
+      "副駕靜音" to "MUTE_COPILOT",
+      "取消靜音" to "UNMUTE_COPILOT",
+      "唔使你啦" to "CANCEL",
+    )
+    for ((utterance, expectedCode) in expectedCodes) {
+      assertTrue(receiver.dispatchEvent("INJECT_UTTERANCE", stringValue = utterance))
+      val event = sink.events.last { it.first == "onVoiceUtterance" }.second
+      assertEquals("utterance=$utterance", expectedCode, event["code"])
+      assertEquals("utterance=$utterance", "NONE", event["preferenceOverride"])
+    }
+  }
 }
 
 private class HoldTts : com.hkparking.copilot.voice.TtsEngine {

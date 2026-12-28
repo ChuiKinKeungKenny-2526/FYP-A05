@@ -1812,13 +1812,13 @@ void _phase3bReleaseAndVoiceTests() {
       }
     });
 
-    test('P3b-V3 low confidence / self-hearing ignored; NEXT_OPTION reported unsupported; other codes dispatch', () async {
+    test('P3b-V3 low confidence / self-hearing ignored; NEXT_OPTION handled; other codes dispatch', () async {
       final platform = FakePlatform();
       final controller = await voiceTrip(platform, _fullVoice);
       await controller.requestRecommendation();
       expect(controller.onVoiceUtterance(code: 'SHOW_DETAILS', lowConfidence: true), 'IGNORED_LOW_CONFIDENCE');
       expect(controller.onVoiceUtterance(code: 'SHOW_DETAILS', blockedAsSelfHearing: true), 'IGNORED_LOW_CONFIDENCE');
-      expect(controller.onVoiceUtterance(code: 'NEXT_OPTION'), 'UNSUPPORTED');
+      expect(controller.onVoiceUtterance(code: 'NEXT_OPTION'), 'NEXT_OPTION');
       expect(controller.onVoiceUtterance(code: 'CONFIRM_TARGET'), 'IGNORED_UNCONFIRMED');
       expect(controller.onVoiceUtterance(code: 'SET_DESTINATION'), 'IGNORED_NO_DESTINATION');
       expect(controller.onVoiceUtterance(code: 'FIND_PARKING'), 'FIND_PARKING');
@@ -2185,6 +2185,7 @@ void _phase3bReleaseAndVoiceTests() {
   });
 
   _step5ClientScoringTests();
+  _step0bVoiceBridgeAndMuteTests();
 }
 
 void _step5ClientScoringTests() {
@@ -2319,6 +2320,244 @@ void _step5ClientScoringTests() {
       expect(controller.searchExpanded, isTrue);
       expect(controller.snapshot.needsExpansionPrompt, isFalse);
       expect(controller.snapshot.lastRecommendStatus, RecommendQueryStatus.empty);
+    });
+  });
+}
+
+void _step0bVoiceBridgeAndMuteTests() {
+  group('Step 0B voice bridge, dual-mute SoT & retry loop', () {
+    RecommendationCard viableCard(
+      String id, {
+      String name = '場',
+      String type = 'INDOOR',
+      int vacancies = 10,
+      int distanceMeters = 100,
+      String feeSummary = '',
+      String spokenCue = '',
+      String availability = CardAvailability.available,
+    }) {
+      return RecommendationCard(
+        carparkId: id,
+        name: name,
+        type: type,
+        vacancies: vacancies,
+        distanceMeters: distanceMeters,
+        feeSummary: feeSummary,
+        spokenCue: spokenCue,
+        isStale: false,
+        availability: availability,
+      );
+    }
+
+    Future<TripController> startFullVoice({
+      required HoldTransport transport,
+      required FakePlatform platform,
+      FakeNavEngine? navEngine,
+      TripNetwork? network,
+    }) async {
+      final controller = await boot(
+        transport,
+        platform,
+        ScriptDelay(),
+        navEngine: navEngine,
+        network: network,
+        startTrip: false,
+      );
+      await controller.start(StartupEntry.a2, voice: _fullVoice);
+      return controller;
+    }
+
+    test('NEXT_OPTION advances across viable cards, skips full/non-viable, confirms active, then NO_MORE_OPTIONS', () async {
+      final platform = FakePlatform();
+      final transport = HoldTransport()
+        ..next = ok([
+          viableCard('CP_1', name: '甲場', distanceMeters: 100, spokenCue: '第一間甲場'),
+          viableCard('CP_FULL', name: '滿場', distanceMeters: 150, vacancies: 0, availability: CardAvailability.noAvailability, spokenCue: '滿場'),
+          viableCard('CP_2', name: '乙場', distanceMeters: 200, feeSummary: '首小時 28', spokenCue: ''),
+        ]);
+      final controller = await startFullVoice(transport: transport, platform: platform);
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      await controller.requestRecommendation();
+      expect(controller.snapshot.activeCardIndex, 0);
+
+      expect(controller.onVoiceUtterance(code: 'NEXT_OPTION'), 'NEXT_OPTION');
+      final activeIndex = controller.snapshot.activeCardIndex;
+      expect(controller.cards[activeIndex].carparkId, 'CP_2');
+      expect(platform.spoken.last, ZhHkTemplates.cardDetails(controller.cards[activeIndex]));
+
+      expect(controller.onVoiceUtterance(code: 'NEXT_OPTION'), 'NEXT_OPTION');
+      expect(platform.spoken.last, ZhHkTemplates.NO_MORE_OPTIONS);
+
+      transport.next = _committed(2);
+      expect(controller.onVoiceUtterance(code: 'CONFIRM_TARGET', confirmed: true), 'CONFIRM_TARGET');
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.committedCarparkId, 'CP_2');
+    });
+
+    test('METER_PREFERENCE_OVERRIDE applies METERS_FOCUS and re-recommends meters first', () async {
+      final platform = FakePlatform();
+      final transport = HoldTransport()
+        ..next = ok([
+          viableCard('INDOOR_1', name: '室內場', type: 'INDOOR', vacancies: 10, distanceMeters: 100, spokenCue: '室內場'),
+          viableCard('METER_1', name: '街錶位', type: 'METER', vacancies: 6, distanceMeters: 400, spokenCue: '街錶位'),
+        ]);
+      final controller = await startFullVoice(transport: transport, platform: platform);
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      expect(controller.preferenceCode, 'SMART_HYBRID');
+
+      expect(
+        controller.onVoiceUtterance(
+          code: 'METER_PREFERENCE_OVERRIDE',
+          preferenceOverride: 'METERS_FOCUS',
+        ),
+        'METER_PREFERENCE_OVERRIDE',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.preferenceCode, 'METERS_FOCUS');
+      expect(controller.cards.first.carparkId, 'METER_1');
+      expect(platform.spoken, contains('街錶位'));
+    });
+
+    test('ON_SITE with accurate fix locks current location and runs single driver-active recommend without nav', () async {
+      final platform = FakePlatform();
+      final nav = FakeNavEngine();
+      final transport = HoldTransport()..next = ok([viableCard('CP_NEAR', name: '附近場', spokenCue: '附近場')]);
+      final controller = await startFullVoice(transport: transport, platform: platform, navEngine: nav);
+      controller.onFix(const LocFix(lat: destLat, lng: destLng, accuracyM: 12, speedKmh: 0, timestampMs: 1000));
+
+      expect(controller.onVoiceUtterance(code: 'ON_SITE'), 'ON_SITE');
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.tsm.destinationName, TripController.onSiteDestinationName);
+      expect(_recommendCalls(transport), 1);
+      expect(nav.calls.where((c) => c == 'startGuidance'), isEmpty);
+      expect(platform.spoken, contains('附近場'));
+    });
+
+    test('ON_SITE without accurate fix speaks location missed and does not recommend', () async {
+      final platform = FakePlatform();
+      final transport = HoldTransport()..next = ok([viableCard('CP_NEAR')]);
+      final controller = await startFullVoice(transport: transport, platform: platform);
+
+      expect(controller.onVoiceUtterance(code: 'ON_SITE'), 'ON_SITE');
+      expect(controller.snapshot.onSitePendingFix, isTrue);
+      expect(platform.spoken.last, ZhHkTemplates.ON_SITE_LOCATION_MISSED);
+      expect(_recommendCalls(transport), 0);
+
+      // Inaccurate fix (> 100 m) also fails gracefully
+      controller.onFix(const LocFix(lat: destLat, lng: destLng, accuracyM: 250, speedKmh: 0, timestampMs: 2000));
+      expect(controller.onVoiceUtterance(code: 'ON_SITE'), 'ON_SITE');
+      expect(_recommendCalls(transport), 0);
+    });
+
+    test('MUTE_NAV / UNMUTE_NAV and toggleNavMute sync TripSnapshot.navMuted and NavEngine', () async {
+      final platform = FakePlatform();
+      final nav = FakeNavEngine();
+      final controller = await startFullVoice(transport: HoldTransport(), platform: platform, navEngine: nav);
+      expect(controller.snapshot.navMuted, isFalse);
+
+      expect(controller.onVoiceUtterance(code: 'MUTE_NAV'), 'MUTE_NAV');
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.snapshot.navMuted, isTrue);
+      expect(nav.turnByTurnAudioEnabled, isFalse);
+
+      expect(controller.onVoiceUtterance(code: 'UNMUTE_NAV'), 'UNMUTE_NAV');
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.snapshot.navMuted, isFalse);
+      expect(nav.turnByTurnAudioEnabled, isTrue);
+
+      await controller.toggleNavMute();
+      expect(controller.snapshot.navMuted, isTrue);
+      expect(nav.turnByTurnAudioEnabled, isFalse);
+    });
+
+    test('MUTE_COPILOT silences proactive alerts but does not block driver-initiated commands', () async {
+      final platform = FakePlatform();
+      final transport = HoldTransport()..next = ok([viableCard('CP_1', spokenCue: '有位甲場')]);
+      final controller = await startFullVoice(transport: transport, platform: platform);
+
+      expect(controller.onVoiceUtterance(code: 'MUTE_COPILOT'), 'MUTE_COPILOT');
+      expect(controller.snapshot.copilotMuted, isTrue);
+      expect(platform.interrupts, 1);
+
+      // Proactive silence-drive alert should stay muted
+      controller.tsm.onDriveSample(speedKmh: 60, deltaDistanceM: 3000, deltaTimeS: 200);
+      expect(platform.spoken, isEmpty);
+
+      // Driver-initiated command still speaks
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      expect(controller.onVoiceUtterance(code: 'FIND_PARKING'), 'FIND_PARKING');
+      await Future<void>.delayed(Duration.zero);
+      expect(platform.spoken, contains('有位甲場'));
+
+      expect(controller.onVoiceUtterance(code: 'UNMUTE_COPILOT'), 'UNMUTE_COPILOT');
+      expect(controller.snapshot.copilotMuted, isFalse);
+    });
+
+    test('UNKNOWN / NO_MATCH / SPEECH_TIMEOUT retry once online/offline then exit gracefully', () async {
+      // Online UNKNOWN x2
+      final onlineNet = TripNetwork(true);
+      final onlinePlatform = FakePlatform();
+      final onlineController = await startFullVoice(
+        transport: HoldTransport(),
+        platform: onlinePlatform,
+        network: onlineNet,
+      );
+      expect(onlineController.onVoiceUtterance(code: 'UNKNOWN'), 'UNKNOWN');
+      expect(onlineController.voiceRetryCount, 1);
+      expect(onlinePlatform.spoken.last, ZhHkTemplates.VOICE_RETRY_ONLINE);
+      expect(onlineController.listenPendingOnSpeech, isTrue);
+
+      expect(onlineController.onVoiceUtterance(code: 'UNKNOWN'), 'UNKNOWN');
+      expect(onlineController.voiceRetryCount, 0);
+      expect(onlinePlatform.spoken.last, ZhHkTemplates.VOICE_RETRY_EXHAUSTED);
+      expect(onlineController.listenPendingOnSpeech, isFalse);
+      expect(onlinePlatform.listening.last, 'stop');
+
+      // Offline NO_MATCH then SPEECH_TIMEOUT
+      final offlineNet = TripNetwork(false);
+      final offlinePlatform = FakePlatform();
+      final offlineController = await startFullVoice(
+        transport: HoldTransport(),
+        platform: offlinePlatform,
+        network: offlineNet,
+      );
+      offlineController.onVoiceError('NO_MATCH');
+      expect(offlineController.voiceRetryCount, 1);
+      expect(offlinePlatform.spoken.last, ZhHkTemplates.VOICE_RETRY_OFFLINE);
+      expect(offlineController.listenPendingOnSpeech, isTrue);
+
+      offlineController.onVoiceError('SPEECH_TIMEOUT');
+      expect(offlineController.voiceRetryCount, 0);
+      expect(offlinePlatform.spoken.last, ZhHkTemplates.VOICE_RETRY_EXHAUSTED);
+      expect(offlineController.listenPendingOnSpeech, isFalse);
+      expect(offlinePlatform.listening.last, 'stop');
+
+      // Valid command resets retry count
+      offlineController.onVoiceError('NO_MATCH');
+      expect(offlineController.voiceRetryCount, 1);
+      expect(offlineController.onVoiceUtterance(code: 'MUTE_NAV'), 'MUTE_NAV');
+      expect(offlineController.voiceRetryCount, 0);
+    });
+
+    test('CANCEL interrupts speech, stops listening, clears pending switch/retry/expansion, closes cards', () async {
+      final platform = FakePlatform();
+      final transport = HoldTransport()..next = ok([viableCard('CP_1', spokenCue: '甲場')]);
+      final controller = await startFullVoice(transport: transport, platform: platform);
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      await controller.requestRecommendation();
+      controller.cardsOpen = true;
+      controller.pendingSwitchCarparkId = 'CP_1';
+      controller.pendingSwitchName = '甲場';
+      controller.onVoiceError('NO_MATCH');
+      expect(controller.voiceRetryCount, 1);
+
+      expect(controller.onVoiceUtterance(code: 'CANCEL'), 'CANCEL');
+      expect(platform.interrupts, greaterThanOrEqualTo(1));
+      expect(platform.listening.last, 'stop');
+      expect(controller.voiceRetryCount, 0);
+      expect(controller.pendingSwitchCarparkId, isNull);
+      expect(controller.snapshot.cardsOpen, isFalse);
+      expect(controller.snapshot.needsExpansionPrompt, isFalse);
     });
   });
 }

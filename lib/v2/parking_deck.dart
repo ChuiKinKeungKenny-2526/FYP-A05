@@ -19,6 +19,7 @@ class ParkingDeck extends StatefulWidget {
     this.demoScenario,
     this.primaryCardCount,
     this.allTightBackupOnly = false,
+    this.activeIndex,
   });
 
   final List<RecommendationCard> cards;
@@ -31,14 +32,27 @@ class ParkingDeck extends StatefulWidget {
   final DemoScenario? demoScenario;
   final int? primaryCardCount;
   final bool allTightBackupOnly;
+  final int? activeIndex;
 
   @override
   State<ParkingDeck> createState() => _ParkingDeckState();
 }
 
 class _ParkingDeckState extends State<ParkingDeck> {
-  final PageController _pages = PageController();
-  int _index = 0;
+  late final PageController _pages;
+  late int _index;
+
+  int _clampedIndex(int? raw) {
+    if (widget.cards.isEmpty) return 0;
+    return (raw ?? 0).clamp(0, widget.cards.length - 1);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _index = _clampedIndex(widget.activeIndex);
+    _pages = PageController(initialPage: _index);
+  }
 
   @override
   void didUpdateWidget(covariant ParkingDeck oldWidget) {
@@ -46,6 +60,12 @@ class _ParkingDeckState extends State<ParkingDeck> {
     if (_index >= widget.cards.length) {
       _index = 0;
       if (_pages.hasClients) _pages.jumpToPage(0);
+    } else if (widget.activeIndex != oldWidget.activeIndex && widget.activeIndex != null) {
+      final next = _clampedIndex(widget.activeIndex);
+      if (next != _index) {
+        _index = next;
+        if (_pages.hasClients) _pages.jumpToPage(next);
+      }
     }
   }
 

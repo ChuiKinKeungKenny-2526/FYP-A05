@@ -44,4 +44,10 @@ void main() {
     );
     expect(ZhHkTemplates.cardDetails(withFee), '場，首小時 20');
   });
+
+  test('voice retry and graceful exit templates match Step 0B copy', () {
+    expect(ZhHkTemplates.VOICE_RETRY_ONLINE, '唔好意思聽唔太清，可以再講多次嗎？');
+    expect(ZhHkTemplates.VOICE_RETRY_OFFLINE, '而家冇網絡，我聽唔明，可以講簡單啲例如『搵車位』。');
+    expect(ZhHkTemplates.VOICE_RETRY_EXHAUSTED, '暫時聽唔清，有需要再叫我');
+  });
 }
