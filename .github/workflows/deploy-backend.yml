@@ -113,10 +113,15 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          trap 'rm -rf server/assets/utility' EXIT
           gcloud auth configure-docker asia-east2-docker.pkg.dev --quiet
           SHA7="${GITHUB_SHA:0:7}"
           IMAGE_TAG="${IMAGE_BASE}:sha-${SHA7}"
+          rm -rf server/assets/utility
+          cp -R assets/utility server/assets/utility
+          test -f server/assets/utility/manifest.json
           docker build -t "${IMAGE_TAG}" server
+          rm -rf server/assets/utility
           docker push "${IMAGE_TAG}"
           DIGEST="$(gcloud artifacts docker images describe "${IMAGE_TAG}" \
             --project="${PROJECT_ID}" \
