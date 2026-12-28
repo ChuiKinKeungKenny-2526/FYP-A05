@@ -296,35 +296,14 @@ class VoiceAndTtsTest {
   }
 
   @Test
-  fun voiceReplyPromptOnlyWhenFullVoiceMicNotUpgraded() {
-    assertEquals("邊一區？", ZhHkTemplates.PLACE_CLARIFY)
-    assertFalse(ZhHkTemplates.PLACE_CLARIFY.contains("深水埗"))
-    assertFalse(ZhHkTemplates.PLACE_CLARIFY.contains("旺角"))
-    val cue = ZhHkTemplates.PLACE_CLARIFY
-    val prompted = ZhHkTemplates.withVoiceReplyPrompt(cue, VoiceMode.FULL_VOICE, isMicFgsActive = false)
-    assertTrue(prompted.endsWith("請拍一拍膠囊答我"))
-    assertEquals(cue + ZhHkTemplates.TAP_CAPSULE, prompted)
-    assertEquals(cue, ZhHkTemplates.withVoiceReplyPrompt(cue, VoiceMode.ANNOUNCE_MANUAL, isMicFgsActive = false))
-    assertEquals(cue, ZhHkTemplates.withVoiceReplyPrompt(cue, VoiceMode.MANUAL_ONLY, isMicFgsActive = false))
-    assertEquals(cue, ZhHkTemplates.withVoiceReplyPrompt(cue, VoiceMode.FULL_VOICE, isMicFgsActive = true))
+  fun retainedZhHkTemplatesMatchContract() {
     assertEquals(NativeConfig.SPEECH_LOCALE_DEFAULT, ZhHkTemplates.speechLocale)
     assertEquals("附近可能有咪錶，資料暫時未更新", ZhHkTemplates.METER_STALE_SPOKEN)
-    assertEquals("咪錶資料暫時未更新", ZhHkTemplates.METER_STALE_UI)
-    assertEquals("聽唔到目的地，請再講一次", ZhHkTemplates.B1_DESTINATION_MISSED)
-    assertEquals("暫時搵唔到你位置，請稍後再講一次", ZhHkTemplates.ON_SITE_LOCATION_MISSED)
-    assertEquals("網絡有啲慢，我再試吓", ZhHkTemplates.NETWORK_SLOW)
-    assertEquals("網絡唔順，遲啲再試", ZhHkTemplates.NETWORK_FAILED)
-    assertEquals("暫時冇其他選擇", ZhHkTemplates.NO_MORE_OPTIONS)
-
-    val full = startedForClarify(VoiceMode.FULL_VOICE)
-    full.onMicFgsActive(false)
-    full.onPlaceClarificationNeeded()
-    assertEquals(ZhHkTemplates.PLACE_CLARIFY + ZhHkTemplates.TAP_CAPSULE, full.lastSpokenCue)
-
-    val announce = startedForClarify(VoiceMode.ANNOUNCE_MANUAL)
-    announce.onPlaceClarificationNeeded()
-    assertEquals(VoiceMode.ANNOUNCE_MANUAL, announce.tripVoiceMode)
-    assertEquals(ZhHkTemplates.PLACE_CLARIFY, announce.lastSpokenCue)
+    assertEquals("太嘈聽唔清，稍後再試", ZhHkTemplates.LOW_CONFIDENCE)
+    assertEquals(
+      "泊車副駕需要補授權：位置。請泊好車後再處理。",
+      ZhHkTemplates.permissionRepair("位置"),
+    )
   }
 
   @Test
@@ -512,22 +491,6 @@ class VoiceAndTtsTest {
 
   private fun availableChecker(): VoiceCapabilityChecker {
     return VoiceCapabilityChecker(usableProbe()).also { it.check(recordAudioGranted = true) }
-  }
-
-  private fun startedForClarify(mode: VoiceMode): TripStateMachine {
-    val checker = when (mode) {
-      VoiceMode.FULL_VOICE -> VoiceCapabilityChecker(usableProbe())
-      VoiceMode.ANNOUNCE_MANUAL -> VoiceCapabilityChecker(
-        FakeProbe(LocaleProbe(supported = false), usable()),
-      )
-      VoiceMode.MANUAL_ONLY -> VoiceCapabilityChecker(FakeProbe(LocaleProbe(), LocaleProbe()))
-    }
-    checker.check(recordAudioGranted = mode == VoiceMode.FULL_VOICE)
-    val machine = TripStateMachine()
-    machine.applyVoiceCapability(checker)
-    machine.requestStart(StartupEntry.A_2)
-    machine.onFgsStarted()
-    return machine
   }
 
   private fun usable(): LocaleProbe {

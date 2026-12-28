@@ -76,7 +76,7 @@ object TripPlatformBridge {
   internal const val TAG_DEMO_PREFS_KEY = "hkp_tag_demo_enabled"
 
   /** JVM 測試注入；正式路徑用 SharedPreferences。 */
-  internal var prefsOverride: com.hkparking.copilot.trip.PrefsPort? = null
+  internal var prefsOverride: PrefsPort? = null
   private var bound = false
   private var pendingResult: MethodChannel.Result? = null
   private var startTimedOut = false
@@ -339,10 +339,10 @@ object TripPlatformBridge {
     return ok(null)
   }
 
-  private fun prefStore(): com.hkparking.copilot.trip.PrefsPort? {
+  private fun prefStore(): PrefsPort? {
     prefsOverride?.let { return it }
     val ctx = appContext ?: return null
-    return com.hkparking.copilot.trip.SharedPrefsPort(
+    return SharedPrefsPort(
       ctx.getSharedPreferences(NativeConfig.TODAY_TRIPS_PREFS_NAME, android.content.Context.MODE_PRIVATE),
     )
   }

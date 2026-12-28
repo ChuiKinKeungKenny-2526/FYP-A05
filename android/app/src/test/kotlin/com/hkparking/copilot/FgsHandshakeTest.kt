@@ -14,13 +14,9 @@ import org.junit.Test
 
 class FgsHandshakeTest {
   @Test
-  fun preFgsNoCapsuleAndColdTapIgnored() {
+  fun preFgsNotRunningByDefault() {
     val service = service()
     assertFalse(service.isFgsRunning)
-    assertFalse(service.isCapsuleVisible)
-    assertFalse(service.onColdBubbleTap())
-    assertFalse(service.isFgsRunning)
-    assertFalse(service.isCapsuleVisible)
   }
 
   @Test
@@ -93,13 +89,10 @@ class FgsHandshakeTest {
     )
     assertFalse(activity.isFinished)
     assertFalse(activity.fgsStartedReceived)
-    assertFalse(service.isCapsuleVisible)
-    service.reportFgsStarted(initialDistanceMeters = NativeConfig.TRIGGER_DISTANCE_M)
+    service.reportFgsStarted()
     assertTrue(activity.fgsStartedReceived)
     assertTrue(activity.isFinished)
-    assertTrue(service.isCapsuleVisible)
     assertTrue(service.isFgsRunning)
-    assertTrue(service.immediateJitTriggered)
 
     val slow = service()
     val slowActivity = FgsBootstrapActivity(slow)
@@ -120,7 +113,6 @@ class FgsHandshakeTest {
     val service = service()
     service.reportFgsStarted()
     assertFalse(service.isFgsRunning)
-    assertFalse(service.isCapsuleVisible)
   }
 
   @Test
@@ -134,7 +126,6 @@ class FgsHandshakeTest {
     assertFalse(activity.isFinished)
     assertFalse(activity.bootstrapTimedOut)
     assertFalse(activity.fgsStartedReceived)
-    assertFalse(service.isCapsuleVisible)
     assertFalse(service.isFgsRunning)
     now[0] = NativeConfig.FGS_BOOTSTRAP_TIMEOUT_MS
     activity.onHandshakeTick()
@@ -143,7 +134,6 @@ class FgsHandshakeTest {
     assertTrue(activity.isFinished)
     service.reportFgsStarted()
     assertFalse(activity.fgsStartedReceived)
-    assertFalse(service.isCapsuleVisible)
     assertFalse(service.isFgsRunning)
   }
 
@@ -155,7 +145,6 @@ class FgsHandshakeTest {
     failed.reportFgsStarted()
     failed.reportMicReady(succeeded = false)
     assertTrue(failed.isFgsRunning)
-    assertTrue(failed.isCapsuleVisible)
     assertEquals(VoiceCapabilityChecker.FGS_LOCATION, failed.activeFgsType)
     assertEquals(TripVoiceMode.ANNOUNCE_MANUAL, failed.capabilityChecker.tripVoiceMode)
     assertEquals(MicSessionEvent(false, FloatingBubbleService.MIC_FAILED), failed.micSessionEvents.last())
@@ -177,12 +166,10 @@ class FgsHandshakeTest {
 
     live.onRuntimePermissionRevoked(FloatingBubbleService.RECORD_AUDIO)
     assertTrue(live.isFgsRunning)
-    assertTrue(live.isCapsuleVisible)
     assertEquals(VoiceCapabilityChecker.FGS_LOCATION, live.activeFgsType)
     assertFalse(live.isMicActive)
     live.onRuntimePermissionRevoked("ACCESS_FINE_LOCATION")
     assertFalse(live.isFgsRunning)
-    assertFalse(live.isCapsuleVisible)
     assertEquals(FloatingBubbleService.PERMISSION_REVOKED, live.tripEndedReason)
   }
 
@@ -198,7 +185,7 @@ class FgsHandshakeTest {
     service.reportFgsStarted()
     assertTrue(activity.fgsStartedReceived)
     assertTrue(activity.isFinished)
-    assertEquals(TripVoiceMode.FULL_VOICE, service.tripStateMachine.tripVoiceMode)
+    assertEquals(TripVoiceMode.FULL_VOICE, service.capabilityChecker.tripVoiceMode)
     assertFalse(checker.blocksFgsStarted)
   }
 

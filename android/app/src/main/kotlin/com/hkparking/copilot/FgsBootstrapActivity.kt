@@ -114,7 +114,6 @@ class FgsBootstrapActivity : android.app.Activity {
     entry: StartupEntry,
     permissions: PermissionCheckInput,
     hotwordEnabled: Boolean = true,
-    initialDistanceMeters: Int? = null,
   ): Boolean {
     val gate = StartupPermissionChecker.checkBeforeStart(entry, permissions)
     lastPermissionGate = gate
@@ -130,7 +129,6 @@ class FgsBootstrapActivity : android.app.Activity {
       entry = entry,
       recordAudioGranted = permissions.recordAudioGranted,
       hotwordEnabled = hotwordEnabled,
-      initialDistanceMeters = initialDistanceMeters,
       onFgsStarted = {
         if (!bootstrapTimedOut) {
           fgsStartedReceived = true

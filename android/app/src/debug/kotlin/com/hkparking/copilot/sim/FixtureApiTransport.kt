@@ -1,16 +1,17 @@
 package com.hkparking.copilot.sim
 
-import com.hkparking.copilot.net.ApiClient
-import com.hkparking.copilot.net.ApiResponses
-import com.hkparking.copilot.net.ApiTransport
-import com.hkparking.copilot.net.HttpResult
-import com.hkparking.copilot.net.RecommendResponse
-import com.hkparking.copilot.voice.RecommendationCard
+data class FixtureHttpResult(
+  val statusCode: Int = 200,
+  val bodyJson: String = "",
+  val timedOut: Boolean = false,
+  val networkError: Boolean = false,
+  val retryAfterSeconds: Long? = null,
+)
 
 // SIM: debug source set only
 class FixtureApiTransport(
   fixtureLoader: (String) -> String? = { name -> loadMockFile(name) },
-) : ApiTransport {
+) {
   private var fixtureLoader: (String) -> String? = fixtureLoader
   var fixtureName: String = DEFAULT_FIXTURE
     private set
@@ -91,61 +92,50 @@ class FixtureApiTransport(
     delayMs = {}
   }
 
-  override suspend fun post(path: String, bodyJson: String): HttpResult {
-    val result = postInline(path, bodyJson)
-    // RT-1：真機 launchApi 喺背景線起跑；fixture 本身唔 suspend 時，呢度彈一次令 MainLooperResume 跳返主線先改狀態。
-    hopResumeToMainIfNeeded()
-    return result
-  }
-
-  private suspend fun hopResumeToMainIfNeeded() {
-    val main = runCatching { android.os.Looper.getMainLooper() }.getOrNull() ?: return
-    if (runCatching { android.os.Looper.myLooper() }.getOrNull() === main) return
-    kotlin.coroutines.suspendCoroutine<Unit> { cont -> cont.resumeWith(Result.success(Unit)) }
-  }
-
-  private suspend fun postInline(path: String, bodyJson: String): HttpResult {
+  fun postSync(path: String, bodyJson: String): FixtureHttpResult {
     postCount += 1
     lastPath = path
     postBodies += path to bodyJson
     if (path.contains("recommend")) recommendBodies += bodyJson
     if (networkFail) {
-      delayMs(com.hkparking.copilot.NativeConfig.API_TIMEOUT_MS)
-      return HttpResult(statusCode = 0, timedOut = true, networkError = true)
+      return FixtureHttpResult(statusCode = 0, timedOut = true, networkError = true)
     }
     if (remaining429Count > 0) {
       remaining429Count -= 1
       val raw = fixtureLoader(RATE_LIMIT_FIXTURE)
       val body = raw ?: RATE_LIMIT_BODY
-      return ApiResponses.buildResult(path, 429, body, emptyMap())
+      return FixtureHttpResult(
+        statusCode = 429,
+        bodyJson = body,
+        retryAfterSeconds = parseRetryAfterSeconds(body),
+      )
     }
     if (lockFullArmed && path.contains("commit")) {
       lockFullArmed = false
       val raw = fixtureLoader(LOCK_FULL_FIXTURE).orEmpty()
-      return ApiResponses.buildResult(path, 409, raw, emptyMap())
+      return FixtureHttpResult(statusCode = 409, bodyJson = raw)
     }
     val override = recommendOverride
     if (override != null && path.contains("recommend")) {
       recommendOverride = null
       fixtureName = DEFAULT_FIXTURE
-      return responseFor(override)
+      return FixtureHttpResult(statusCode = 200, bodyJson = fixtureLoader(override).orEmpty())
     }
     if (scarcityArmed && path.contains("recommend")) {
       if (!bodyJson.contains("\"expand_scarcity\":true")) {
-        return responseFor(SCARCITY_AWAIT_FIXTURE)
+        return FixtureHttpResult(statusCode = 200, bodyJson = fixtureLoader(SCARCITY_AWAIT_FIXTURE).orEmpty())
       }
       val expandFixture = scarcityExpandFixture ?: SCARCITY_EMPTY_FIXTURE
       scarcityArmed = false
       scarcityExpandFixture = null
       fixtureName = DEFAULT_FIXTURE
-      return responseFor(expandFixture)
+      return FixtureHttpResult(statusCode = 200, bodyJson = fixtureLoader(expandFixture).orEmpty())
     }
-    // Phase 3b 版本化合約（DEMO fixture）：commit 回 lock_revision／lock_id／destination_epoch；release 照 reason 回狀態。
     if (path.contains("session/commit")) {
       fixtureLockRevision += 1
       val epoch = intField(bodyJson, "destination_epoch") ?: 0
       val session = stringField(bodyJson, "session_id").orEmpty()
-      return HttpResult(
+      return FixtureHttpResult(
         statusCode = 200,
         bodyJson = "{\"status\":\"COMMITTED\",\"session_id\":\"$session\",\"contract_version\":2," +
           "\"destination_epoch\":$epoch,\"lock_revision\":$fixtureLockRevision,\"lock_id\":\"fx_$fixtureLockRevision\"}",
@@ -154,32 +144,24 @@ class FixtureApiTransport(
     if (path.contains("session/release")) {
       val reason = stringField(bodyJson, "reason").orEmpty()
       val status = if (reason == "DESTINATION_CHANGED") "ACTIVE" else reason
-      return HttpResult(statusCode = 200, bodyJson = "{\"status\":\"$status\",\"released\":true}")
+      return FixtureHttpResult(statusCode = 200, bodyJson = "{\"status\":\"$status\",\"released\":true}")
     }
     if (path.contains("sync/outbox") || path.contains("/sync/")) {
       val raw = fixtureLoader(SYNC_CONFIRMED_FIXTURE) ?: """{"status":"OK","ratable":true}"""
-      return HttpResult(statusCode = 200, bodyJson = raw)
+      return FixtureHttpResult(statusCode = 200, bodyJson = raw)
     }
     if (path.contains("trip-report")) {
       if (tripReportUnconfirmedArmed) {
         tripReportUnconfirmedArmed = false
         val raw = fixtureLoader(TRIP_REPORT_409_FIXTURE)
           ?: """{"status":"CONFLICT","reason":"NOT_RATABLE"}"""
-        return HttpResult(statusCode = 409, bodyJson = raw)
+        return FixtureHttpResult(statusCode = 409, bodyJson = raw)
       }
       val raw = fixtureLoader(TRIP_REPORT_OK_FIXTURE) ?: """{"status":"OK"}"""
-      return HttpResult(statusCode = 200, bodyJson = raw)
+      return FixtureHttpResult(statusCode = 200, bodyJson = raw)
     }
     val raw = fixtureLoader(fixtureName)
-    return HttpResult(
-      statusCode = 200,
-      bodyJson = raw ?: LANGHAM_BODY,
-      recommendResponse = langhamResponse(),
-    )
-  }
-
-  private fun responseFor(name: String): HttpResult {
-    return ApiResponses.buildResult(ApiClient.RECOMMEND, 200, fixtureLoader(name).orEmpty(), emptyMap())
+    return FixtureHttpResult(statusCode = 200, bodyJson = raw ?: LANGHAM_BODY)
   }
 
   companion object {
@@ -222,21 +204,5 @@ class FixtureApiTransport(
     fun intField(json: String, key: String): Int? {
       return Regex(""""$key"\s*:\s*(-?\d+)""").find(json)?.groupValues?.get(1)?.toIntOrNull()
     }
-
-    fun langhamResponse(): RecommendResponse = RecommendResponse(
-      status = "SUCCESS",
-      cards = listOf(
-        RecommendationCard(
-          carparkId = "langham",
-          name = "朗豪坊",
-          type = "INDOOR",
-          vacancies = 12,
-          distanceMeters = 180,
-          feeSummary = "首小時三十二蚊",
-          spokenCue = "前方首選朗豪坊停車場，一百八十米，剩十二個位，首小時三十二蚊。",
-          isStale = false,
-        ),
-      ),
-    )
   }
 }

@@ -4,7 +4,7 @@ import com.hkparking.copilot.bridge.BridgeSink
 import com.hkparking.copilot.bridge.TripPlatformBridge
 import com.hkparking.copilot.bridge.TripPlatformEvents
 import com.hkparking.copilot.di.Bindings
-import com.hkparking.copilot.trip.MemoryPrefsPort
+import com.hkparking.copilot.bridge.MemoryPrefsPort
 import com.hkparking.copilot.di.LocFix
 import com.hkparking.copilot.sim.SimLocationSource
 import com.hkparking.copilot.voice.LocaleProbe
@@ -15,7 +15,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,27 +27,27 @@ class Step3bBridgeTest {
   }
 
   @Test
-  fun b1_dartBridgeStartsForegroundWithoutLegacyTrip() {
+  fun b1_dartBridgeStartsForegroundAsThinShell() {
     val sink = RecordingSink()
     TripPlatformEvents.sink = sink
     val service = service()
     service.enterForegroundGate = { true }
     service.bridgeRuntime.onStartCommand(null)
     assertEquals(1, service.bridgeRuntime.handledStarts)
-    assertEquals(TripState.PRE_FGS, service.tripStateMachine.state)
-    assertFalse(service.isCapsuleVisible)
+    assertTrue(service.bridgeRuntime.active)
     assertFalse(service.isFgsRunning)
     service.bridgeRuntime.onDestroy()
     assertEquals(listOf("stopForeground"), service.bridgeRuntime.stopTrace)
   }
 
   @Test
-  fun b2_missingModeStaysOnLegacyPath() {
+  fun b2_missingModeDoesNotStartLegacyTripOrBridge() {
     val service = service()
     service.enterForegroundGate = { true }
     service.onStartCommand(null, 0, 1)
     assertEquals(0, service.bridgeRuntime.handledStarts)
-    assertTrue(service.isFgsRunning)
+    assertFalse(service.bridgeRuntime.active)
+    assertFalse(service.isFgsRunning)
   }
 
   @Test
@@ -76,7 +75,6 @@ class Step3bBridgeTest {
     val event = sink.events.last { it.first == "onEngineSignal" }.second
     assertEquals("POWER", event["signal"])
     assertEquals(true, event["disconnected"])
-    assertEquals(TripState.PRE_FGS, service.tripStateMachine.state)
     assertNull(service.tripEndedReason)
     service.bridgeRuntime.onDestroy()
   }
@@ -91,13 +89,19 @@ class Step3bBridgeTest {
   }
 
   @Test
-  fun b6_bridgeModeDoesNotAttachTodayTripStore() {
-    val before = Bindings.todayTripStore
-    val service = service()
-    service.enterForegroundGate = { true }
-    service.bridgeRuntime.onStartCommand(null)
-    assertSame(before, Bindings.todayTripStore)
-    service.bridgeRuntime.onDestroy()
+  fun b6_bridgePrefsLoadReturnsWhitelistedKeysOnly() {
+    val mem = MemoryPrefsPort()
+    mem.putString(NativeConfig.TODAY_TRIPS_JSON_KEY, "[]")
+    mem.putString(NativeConfig.TODAY_TRIPS_HKT_DATE_KEY, "2026-12-28")
+    mem.putString("ignored_key", "secret")
+    TripPlatformBridge.prefsOverride = mem
+    val loaded = TripPlatformBridge.handleForTest("prefsLoad", emptyMap())
+    assertTrue(loaded.ok)
+    @Suppress("UNCHECKED_CAST")
+    val map = loaded.value as Map<String, String?>
+    assertEquals("[]", map[NativeConfig.TODAY_TRIPS_JSON_KEY])
+    assertEquals("2026-12-28", map[NativeConfig.TODAY_TRIPS_HKT_DATE_KEY])
+    assertFalse(map.containsKey("ignored_key"))
   }
 
   @Test

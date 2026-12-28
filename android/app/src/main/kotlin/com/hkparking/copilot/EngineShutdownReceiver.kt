@@ -11,8 +11,10 @@ import androidx.core.content.ContextCompat
 class EngineShutdownReceiver(
   private val sink: Sink,
 ) : BroadcastReceiver() {
+  enum class Signal { POWER, BT_CAR }
+
   fun interface Sink {
-    fun onEngineSignal(signal: EngineShutdownDetector.Signal, disconnected: Boolean)
+    fun onEngineSignal(signal: Signal, disconnected: Boolean)
   }
 
   override fun onReceive(context: Context?, intent: Intent?) {
@@ -27,13 +29,13 @@ class EngineShutdownReceiver(
 
   internal fun handleAction(action: String?, isCarDevice: Boolean) {
     when (action) {
-      Intent.ACTION_POWER_DISCONNECTED -> sink.onEngineSignal(EngineShutdownDetector.Signal.POWER, true)
-      Intent.ACTION_POWER_CONNECTED -> sink.onEngineSignal(EngineShutdownDetector.Signal.POWER, false)
+      Intent.ACTION_POWER_DISCONNECTED -> sink.onEngineSignal(Signal.POWER, true)
+      Intent.ACTION_POWER_CONNECTED -> sink.onEngineSignal(Signal.POWER, false)
       BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-        if (isCarDevice) sink.onEngineSignal(EngineShutdownDetector.Signal.BT_CAR, true)
+        if (isCarDevice) sink.onEngineSignal(Signal.BT_CAR, true)
       }
       BluetoothDevice.ACTION_ACL_CONNECTED -> {
-        if (isCarDevice) sink.onEngineSignal(EngineShutdownDetector.Signal.BT_CAR, false)
+        if (isCarDevice) sink.onEngineSignal(Signal.BT_CAR, false)
       }
     }
   }

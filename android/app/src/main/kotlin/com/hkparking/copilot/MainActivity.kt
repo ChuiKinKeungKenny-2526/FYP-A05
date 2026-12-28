@@ -1,7 +1,6 @@
 package com.hkparking.copilot
 
 import android.content.Intent
-import com.hkparking.copilot.di.Bindings
 import com.hkparking.copilot.voice.AndroidSpeechProbe
 import com.hkparking.copilot.voice.TripVoiceMode
 import com.hkparking.copilot.voice.VoiceCapabilityChecker
@@ -51,9 +50,6 @@ class MainActivity : FlutterActivity() {
           if (host.channelMounted) channel.invokeMethod(method, args)
         }
       }
-    }
-    Bindings.todayTripsChangedEmitter = {
-      if (host.channelMounted) host.emit("onTodayTripsChanged", emptyMap())
     }
     val bridge = OverlayBridge(host)
     channel.setMethodCallHandler { call, result ->
@@ -198,7 +194,6 @@ class MainActivity : FlutterActivity() {
     pendingPermission = null
     // RT-6：卸 channel；之後回呼見 channelMounted=false 就唔 emit。
     overlayHost?.channelMounted = false
-    Bindings.todayTripsChangedEmitter = null
     overlayHost = null
     super.onDestroy()
   }
@@ -248,7 +243,8 @@ interface OverlayHost {
   fun writeString(key: String, value: String)
   fun writeBoolean(key: String, value: Boolean)
   val capabilityChecker: VoiceCapabilityChecker
-  val tripStateMachine: TripStateMachine
+  val tripStateName: String
+    get() = "PRE_FGS"
   fun todayTrips(): List<Map<String, Any?>>
   fun confirmParkedCandidate(sessionId: String)
   fun submitTripReport(payloadJson: String)
@@ -274,7 +270,7 @@ class OverlayBridge(private val host: OverlayHost) {
       "startVoiceCapture" -> startVoiceCapture(args)
       "stopVoiceCapture" -> stopVoiceCapture()
       "setPreferences" -> setPreferences(args)
-      "getTripState" -> ok(host.tripStateMachine.state.name)
+      "getTripState" -> ok(host.tripStateName)
       "getTodayTrips", "confirmParkedCandidate", "submitTripReport" -> legacyEntryDisabled(method)
       else -> BridgeResult(ok = false, errorCode = "UNKNOWN_METHOD", message = method)
     }
@@ -395,7 +391,6 @@ private class AndroidOverlayHost(private val activity: MainActivity) : OverlayHo
   override var channelMounted: Boolean = false
   var emitter: (String, Map<String, Any?>) -> Unit = { _, _ -> }
   override val capabilityChecker: VoiceCapabilityChecker = VoiceCapabilityChecker(AndroidSpeechProbe(activity))
-  override val tripStateMachine: TripStateMachine = TripStateMachine()
   override fun permissionInput(): PermissionCheckInput {
     val fine = granted(android.Manifest.permission.ACCESS_FINE_LOCATION)
     val coarse = granted(android.Manifest.permission.ACCESS_COARSE_LOCATION)
