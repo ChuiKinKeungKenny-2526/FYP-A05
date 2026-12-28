@@ -1,6 +1,6 @@
 package com.hkparking.copilot
 
-import com.hkparking.copilot.trip.MemoryPrefsPort
+import com.hkparking.copilot.bridge.MemoryPrefsPort
 import com.hkparking.copilot.voice.LocaleProbe
 import com.hkparking.copilot.voice.SpeechCapabilityProbe
 import com.hkparking.copilot.voice.VoiceCapabilityChecker
@@ -58,7 +58,6 @@ class LegacyTripEntryTest {
       private set
     override var channelMounted: Boolean = false
     override val capabilityChecker = VoiceCapabilityChecker(UnavailableProbe())
-    override val tripStateMachine = TripStateMachine()
 
     override fun permissionInput(): PermissionCheckInput = PermissionCheckInput()
     override fun bluetoothConnectStatus(): String = OverlayBridge.DENIED

@@ -188,58 +188,18 @@ object CommandCodes {
   )
 }
 
-// FROZEN Step1 — NOT SoT; behavior mirror for FBS compile only; do not edit; delete after Step3 FBS removal
-@Deprecated("SoT is Dart lib/core/voice/zh_hk_templates.dart")
+/**
+ * Minimal zh-HK templates required by active Kotlin modules (CommandCodes, TtsService,
+ * FgsBootstrapActivity, ShareIntentReceiverActivity, MainActivity).
+ * Full template SoT lives in Dart `lib/core/voice/zh_hk_templates.dart`.
+ */
 object ZhHkTemplates {
   val speechLocale: String = NativeConfig.SPEECH_LOCALE_DEFAULT
 
-  const val WAKE_ACK = "喺度，想去邊度？"
-  const val NO_MORE_OPTIONS = "暫時冇其他選擇"
-  const val PLACE_CLARIFY = "邊一區？"
-  const val SILENCE_DRIVE = "出發緊？去邊度等我睇定車位？"
-  const val NETWORK_SLOW = "網絡有啲慢，我再試吓"
-  const val NETWORK_FAILED = "網絡唔順，遲啲再試"
-  const val B1_DESTINATION_MISSED = "聽唔到目的地，請再講一次"
-  const val ON_SITE_LOCATION_MISSED = "暫時搵唔到你位置，請稍後再講一次"
-  const val CROWD_YELLOW_FLAG = "近期有司機回報疑似霸位，請留意現場"
-  const val CROWD_SINGLE_LABEL = "⚠️ 近期有司機回報疑似霸位"
-  const val CHRONIC_HOTSPOT_LABEL = "⚠️ 常有雪糕筒霸位"
   const val METER_STALE_SPOKEN = "附近可能有咪錶，資料暫時未更新"
-  const val METER_STALE_UI = "咪錶資料暫時未更新"
   const val LOW_CONFIDENCE = "太嘈聽唔清，稍後再試"
-  const val ASK_DESTINATION = "去邊度？"
-  const val TAP_CAPSULE = "請拍一拍膠囊答我"
-  const val NOTIFICATION_BODY = "🅿️ 需要搵車位就撳我"
-  const val NOTIFICATION_ACTION = "開始泊車助手（啟用語音）"
-
-  fun directLock(name: String): String {
-    return "收到，為你鎖定$name，搜尋緊周邊車位。"
-  }
-
-  fun implicitEcho(districtFeature: String, fullName: String): String {
-    return "收到，為你鎖定【$districtFeature】[$fullName]，搜尋緊周邊車位。"
-  }
-
-  fun implicitLockEcho(districtShort: String?, fullName: String): String =
-    if (districtShort.isNullOrBlank()) "收到，為你鎖定$fullName，搜尋緊周邊車位。"
-    else "收到，為你鎖定${districtShort}區$fullName，搜尋緊周邊車位。"
 
   fun permissionRepair(missing: String): String {
     return "泊車副駕需要補授權：$missing。請泊好車後再處理。"
-  }
-
-  fun withVoiceReplyPrompt(cue: String, voiceMode: TripVoiceMode, isMicFgsActive: Boolean): String {
-    if (voiceMode != TripVoiceMode.FULL_VOICE || isMicFgsActive) {
-      return cue
-    }
-    if (cue.endsWith(TAP_CAPSULE)) {
-      return cue
-    }
-    return cue + TAP_CAPSULE
-  }
-
-  fun cardDetails(card: RecommendationCard): String {
-    if (card.feeSummary.isNotBlank()) return "${card.name}，${card.feeSummary}"
-    return card.name
   }
 }

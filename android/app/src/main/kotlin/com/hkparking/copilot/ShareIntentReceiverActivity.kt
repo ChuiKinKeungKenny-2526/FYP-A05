@@ -1,32 +1,10 @@
 package com.hkparking.copilot
 
 import com.hkparking.copilot.share.ParsedShare
-import com.hkparking.copilot.share.ShareIntake
 import com.hkparking.copilot.share.ShareTextParser
 import com.hkparking.copilot.voice.ZhHkTemplates
 
-class ShareIntentReceiverActivity : android.app.Activity {
-  private val service: FloatingBubbleService?
-  private val clockMs: () -> Long
-  private var launchStartedAtMs: Long = 0L
-  private var timeoutHandler: android.os.Handler? = null
-  private var timeoutRunnable: Runnable? = null
-  private var fgsStartedListener: ((FloatingBubbleService) -> Unit)? = null
-  private var bootstrapTimeoutListener: (() -> Unit)? = null
-
-  constructor() : super() {
-    service = null
-    clockMs = { System.currentTimeMillis() }
-  }
-
-  constructor(
-    service: FloatingBubbleService,
-    clockMs: () -> Long = { System.currentTimeMillis() },
-  ) : super() {
-    this.service = service
-    this.clockMs = clockMs
-  }
-
+class ShareIntentReceiverActivity : android.app.Activity() {
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
     val action = intent?.action
@@ -55,22 +33,15 @@ class ShareIntentReceiverActivity : android.app.Activity {
       finish()
       return
     }
-    startActivity(android.content.Intent(this, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    startActivity(
+      android.content.Intent(this, MainActivity::class.java)
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
     isFinished = true
     finish()
   }
 
-  override fun onDestroy() {
-    timeoutRunnable?.let { runnable -> timeoutHandler?.removeCallbacks(runnable) }
-    clearHandshake()
-    super.onDestroy()
-  }
-
   var isFinished: Boolean = false
-    private set
-  var fgsStartedReceived: Boolean = false
-    private set
-  var bootstrapTimedOut: Boolean = false
     private set
   var failureReason: String? = null
     private set
@@ -109,95 +80,6 @@ class ShareIntentReceiverActivity : android.app.Activity {
     return true
   }
 
-  fun launchFromShare(
-    text: String?,
-    subject: String?,
-    permissions: PermissionCheckInput,
-    hotwordEnabled: Boolean = true,
-  ): Boolean {
-    val parsed = ShareTextParser.parse(text, subject)
-    lastParsed = parsed
-    if (parsed.isEmpty) {
-      failureReason = SHARE_EMPTY
-      isFinished = true
-      return false
-    }
-    val gate = StartupPermissionChecker.checkBeforeStart(StartupEntry.B_2, permissions)
-    lastPermissionGate = gate
-    if (!gate.allowedToStartFgs) {
-      isFinished = gate.activityFinished
-      if (gate.missingItems.isNotEmpty()) failureReason = MISSING_PERMISSION
-      return false
-    }
-    isFinished = false
-    val host = service ?: return false
-    val intake = ShareIntake(parsed.title, parsed.lat, parsed.lng, parsed.hasUrl)
-    if (host.isFgsRunning) {
-      // D1 mid-trip JVM path: apply share without restarting the trip.
-      host.onShareIntake(intake)
-      fgsStartedReceived = true
-      isFinished = true
-      return true
-    }
-    launchStartedAtMs = clockMs()
-    host.startInForeground(
-      entry = StartupEntry.B_2,
-      recordAudioGranted = permissions.recordAudioGranted,
-      hotwordEnabled = hotwordEnabled,
-      onFgsStarted = {
-        if (!bootstrapTimedOut) {
-          fgsStartedReceived = true
-          isFinished = true
-          host.onShareIntake(intake)
-        }
-        clearHandshake()
-      },
-    )
-    val timeoutListener: () -> Unit = {
-      markBootstrapTimedOut()
-      clearHandshake()
-    }
-    bootstrapTimeoutListener = timeoutListener
-    FloatingBubbleService.addBootstrapTimeoutListener(timeoutListener)
-    return true
-  }
-
-  fun onHandshakeTick() {
-    if (fgsStartedReceived || lastPermissionGate?.allowedToStartFgs == false) return
-    val elapsed = clockMs() - launchStartedAtMs
-    if (!fgsStartedReceived && elapsed >= NativeConfig.FGS_BOOTSTRAP_TIMEOUT_MS) {
-      markBootstrapTimedOut()
-      clearHandshake()
-    }
-  }
-
-  private fun putShareExtras(intent: android.content.Intent, parsed: ParsedShare) {
-    if (parsed.title != null) {
-      intent.putExtra(FloatingBubbleService.EXTRA_SHARE_TITLE, parsed.title)
-    }
-    if (parsed.lat != null && parsed.lng != null) {
-      intent.putExtra(FloatingBubbleService.EXTRA_SHARE_LAT, parsed.lat)
-      intent.putExtra(FloatingBubbleService.EXTRA_SHARE_LNG, parsed.lng)
-    }
-    intent.putExtra(FloatingBubbleService.EXTRA_SHARE_HAS_URL, parsed.hasUrl)
-  }
-
-  private fun markBootstrapTimedOut(): Boolean {
-    if (fgsStartedReceived || bootstrapTimedOut) return false
-    bootstrapTimedOut = true
-    failureReason = FGS_BOOTSTRAP_TIMEOUT
-    runCatching {
-      android.util.Log.w(
-        "ShareIntentReceiverActivity",
-        "bootstrap timeout reason=FGS_BOOTSTRAP_TIMEOUT limitMs=${NativeConfig.FGS_BOOTSTRAP_TIMEOUT_MS} service=${if (service != null) "bound" else "none"}",
-      )
-    }
-    isFinished = true
-    service?.onBootstrapTimedOut()
-    return true
-  }
-
-  // D15: copy of FgsBootstrapActivity readPermissions / postRepairNotification (no refactor).
   private fun readPermissions(): PermissionCheckInput {
     val fine = granted(android.Manifest.permission.ACCESS_FINE_LOCATION)
     val coarse = granted(android.Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -240,16 +122,8 @@ class ShareIntentReceiverActivity : android.app.Activity {
     manager.notify(REPAIR_NOTIFICATION_ID, notification)
   }
 
-  private fun clearHandshake() {
-    fgsStartedListener?.let { FloatingBubbleService.removeFgsStartedListener(it) }
-    fgsStartedListener = null
-    bootstrapTimeoutListener?.let { FloatingBubbleService.removeBootstrapTimeoutListener(it) }
-    bootstrapTimeoutListener = null
-  }
-
   companion object {
     const val MISSING_PERMISSION = "MISSING_PERMISSION"
-    const val FGS_BOOTSTRAP_TIMEOUT = "FGS_BOOTSTRAP_TIMEOUT"
     const val SHARE_EMPTY = "SHARE_EMPTY"
     const val REPAIR_NOTIFICATION_ID = 2
     const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"

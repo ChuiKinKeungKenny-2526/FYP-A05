@@ -75,7 +75,6 @@ class OverlayBridgeTest {
       private set
     override var channelMounted: Boolean = false
     override val capabilityChecker: VoiceCapabilityChecker = VoiceCapabilityChecker(probe)
-    override val tripStateMachine: TripStateMachine = TripStateMachine()
     val service: FloatingBubbleService = FloatingBubbleService(capabilityChecker)
     private val strings = mutableMapOf<String, String>()
     private val bools = mutableMapOf<String, Boolean>()
