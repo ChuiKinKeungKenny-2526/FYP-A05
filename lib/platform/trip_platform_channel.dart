@@ -141,6 +141,7 @@ class ChannelTripPlatform implements TripPlatform {
           code: map['code'] as String? ?? 'UNKNOWN',
           text: map['text'] as String? ?? '',
           destinationName: map['destinationName'] as String?,
+          preferenceOverride: map['preferenceOverride'] as String?,
           confirmed: map['confirmed'] == true,
           lowConfidence: map['lowConfidence'] == true,
           blockedAsSelfHearing: map['blockedAsSelfHearing'] == true,

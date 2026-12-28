@@ -11,6 +11,8 @@ import 'package:copilot/core/trip/today_trip_sync.dart';
 import 'package:copilot/core/trip/trip_controller.dart';
 import 'package:copilot/core/trip/trip_ports.dart';
 import 'package:copilot/core/trip/trip_types.dart';
+import 'package:copilot/core/voice/voice_capability.dart';
+import 'package:copilot/core/voice/zh_hk_templates.dart';
 import 'package:copilot/features/nav_shell/nav_shell_screen.dart';
 import 'package:copilot/features/nav_shell/recommend_cards_strip.dart';
 import 'package:flutter/material.dart';
@@ -105,7 +107,7 @@ class _NoSync implements SyncApi {
 }
 
 class _RecordingController extends TripController {
-  _RecordingController()
+  _RecordingController({super.navEngine})
     : super(
         platform: _Platform(),
         api: ApiClient(_DeadTransport(), sleeper: (_) async {}),
@@ -320,6 +322,37 @@ void main() {
       );
     },
   );
+
+  testWidgets('Step 0B chrome_mute stays synced with TripSnapshot.navMuted and voice commands', (tester) async {
+    final nav = FakeNavEngine();
+    final controller = _RecordingController(navEngine: nav);
+    await controller.start(
+      StartupEntry.a2,
+      voice: const CapabilitySnapshot(
+        stt: CapabilityStatus.available,
+        tts: CapabilityStatus.available,
+        mode: TripVoiceMode.fullVoice,
+        voiceInputEnabled: true,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NavShellScreen(controller: controller, navEngine: nav),
+      ),
+    );
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+    await tester.tap(find.byKey(const Key('chrome_mute')));
+    await tester.pump();
+    expect(controller.snapshot.navMuted, isTrue);
+    expect(nav.turnByTurnAudioEnabled, isFalse);
+    expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+
+    controller.onVoiceUtterance(code: 'UNMUTE_NAV');
+    await tester.pump();
+    expect(controller.snapshot.navMuted, isFalse);
+    expect(nav.turnByTurnAudioEnabled, isTrue);
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+  });
 }
 
 class _FailedRouteNav extends FakeNavEngine {

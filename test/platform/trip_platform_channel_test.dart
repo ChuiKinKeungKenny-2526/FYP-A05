@@ -211,6 +211,78 @@ void main() {
     expect(controller.snapshot.voiceInputBlocked, 'NO_RECOGNIZER');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
   });
+
+  test('onVoiceUtterance forwards preferenceOverride and dual-mute commands', () async {
+    final channel = MethodChannel(ChannelTripPlatform.name);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'startTripFgs') return true;
+      return null;
+    });
+    final platform = ChannelTripPlatform(channel);
+    final store = TodayTripStore(MemoryPrefsPort(), hktDateOf: (_) => '2026-10-26');
+    final controller = TripController(
+      platform: platform,
+      api: ApiClient(_CardTransport(), sleeper: (_) async {}),
+      store: store,
+      sync: TodayTripSync(store, _NoSync(), _Online()),
+      nowMs: () => 1,
+      delay: (_) async {},
+      sessionIdFactory: () => 'sess_voice_override',
+    );
+    platform.bind(controller);
+    await controller.start(
+      StartupEntry.a2,
+      voice: const CapabilitySnapshot(
+        stt: CapabilityStatus.available,
+        tts: CapabilityStatus.available,
+        mode: TripVoiceMode.fullVoice,
+        voiceInputEnabled: true,
+      ),
+    );
+    const codec = StandardMethodCodec();
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      ChannelTripPlatform.name,
+      codec.encodeMethodCall(const MethodCall('onVoiceUtterance', {
+        'text': '搵個錶位',
+        'confidence': 0.95,
+        'code': 'METER_PREFERENCE_OVERRIDE',
+        'preferenceOverride': 'METERS_FOCUS',
+        'lowConfidence': false,
+        'blockedAsSelfHearing': false,
+      })),
+      (_) {},
+    );
+    expect(controller.preferenceCode, 'METERS_FOCUS');
+
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      ChannelTripPlatform.name,
+      codec.encodeMethodCall(const MethodCall('onVoiceUtterance', {
+        'text': '導航靜音',
+        'confidence': 0.95,
+        'code': 'MUTE_NAV',
+        'preferenceOverride': 'NONE',
+        'lowConfidence': false,
+        'blockedAsSelfHearing': false,
+      })),
+      (_) {},
+    );
+    expect(controller.snapshot.navMuted, isTrue);
+
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      ChannelTripPlatform.name,
+      codec.encodeMethodCall(const MethodCall('onVoiceUtterance', {
+        'text': '副駕靜音',
+        'confidence': 0.95,
+        'code': 'MUTE_COPILOT',
+        'preferenceOverride': 'NONE',
+        'lowConfidence': false,
+        'blockedAsSelfHearing': false,
+      })),
+      (_) {},
+    );
+    expect(controller.snapshot.copilotMuted, isTrue);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  });
 }
 
 class _CardTransport implements ApiTransport {

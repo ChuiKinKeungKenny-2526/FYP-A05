@@ -20,6 +20,7 @@ import 'package:copilot/core/trip/today_trip_sync.dart';
 import 'package:copilot/core/trip/trip_controller.dart';
 import 'package:copilot/core/trip/trip_ports.dart';
 import 'package:copilot/core/trip/trip_types.dart';
+import 'package:copilot/core/voice/voice_capability.dart';
 import 'package:copilot/core/voice/zh_hk_templates.dart';
 import 'package:copilot/platform/trip_platform_channel.dart';
 import 'package:copilot/v2/cockpit_screen.dart';
@@ -131,7 +132,7 @@ class _Online implements NetworkStatusProvider {
 }
 
 class _RecordingController extends TripController {
-  _RecordingController()
+  _RecordingController({super.navEngine})
       : super(
           platform: _Platform(),
           api: ApiClient(_DeadTransport(), sleeper: (_) async {}),
@@ -460,6 +461,37 @@ void main() {
         expect(find.text(label), findsOneWidget);
       }
       expect(find.byType(ParkingDeck), findsNothing);
+    });
+
+    testWidgets('chrome_mute reflects TripSnapshot.navMuted and syncs with voice MUTE_NAV/UNMUTE_NAV', (tester) async {
+      final nav = FakeNavEngine();
+      final controller = _RecordingController(navEngine: nav);
+      await controller.start(
+        StartupEntry.a2,
+        voice: const CapabilitySnapshot(
+          stt: CapabilityStatus.available,
+          tts: CapabilityStatus.available,
+          mode: TripVoiceMode.fullVoice,
+          voiceInputEnabled: true,
+        ),
+      );
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: nav))));
+      expect(find.text('靜音'), findsOneWidget);
+      expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('chrome_mute')));
+      await tester.pump();
+      expect(controller.snapshot.navMuted, isTrue);
+      expect(nav.turnByTurnAudioEnabled, isFalse);
+      expect(find.text('開聲'), findsOneWidget);
+      expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+
+      controller.onVoiceUtterance(code: 'UNMUTE_NAV');
+      await tester.pump();
+      expect(controller.snapshot.navMuted, isFalse);
+      expect(nav.turnByTurnAudioEnabled, isTrue);
+      expect(find.text('靜音'), findsOneWidget);
+      expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
     });
 
     testWidgets('P opens existing cards, retries recommend when empty, and deck close works', (tester) async {

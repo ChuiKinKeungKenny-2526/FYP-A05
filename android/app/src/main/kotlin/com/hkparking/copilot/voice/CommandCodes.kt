@@ -11,6 +11,10 @@ enum class CommandCode {
   SET_DESTINATION,
   ON_SITE,
   METER_PREFERENCE_OVERRIDE,
+  MUTE_NAV,
+  UNMUTE_NAV,
+  MUTE_COPILOT,
+  UNMUTE_COPILOT,
   UNKNOWN,
 }
 
@@ -94,15 +98,27 @@ object CommandCodes {
   }
 
   private fun mapUtterance(text: String): ParseResult {
+    val core = stripWakeAndPunctuation(text)
+    if (UNMUTE_NAV_TOKENS.any { core.contains(it) }) {
+      return ParseResult(code = CommandCode.UNMUTE_NAV)
+    }
+    if (UNMUTE_COPILOT_TOKENS.any { core.contains(it) }) {
+      return ParseResult(code = CommandCode.UNMUTE_COPILOT)
+    }
+    if (isCancel(core)) {
+      return ParseResult(code = CommandCode.CANCEL)
+    }
+    if (MUTE_NAV_TOKENS.any { core.contains(it) }) {
+      return ParseResult(code = CommandCode.MUTE_NAV)
+    }
+    if (MUTE_COPILOT_TOKENS.any { core.contains(it) }) {
+      return ParseResult(code = CommandCode.MUTE_COPILOT)
+    }
     if (text.contains("搵個錶位") || text.contains("想泊街錶")) {
       return ParseResult(
         code = CommandCode.METER_PREFERENCE_OVERRIDE,
         preferenceOverride = PreferenceOverride.METERS_FOCUS,
       )
-    }
-    val normalized = text.trim().trim('。', '！', '!', '？', '?', '，', ',')
-    if (normalized in CANCEL_TOKENS) {
-      return ParseResult(code = CommandCode.CANCEL)
     }
     if (text.contains("詳細啲")) {
       return ParseResult(code = CommandCode.SHOW_DETAILS)
@@ -124,6 +140,20 @@ object CommandCodes {
       return ParseResult(code = CommandCode.FIND_PARKING)
     }
     return ParseResult(code = CommandCode.UNKNOWN)
+  }
+
+  private fun stripWakeAndPunctuation(text: String): String {
+    var current = text.trim().trim(*TRIM_PUNCTUATION)
+    current = WAKE_PREFIX.replace(current, "").trim().trim(*TRIM_PUNCTUATION)
+    return current
+  }
+
+  private fun isCancel(core: String): Boolean {
+    if (core.isEmpty()) return false
+    if (CANCEL_CONTAINS_TOKENS.any { core.contains(it) }) return true
+    if (CANCEL_PREFIX_TOKENS.any { core.startsWith(it) }) return true
+    val withoutParkingTerms = core.replace("停車", "").replace("停泊", "")
+    return withoutParkingTerms.contains("停")
   }
 
   private fun extractDestination(text: String): String? {
@@ -168,7 +198,14 @@ object CommandCodes {
     return text == "好" || text.startsWith("好，") || text.startsWith("好,") || text.startsWith("好 ")
   }
 
-  private val CANCEL_TOKENS = listOf("唔使", "取消", "收埋", "唔好", "等等")
+  private val UNMUTE_NAV_TOKENS = listOf("開返導航聲", "恢復導航聲", "取消導航靜音", "開導航聲", "導航開聲")
+  private val UNMUTE_COPILOT_TOKENS = listOf("開返聲", "取消靜音", "恢復語音", "開返副駕聲", "副駕開聲", "開聲")
+  private val MUTE_NAV_TOKENS = listOf("導航靜音", "熄導航聲", "關導航聲", "熄咗導航聲", "靜音導航")
+  private val MUTE_COPILOT_TOKENS = listOf("副駕靜音", "靜音", "收聲", "熄副駕聲", "關閉副駕語音")
+  private val CANCEL_CONTAINS_TOKENS = listOf("唔使", "唔洗", "算啦", "取消", "收埋", "等等", "唔好再講", "唔好講", "唔好啦")
+  private val CANCEL_PREFIX_TOKENS = listOf("唔好")
+  private val WAKE_PREFIX = Regex("""^(?:泊車助手|泊得住)[，,、\s]*""")
+  private val TRIM_PUNCTUATION = charArrayOf('。', '！', '!', '？', '?', '，', ',', '、', '…')
   private val NEXT_TOKENS = listOf("有冇第二個", "下一個", "轉場")
   private val ON_SITE_TOKENS = listOf("附近", "呢度", "而家位置")
   private val FIND_TOKENS = listOf("我要泊車", "泊車", "搵位", "出發")

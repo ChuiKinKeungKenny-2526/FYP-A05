@@ -292,7 +292,55 @@ class VoiceAndTtsTest {
       CommandCode.CONFIRM_TARGET,
       CommandCodes.parse("去呢個", ParseContext(pendingQuestion = PendingQuestion.RECOMMENDATION_CONFIRM)).code,
     )
-    assertEquals(CommandCode.UNKNOWN, CommandCodes.parse("唔好去朗豪坊").code)
+    assertEquals(CommandCode.CANCEL, CommandCodes.parse("唔好去朗豪坊").code)
+  }
+
+  @Test
+  fun step0bRelaxedCancelAndDualMuteCommandsAndPriorities() {
+    listOf(
+      "唔使",
+      "唔使你啦",
+      "唔洗",
+      "算啦",
+      "取消",
+      "收埋",
+      "唔好",
+      "唔好再講",
+      "等等",
+      "停",
+      "停啦",
+      "泊車助手，停",
+    ).forEach { utterance ->
+      val parsed = CommandCodes.parse(utterance)
+      assertEquals("utterance=$utterance", CommandCode.CANCEL, parsed.code)
+      assertTrue("utterance=$utterance", parsed.accepted)
+    }
+
+    // CANCEL always beats destination extraction, meter override, and mute commands
+    listOf("唔使去朗豪坊", "算啦去海港城", "取消去圓方", "唔使搵個錶位", "唔使，收聲").forEach { utterance ->
+      assertEquals("utterance=$utterance", CommandCode.CANCEL, CommandCodes.parse(utterance).code)
+    }
+
+    // Guards against false positives
+    assertEquals(CommandCode.UNKNOWN, CommandCodes.parse("好唔好").code)
+    val plaza = CommandCodes.parse("想轉去太古廣場停車場")
+    assertEquals(CommandCode.SET_DESTINATION, plaza.code)
+    assertEquals("太古廣場", plaza.destinationName)
+    assertNotEquals(CommandCode.CANCEL, CommandCodes.parse("去停車場").code)
+
+    // Dual mute commands
+    listOf("導航靜音", "熄導航聲", "關導航聲", "泊車助手，熄導航聲").forEach { utterance ->
+      assertEquals("utterance=$utterance", CommandCode.MUTE_NAV, CommandCodes.parse(utterance).code)
+    }
+    listOf("開返導航聲", "恢復導航聲", "取消導航靜音", "泊車助手，開返導航聲").forEach { utterance ->
+      assertEquals("utterance=$utterance", CommandCode.UNMUTE_NAV, CommandCodes.parse(utterance).code)
+    }
+    listOf("副駕靜音", "靜音", "收聲").forEach { utterance ->
+      assertEquals("utterance=$utterance", CommandCode.MUTE_COPILOT, CommandCodes.parse(utterance).code)
+    }
+    listOf("開返聲", "取消靜音").forEach { utterance ->
+      assertEquals("utterance=$utterance", CommandCode.UNMUTE_COPILOT, CommandCodes.parse(utterance).code)
+    }
   }
 
   @Test

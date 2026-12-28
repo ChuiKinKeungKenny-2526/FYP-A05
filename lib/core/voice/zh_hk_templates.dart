@@ -25,6 +25,9 @@ class ZhHkTemplates {
   static const String METER_STALE_SPOKEN = '附近可能有咪錶，資料暫時未更新';
   static const String METER_STALE_UI = '咪錶資料暫時未更新';
   static const String LOW_CONFIDENCE = '太嘈聽唔清，稍後再試';
+  static const String VOICE_RETRY_ONLINE = '唔好意思聽唔太清，可以再講多次嗎？';
+  static const String VOICE_RETRY_OFFLINE = '而家冇網絡，我聽唔明，可以講簡單啲例如『搵車位』。';
+  static const String VOICE_RETRY_EXHAUSTED = '暫時聽唔清，有需要再叫我';
   static const String ASK_DESTINATION = '去邊度？';
   static const String TAP_CAPSULE = '請拍一拍膠囊答我';
   static const String NOTIFICATION_BODY = '🅿️ 需要搵車位就撳我';

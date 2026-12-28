@@ -186,6 +186,7 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
         "confidence" to confidence,
         "code" to parsed.code.name,
         "destinationName" to parsed.destinationName,
+        "preferenceOverride" to parsed.preferenceOverride.name,
         "confirmed" to parsed.confirmed,
         "lowConfidence" to parsed.lowConfidence,
         "blockedAsSelfHearing" to parsed.blockedAsSelfHearing,
