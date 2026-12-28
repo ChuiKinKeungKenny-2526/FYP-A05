@@ -81,3 +81,6 @@ venv/
 *.tfvars
 *.tfvars.json
 !ci/terraform-ci.tfvars
+
+# Backend Docker build staging copy (root assets/utility -> server/assets/utility)
+server/assets/utility/
