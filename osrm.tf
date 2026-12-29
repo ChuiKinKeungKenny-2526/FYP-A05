@@ -155,7 +155,7 @@ output "osrm_service_url" {
 output "osrm_backend_env_vars" {
   value = {
     OSRM_BASE_URL = var.osrm_enabled ? google_cloud_run_v2_service.osrm_hk[0].uri : ""
-    OSRM_ENABLED  = "false"
+    OSRM_ENABLED  = var.osrm_enabled ? "true" : "false"
   }
-  description = "Reference backend-ai-service env vars. Keep OSRM_ENABLED=false until live golden route verification succeeds."
+  description = "Reference backend-ai-service env vars synced with osrm_enabled."
 }

@@ -236,6 +236,30 @@ resource "google_cloud_run_v2_service" "backend" {
         name  = "CAPACITY_BOOTSTRAP_ENABLED"
         value = var.backend_capacity_bootstrap_enabled
       }
+      env {
+        name  = "OSRM_BASE_URL"
+        value = var.osrm_enabled ? google_cloud_run_v2_service.osrm_hk[0].uri : ""
+      }
+      env {
+        name  = "OSRM_ENABLED"
+        value = var.osrm_enabled ? "true" : "false"
+      }
+      env {
+        name  = "VOICE_CLOUD_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "VOICE_CLOUD_PROVIDER"
+        value = "vertex_ai"
+      }
+      env {
+        name  = "VERTEX_AI_LOCATION"
+        value = var.vertex_ai_location
+      }
+      env {
+        name  = "GEMINI_FLASH_LITE_MODEL"
+        value = var.gemini_flash_lite_model
+      }
     }
   }
 
@@ -279,6 +303,7 @@ resource "google_cloud_run_v2_service" "backend" {
   depends_on = [
     google_project_service.required_apis,
     google_project_iam_member.firestore_user,
+    google_project_iam_member.vertex_ai_user,
     google_storage_bucket_iam_member.snapshot_reader,
     google_storage_bucket_iam_member.snapshot_runtime_writer_live,
     google_secret_manager_secret_iam_member.api_key_accessor,

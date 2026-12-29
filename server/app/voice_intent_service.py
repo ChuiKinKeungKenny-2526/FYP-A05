@@ -14,6 +14,7 @@ import binascii
 import json
 import logging
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -39,6 +40,10 @@ from .voice_intent_schema import (
 logger = logging.getLogger(__name__)
 
 _MAX_BASE64_CHARS = 400_000
+_METADATA_ACCESS_TOKEN_URL = (
+    "http://metadata.google.internal/computeMetadata/v1/instance/"
+    "service-accounts/default/token"
+)
 _ALLOWED_AUDIO_MIME_PREFIX = "audio/"
 _ALLOWED_AUDIO_MIME_TYPES = frozenset(
     {
@@ -100,29 +105,140 @@ def _default_urlopen(request: urllib.request.Request, timeout: float):
 
 
 class GeminiRestClient:
-    """Thin stdlib urllib client for Gemini Decision 2 and Gemini 3.1 Flash-Lite REST APIs."""
+    """Thin stdlib urllib client for AI Studio and Vertex AI Gemini REST APIs."""
 
     def __init__(
         self,
         settings: Settings,
         *,
         opener: Callable[[urllib.request.Request, float], Any] | None = None,
+        token_provider: Callable[[], str] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._settings = settings
         self._opener = opener if opener is not None else _default_urlopen
+        self._token_provider = token_provider
+        self._clock = clock
+        self._token_lock = threading.Lock()
+        self._cached_token: str | None = None
+        self._token_expires_at: float = 0.0
 
-    def _post_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers = {
-            "Content-Type": "application/json",
-            "x-goog-api-key": self._settings.gemini_api_key,
-        }
-        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-        with self._opener(request, self._settings.voice_cloud_timeout_seconds) as response:
+    @property
+    def _is_vertex_ai(self) -> bool:
+        return self._settings.voice_cloud_provider == "vertex_ai"
+
+    def _invalidate_token(self) -> None:
+        with self._token_lock:
+            self._cached_token = None
+            self._token_expires_at = 0.0
+
+    def _fetch_metadata_access_token(self) -> tuple[str, float]:
+        request = urllib.request.Request(
+            _METADATA_ACCESS_TOKEN_URL,
+            headers={"Metadata-Flavor": "Google"},
+            method="GET",
+        )
+        timeout = min(2.0, self._settings.voice_cloud_timeout_seconds)
+        with self._opener(request, timeout) as response:
             raw = response.read().decode("utf-8")
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
+            raise ValueError("GCP metadata token response must be a JSON object")
+        raw_token = parsed.get("access_token")
+        token = raw_token.strip() if isinstance(raw_token, str) else ""
+        if not token:
+            raise ValueError("GCP metadata server returned an empty access token")
+        ttl = float(self._settings.vertex_token_cache_ttl_seconds)
+        raw_expires_in = parsed.get("expires_in")
+        if (
+            not isinstance(raw_expires_in, bool)
+            and isinstance(raw_expires_in, (int, float))
+            and raw_expires_in > 0
+        ):
+            ttl = min(ttl, max(1.0, float(raw_expires_in) - 60.0))
+        return token, ttl
+
+    def _get_vertex_access_token(self) -> str:
+        now = self._clock()
+        with self._token_lock:
+            if self._cached_token is not None and now < self._token_expires_at:
+                return self._cached_token
+
+        if self._token_provider is not None:
+            raw_token = self._token_provider()
+            token = raw_token.strip() if isinstance(raw_token, str) else ""
+            if not token:
+                raise RuntimeError("Vertex AI token_provider returned an empty token")
+            ttl = float(self._settings.vertex_token_cache_ttl_seconds)
+        else:
+            token, ttl = self._fetch_metadata_access_token()
+
+        with self._token_lock:
+            self._cached_token = token
+            self._token_expires_at = self._clock() + ttl
+        return token
+
+    def _generate_content_url(self, model: str) -> str:
+        if self._is_vertex_ai:
+            project_id = (self._settings.project_id or "").strip()
+            if not project_id:
+                raise ValueError("PROJECT_ID is required when voice_cloud_provider='vertex_ai'")
+            location = (self._settings.vertex_ai_location or "global").strip() or "global"
+            if location == "global":
+                return (
+                    f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
+                    f"/locations/global/publishers/google/models/{model}:generateContent"
+                )
+            return (
+                f"https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}"
+                f"/locations/{location}/publishers/google/models/{model}:generateContent"
+            )
+        base_url = self._settings.gemini_api_base_url.rstrip("/")
+        return f"{base_url}/models/{model}:generateContent"
+
+    def _build_auth_headers(self) -> dict[str, str]:
+        if self._is_vertex_ai:
+            return {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self._get_vertex_access_token()}",
+            }
+        return {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self._settings.gemini_api_key,
+        }
+
+    def _post_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        max_attempts = 2 if self._is_vertex_ai else 1
+        raw = ""
+        for attempt in range(max_attempts):
+            headers = self._build_auth_headers()
+            request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+            try:
+                with self._opener(request, self._settings.voice_cloud_timeout_seconds) as response:
+                    raw = response.read().decode("utf-8")
+                break
+            except urllib.error.HTTPError as error:
+                if self._is_vertex_ai and error.code == 401 and attempt == 0:
+                    self._invalidate_token()
+                    continue
+                raise
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
             raise ValueError("Gemini REST response must be a JSON object")
+        return parsed
+
+    @staticmethod
+    def _extract_generate_content_json(data: dict[str, Any], *, label: str) -> dict[str, Any]:
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise ValueError(f"{label} returned no candidates")
+        content_parts = (candidates[0].get("content") or {}).get("parts") or []
+        if not content_parts or "text" not in content_parts[0]:
+            raise ValueError(f"{label} returned empty text part")
+        parsed = json.loads(content_parts[0]["text"])
+        if not isinstance(parsed, dict):
+            raise ValueError(f"{label} JSON output must be an object")
         return parsed
 
     def classify_confirmation(
@@ -133,6 +249,61 @@ class GeminiRestClient:
         audio_mime_type: str,
         pending: PendingConfirmContext,
     ) -> Decision2Result:
+        if self._is_vertex_ai:
+            url = self._generate_content_url(self._settings.gemini_flash_lite_model)
+            context_note = (
+                "You are a confirmation classifier for a Hong Kong Cantonese driving copilot. "
+                "Only return the strict JSON schema. "
+                f"Pending confirmation intent={pending.intent.value}"
+                + (f", target={pending.target_name}" if pending.target_name else "")
+                + ". Choose the driver's response to the pending diversion/navigation "
+                "confirmation prompt."
+            )
+            parts: list[dict[str, Any]] = [{"text": context_note}]
+            if text:
+                parts.append({"text": f"Driver reply: {text}"})
+            if audio_base64:
+                parts.append(
+                    {
+                        "inlineData": {
+                            "mimeType": audio_mime_type,
+                            "data": audio_base64,
+                        }
+                    }
+                )
+            payload: dict[str, Any] = {
+                "contents": [{"role": "user", "parts": parts}],
+                "generationConfig": {
+                    "temperature": 0.0,
+                    "thinkingConfig": {"thinkingBudget": 0},
+                    "responseMimeType": "application/json",
+                    "responseSchema": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "choice": {
+                                "type": "STRING",
+                                "enum": list(DECISION_2_OPTIONS),
+                            },
+                            "confidence": {
+                                "type": "NUMBER",
+                            },
+                        },
+                        "required": ["choice"],
+                    },
+                },
+            }
+            data = self._post_json(url, payload)
+            parsed = self._extract_generate_content_json(data, label="Vertex AI confirmation")
+            raw_choice = str(parsed.get("choice") or "UNRELATED")
+            choice = raw_choice if raw_choice in DECISION_2_OPTIONS else "UNRELATED"
+            raw_conf = parsed.get("confidence")
+            confidence = (
+                float(raw_conf)
+                if not isinstance(raw_conf, bool) and isinstance(raw_conf, (int, float))
+                else None
+            )
+            return Decision2Result(choice=choice, confidence=confidence)
+
         base_url = self._settings.gemini_api_base_url.rstrip("/")
         url = f"{base_url}/decisions"
 
@@ -154,7 +325,7 @@ class GeminiRestClient:
                 }
             )
 
-        payload: dict[str, Any] = {
+        payload = {
             "model": self._settings.gemini_decision_model,
             "input": input_items,
             "questions": {
@@ -172,7 +343,11 @@ class GeminiRestClient:
         answer = (data.get("answers") or {}).get("confirmation") or {}
         choice = str(answer.get("choice") or "UNRELATED")
         raw_conf = answer.get("confidence")
-        confidence = float(raw_conf) if isinstance(raw_conf, (int, float)) else None
+        confidence = (
+            float(raw_conf)
+            if not isinstance(raw_conf, bool) and isinstance(raw_conf, (int, float))
+            else None
+        )
         return Decision2Result(choice=choice, confidence=confidence)
 
     def classify_utterance(
@@ -182,9 +357,7 @@ class GeminiRestClient:
         audio_base64: str | None,
         audio_mime_type: str,
     ) -> FlashLiteResult:
-        base_url = self._settings.gemini_api_base_url.rstrip("/")
-        model = self._settings.gemini_flash_lite_model
-        url = f"{base_url}/models/{model}:generateContent"
+        url = self._generate_content_url(self._settings.gemini_flash_lite_model)
 
         parts: list[dict[str, Any]] = [
             {
@@ -237,19 +410,15 @@ class GeminiRestClient:
             },
         }
         data = self._post_json(url, payload)
-        candidates = data.get("candidates") or []
-        if not candidates:
-            raise ValueError("Gemini Flash-Lite returned no candidates")
-        content_parts = (candidates[0].get("content") or {}).get("parts") or []
-        if not content_parts or "text" not in content_parts[0]:
-            raise ValueError("Gemini Flash-Lite returned empty text part")
-        parsed = json.loads(content_parts[0]["text"])
-        if not isinstance(parsed, dict):
-            raise ValueError("Gemini Flash-Lite JSON output must be an object")
+        parsed = self._extract_generate_content_json(data, label="Gemini Flash-Lite")
         raw_dest = parsed.get("destination_name")
         destination_name = raw_dest.strip() if isinstance(raw_dest, str) and raw_dest.strip() else None
         raw_conf = parsed.get("confidence")
-        confidence = float(raw_conf) if isinstance(raw_conf, (int, float)) else None
+        confidence = (
+            float(raw_conf)
+            if not isinstance(raw_conf, bool) and isinstance(raw_conf, (int, float))
+            else None
+        )
         return FlashLiteResult(
             intent=str(parsed.get("intent") or VoiceIntent.UNKNOWN.value),
             destination_name=destination_name,
@@ -715,14 +884,24 @@ class VoiceIntentService:
                 SourceLayer.FALLBACK,
                 "voice_cloud_disabled",
             )
-        if self._injected_client is None and not self._settings.gemini_api_key:
-            return (
-                VoiceIntent.UNKNOWN,
-                None,
-                None,
-                SourceLayer.FALLBACK,
-                "missing_gemini_api_key",
-            )
+        if self._injected_client is None:
+            if self._settings.voice_cloud_provider == "vertex_ai":
+                if not (self._settings.project_id or "").strip():
+                    return (
+                        VoiceIntent.UNKNOWN,
+                        None,
+                        None,
+                        SourceLayer.FALLBACK,
+                        "missing_project_id",
+                    )
+            elif not self._settings.gemini_api_key:
+                return (
+                    VoiceIntent.UNKNOWN,
+                    None,
+                    None,
+                    SourceLayer.FALLBACK,
+                    "missing_gemini_api_key",
+                )
 
         client = self._get_cloud_client()
         try:
@@ -786,9 +965,18 @@ class VoiceIntentService:
                 SourceLayer.FALLBACK,
                 "cloud_timeout",
             )
+        except urllib.error.HTTPError as error:
+            logger.warning("Layer 2 cloud voice HTTP error: status=%s", error.code)
+            return (
+                VoiceIntent.UNKNOWN,
+                None,
+                None,
+                SourceLayer.FALLBACK,
+                "cloud_error",
+            )
         except urllib.error.URLError as error:
             reason = "cloud_timeout" if isinstance(error.reason, TimeoutError) else "cloud_error"
-            logger.warning("Layer 2 cloud voice URL error: %s", error.reason)
+            logger.warning("Layer 2 cloud voice URL error: %s", type(error.reason).__name__)
             return (
                 VoiceIntent.UNKNOWN,
                 None,
@@ -797,7 +985,7 @@ class VoiceIntentService:
                 reason,
             )
         except Exception as error:
-            logger.warning("Layer 2 cloud voice routing error: %s", error)
+            logger.warning("Layer 2 cloud voice routing error: %s", type(error).__name__)
             return (
                 VoiceIntent.UNKNOWN,
                 None,
