@@ -25,3 +25,6 @@ HKP_USE_SIM_LOCATION=
 # --- 可選：驗收並行安裝身份（只限 debug；格式須符合 [a-z][a-z0-9]{0,15}）---
 HKP_ACCEPTANCE_TAG=
 HKP_ACCEPTANCE_LABEL=
+
+# --- 可選：Picovoice Porcupine 喚醒詞（只限本機，嚴禁 commit；留空則自動停用並退回關閉／撳掣）---
+PICOVOICE_ACCESS_KEY=

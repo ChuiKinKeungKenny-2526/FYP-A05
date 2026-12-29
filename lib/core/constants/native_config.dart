@@ -60,4 +60,7 @@ class NativeConfig {
   static const int API_IO_POOL_CORE = 2;
   static const int API_IO_POOL_MAX = 6;
   static const int ON_SITE_GPS_ACCURACY_MAX_M = 100;
+  static const String WAKE_PHRASE = 'Hey Parking';
+  static const int CHIME_TO_STT_DELAY_MS = 200;
+  static const int WAKE_TELEMETRY_MAX_EVENTS = 20;
 }

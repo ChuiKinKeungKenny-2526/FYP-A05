@@ -6,6 +6,7 @@ import 'package:copilot/core/demo/utility_demo_scenarios.dart';
 import 'package:copilot/core/platform/overlay_channel.dart';
 import 'package:copilot/core/platform/trip_permissions.dart';
 import 'package:copilot/core/utility/utility_models.dart';
+import 'package:copilot/core/voice/wake_word_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -41,6 +42,7 @@ class _SettingsPageState extends State<SettingsPage> {
     OverlayChannel.tripStateListeners.add(_onNative);
     unawaited(_refresh());
     unawaited(_loadUtilityManifest());
+    unawaited(TripRuntime.instance.refreshWakeWordState());
   }
 
   Future<void> _loadUtilityManifest() async {
@@ -174,6 +176,156 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       );
     }
+  }
+
+  Future<void> _setWakeWordMode(WakeWordEngineMode mode) async {
+    final status = await TripRuntime.instance.setWakeWordMode(mode);
+    if (!mounted) return;
+    if (status.fellBackToOff) {
+      final reason = status.reasonFor(mode) ?? '未就緒';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${mode.label} 未就緒，已退回關閉／撳掣：$reason')),
+      );
+    }
+    setState(() {});
+  }
+
+  Widget _wakeWordSection() {
+    return V2Panel(
+      key: const Key('wakeword_settings_panel'),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.record_voice_over_rounded, size: 18, color: V2.textSecondary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '喚醒詞引擎（"Hey Parking"）',
+                  style: TextStyle(color: V2.text, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ValueListenableBuilder<WakeWordEngineMode>(
+            valueListenable: TripRuntime.instance.wakeWordModeNotifier,
+            builder: (context, selectedMode, _) => Row(
+              key: const Key('wakeword_mode_selector'),
+              children: [
+                for (final mode in WakeWordEngineMode.values) ...[
+                  if (mode != WakeWordEngineMode.values.first) const SizedBox(width: 8),
+                  Expanded(
+                    child: _WakeWordChoice(
+                      choiceKey: Key('wakeword_mode_${mode.wireName}'),
+                      label: mode.label,
+                      selected: selectedMode == mode,
+                      onTap: () => unawaited(_setWakeWordMode(mode)),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          ValueListenableBuilder<WakeWordStatus>(
+            valueListenable: TripRuntime.instance.wakeWordStatusNotifier,
+            builder: (context, status, _) {
+              final activeReason = status.reasonFor(status.configuredMode);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    key: const Key('wakeword_readiness_badges'),
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      V2Pill(
+                        key: const Key('wakeword_badge_porcupine'),
+                        label: status.porcupineReady ? 'Porcupine: 就緒' : 'Porcupine: 未就緒',
+                        foreground: status.porcupineReady ? V2.vacancyGo : V2.textMuted,
+                        background: status.porcupineReady ? V2.successPanel : V2.panelRaised,
+                        borderColor: status.porcupineReady ? V2.vacancyGo : V2.hairline,
+                      ),
+                      V2Pill(
+                        key: const Key('wakeword_badge_sherpa_onnx'),
+                        label: status.sherpaReady ? 'Sherpa-ONNX: 就緒' : 'Sherpa-ONNX: 未就緒',
+                        foreground: status.sherpaReady ? V2.vacancyGo : V2.textMuted,
+                        background: status.sherpaReady ? V2.successPanel : V2.panelRaised,
+                        borderColor: status.sherpaReady ? V2.vacancyGo : V2.hairline,
+                      ),
+                    ],
+                  ),
+                  if (status.fellBackToOff || (activeReason != null && activeReason.isNotEmpty)) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      status.fellBackToOff
+                          ? '已安全退回關閉／撳掣：${activeReason ?? '引擎未就緒'}'
+                          : activeReason!,
+                      key: const Key('wakeword_unavailable_note'),
+                      style: TextStyle(color: V2.notice, fontSize: 12, height: 1.35),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 4),
+          const Divider(),
+          ValueListenableBuilder<List<WakeWordTelemetryEntry>>(
+            valueListenable: TripRuntime.instance.wakeWordTelemetryNotifier,
+            builder: (context, entries, _) => ExpansionTile(
+              key: const Key('wakeword_telemetry_panel'),
+              shape: const RoundedRectangleBorder(),
+              collapsedShape: const RoundedRectangleBorder(),
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              iconColor: V2.textSecondary,
+              collapsedIconColor: V2.textMuted,
+              title: Text(
+                '觸發延遲與分數記錄（${entries.length}）',
+                style: TextStyle(color: V2.text, fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+              trailing: TextButton(
+                key: const Key('wakeword_telemetry_clear_btn'),
+                onPressed: entries.isEmpty
+                    ? null
+                    : () => unawaited(TripRuntime.instance.clearWakeWordTelemetry()),
+                child: const Text('清除'),
+              ),
+              children: entries.isEmpty
+                  ? [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '暫時未有喚醒詞觸發記錄',
+                          style: TextStyle(color: V2.textMuted, fontSize: 12),
+                        ),
+                      ),
+                    ]
+                  : [
+                      for (var i = 0; i < entries.length; i++)
+                        Padding(
+                          key: Key('wakeword_telemetry_item_$i'),
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${entries[i].mode.label} · ${entries[i].outcome} · 偵測 ${entries[i].detectLatencyMs}ms · 響鈴→STT ${entries[i].chimeToSttMs}ms'
+                              '${entries[i].score != null ? ' · 分數 ${entries[i].score!.toStringAsFixed(2)}' : ''}'
+                              '${entries[i].detail != null && entries[i].detail!.isNotEmpty ? ' · ${entries[i].detail}' : ''}',
+                              style: TextStyle(color: V2.textMuted, fontSize: 11.5, height: 1.35),
+                            ),
+                          ),
+                        ),
+                    ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _permissionRow(TripPermissionKind kind) {
@@ -423,6 +575,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const V2GroupLabel('語音與離線資料集'),
+          _wakeWordSection(),
+          const SizedBox(height: 12),
           V2Panel(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Column(
@@ -551,6 +705,49 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// 喚醒詞引擎 3 選 1 pill（關閉／撳掣／Porcupine／Sherpa-ONNX）。
+class _WakeWordChoice extends StatelessWidget {
+  const _WakeWordChoice({
+    required this.choiceKey,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Key choiceKey;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? V2.onSignalInk : V2.textSecondary;
+    return Material(
+      color: selected ? V2.signal : V2.panelRaised,
+      shape: StadiumBorder(side: BorderSide(color: selected ? Colors.transparent : V2.hairline, width: 1)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: choiceKey,
+        onTap: onTap,
+        child: SizedBox(
+          height: 40,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

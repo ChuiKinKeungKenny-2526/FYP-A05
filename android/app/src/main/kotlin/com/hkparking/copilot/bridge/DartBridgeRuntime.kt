@@ -163,6 +163,10 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
   private fun wireVoice() {
     Bindings.voiceInput.setUtteranceListener { text, confidence -> emitUtterance(text, confidence) }
     Bindings.voiceInput.setErrorListener { code -> emitVoiceError(code) }
+    val wakeManager = TripPlatformBridge.wakeWordManager()
+    service.ttsService.speakingStateListener = { speaking -> wakeManager.onTtsStateChanged(speaking) }
+    Bindings.voiceInput.setListeningStateListener { listening -> wakeManager.onSttStateChanged(listening) }
+    wakeManager.setTripActive(true)
   }
 
   internal fun emitVoiceError(code: String) {
@@ -195,12 +199,15 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
   }
 
   /// Dart 要求開／收咪（只限 bridge 已 wire；未開程唔會聽）。
-  fun startListening(hotword: Boolean): Boolean {
+  fun startListening(hotword: Boolean, chime: Boolean = false): Boolean {
     if (!wired) return false
     // Android 14+ while-in-use：App 唔見到時唔開咪（亦唔升級成 microphone FGS）；交返 Dart 轉手動。
     if (!com.hkparking.copilot.AppVisibility.foreground) {
       emitVoiceError(APP_NOT_VISIBLE_ERROR)
       return false
+    }
+    if (chime && !hotword) {
+      return TripPlatformBridge.wakeWordManager().triggerTapToTalkWithChime()
     }
     val started = runCatching { Bindings.voiceInput.startListening(hotword) }
     if (started.isFailure) {
@@ -215,6 +222,10 @@ class DartBridgeRuntime(private val service: FloatingBubbleService) {
   }
 
   private fun unwireVoice() {
+    val wakeManager = TripPlatformBridge.wakeWordManager()
+    wakeManager.setTripActive(false)
+    service.ttsService.speakingStateListener = null
+    Bindings.voiceInput.setListeningStateListener(null)
     Bindings.voiceInput.stopListening()
     Bindings.voiceInput.setErrorListener(null)
     Bindings.voiceInput.setUtteranceListener(null)

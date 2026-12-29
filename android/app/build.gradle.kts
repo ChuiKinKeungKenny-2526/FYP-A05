@@ -49,6 +49,8 @@ android {
 
         buildConfigField("String", "HKP_API_BASE_URL", hkpQuoted(hkpSetting("HKP_API_BASE_URL")))
         buildConfigField("String", "HKP_API_KEY", hkpQuoted(hkpSetting("HKP_API_KEY")))
+        // Step 3C：本機 Picovoice AccessKey（留空則 Porcupine 自動報告未就緒並退回關閉／撳掣，絕不 crash）。
+        buildConfigField("String", "PICOVOICE_ACCESS_KEY", hkpQuoted(hkpSetting("PICOVOICE_ACCESS_KEY")))
         // 只影響 debug：true = 改用 HttpApiTransport；release 一律打真雲端。
         buildConfigField("boolean", "HKP_USE_REAL_API", hkpSetting("HKP_USE_REAL_API").equals("true", ignoreCase = true).toString())
         buildConfigField("boolean", "HKP_USE_REAL_NAVIGATION", hkpSetting("HKP_USE_REAL_NAVIGATION").equals("true", ignoreCase = true).toString())
@@ -98,6 +100,10 @@ flutter {
 dependencies {
     // google_navigation_flutter 0.11.2 pulls navigation:7.9.0, which rejects desugar_jdk_libs < 2.1.5.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+    // Step 3C：可選本機喚醒詞 SDK（.aar/.jar 放 android/app/libs/，已 gitignore）；CI 冇檔時靜默跳過。
+    file("libs").listFiles { f -> f.isFile && (f.extension == "aar" || f.extension == "jar") }
+        ?.sorted()
+        ?.forEach { implementation(files(it)) }
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
 }

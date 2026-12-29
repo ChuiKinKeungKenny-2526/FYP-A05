@@ -64,11 +64,16 @@ class OverlayChannel {
   static Future<void> setPreferences({
     required String preference,
     required bool hotwordEnabled,
+    String? wakeWordMode,
   }) {
-    return channel.invokeMethod<void>('setPreferences', {
+    final payload = <String, Object?>{
       'preference': preference,
       'hotwordEnabled': hotwordEnabled,
-    });
+    };
+    if (wakeWordMode != null) {
+      payload['wakeWordMode'] = wakeWordMode;
+    }
+    return channel.invokeMethod<void>('setPreferences', payload);
   }
 
   static Future<dynamic> getTripState() {

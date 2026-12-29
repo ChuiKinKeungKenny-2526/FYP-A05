@@ -32,9 +32,20 @@ class SpeechVoiceInput(
 ) : VoiceInput {
   @Volatile private var listener: ((String, Double?) -> Unit)? = null
   @Volatile private var errorListener: ((String) -> Unit)? = null
+  @Volatile private var listeningStateListener: ((Boolean) -> Unit)? = null
   @Volatile var isListening: Boolean = false
     private set
   private var session = 0
+
+  override fun setListeningStateListener(listener: ((Boolean) -> Unit)?) {
+    listeningStateListener = listener
+  }
+
+  private fun setListeningState(active: Boolean) {
+    val changed = isListening != active
+    isListening = active
+    if (changed) runCatching { listeningStateListener?.invoke(active) }
+  }
 
   override fun setUtteranceListener(listener: ((String, Double?) -> Unit)?) {
     this.listener = listener
@@ -64,26 +75,26 @@ class SpeechVoiceInput(
       return
     }
     val mine = ++session
-    isListening = true
+    setListeningState(true)
     val callbacks = object : SpeechEngine.Callbacks {
       override fun onText(text: String, confidence: Double?) {
         if (mine != session || !isListening) return
-        isListening = false
+        setListeningState(false)
         if (text.isNotBlank()) listener?.invoke(text, confidence)
       }
 
       override fun onError(code: String) {
         if (mine != session) return
-        isListening = false
+        setListeningState(false)
         errorListener?.invoke(code)
       }
 
       override fun onEnd() {
-        if (mine == session) isListening = false
+        if (mine == session) setListeningState(false)
       }
     }
     runCatching { engine.start(locale, callbacks) }.onFailure {
-      isListening = false
+      setListeningState(false)
       errorListener?.invoke(CLIENT)
     }
   }
@@ -91,7 +102,7 @@ class SpeechVoiceInput(
   override fun stopListening() {
     session += 1 // 之後到嘅舊回呼一律丟棄
     if (!isListening) return
-    isListening = false
+    setListeningState(false)
     runCatching { engine.stop() }
   }
 

@@ -330,7 +330,13 @@ class OverlayBridge(private val host: OverlayHost) {
     val hotwordEnabled = args["hotwordEnabled"] as? Boolean ?: true
     host.writeString(PREF_KEY, preference)
     host.writeBoolean(HOTWORD_KEY, hotwordEnabled)
-    return ok(mapOf(PREF_KEY to preference, HOTWORD_KEY to hotwordEnabled))
+    val wakeWordMode = args["wakeWordMode"] as? String
+    if (wakeWordMode != null) {
+      host.writeString(WAKE_WORD_MODE_KEY, wakeWordMode)
+    }
+    val payload = mutableMapOf<String, Any?>(PREF_KEY to preference, HOTWORD_KEY to hotwordEnabled)
+    if (wakeWordMode != null) payload[WAKE_WORD_MODE_KEY] = wakeWordMode
+    return ok(payload)
   }
 
   private fun permissionStatus(): Map<String, Any?> {
@@ -379,6 +385,7 @@ class OverlayBridge(private val host: OverlayHost) {
     const val CHANNEL_NAME = "com.hkparking.copilot/overlay"
     const val PREF_KEY = "preference"
     const val HOTWORD_KEY = "hotwordEnabled"
+    const val WAKE_WORD_MODE_KEY = "wakeWordMode"
     const val GRANTED = "granted"
     const val DENIED = "denied"
     const val LEGACY_ENTRY_DISABLED = "LEGACY_ENTRY_DISABLED"

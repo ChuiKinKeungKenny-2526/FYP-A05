@@ -5,6 +5,7 @@ import '../core/trip/trip_controller.dart';
 import '../core/trip/trip_ports.dart';
 import '../core/trip/trip_types.dart';
 import '../core/voice/voice_capability.dart';
+import '../core/voice/wake_word_models.dart';
 import '../core/voice/zh_hk_templates.dart';
 
 class ChannelTripPlatform implements TripPlatform {
@@ -14,6 +15,8 @@ class ChannelTripPlatform implements TripPlatform {
 
   final MethodChannel channel;
   TripController? _controller;
+  void Function(WakeWordStatus status)? onWakeWordStatusChanged;
+  void Function(WakeWordTelemetryEntry entry)? onWakeWordTelemetry;
 
   void bind(TripController controller) {
     _controller = controller;
@@ -32,8 +35,35 @@ class ChannelTripPlatform implements TripPlatform {
   }
 
   @override
-  void startListening({bool hotword = false}) {
-    channel.invokeMethod<bool>('startListening', {'hotword': hotword});
+  void startListening({bool hotword = false, bool chime = false}) {
+    final args = <String, Object?>{'hotword': hotword};
+    if (chime) args['chime'] = true;
+    channel.invokeMethod<bool>('startListening', args);
+  }
+
+  Future<WakeWordStatus> getWakeWordStatus() async {
+    final raw = await channel.invokeMethod<dynamic>('getWakeWordStatus');
+    if (raw is! Map) return WakeWordStatus.initial();
+    return WakeWordStatus.fromMap(Map<Object?, Object?>.from(raw));
+  }
+
+  Future<WakeWordStatus> setWakeWordMode(WakeWordEngineMode mode) async {
+    final raw = await channel.invokeMethod<dynamic>('setWakeWordMode', {'mode': mode.wireName});
+    if (raw is! Map) return WakeWordStatus.initial(configuredMode: mode);
+    return WakeWordStatus.fromMap(Map<Object?, Object?>.from(raw));
+  }
+
+  Future<List<WakeWordTelemetryEntry>> getWakeWordTelemetry() async {
+    final raw = await channel.invokeMethod<dynamic>('getWakeWordTelemetry');
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map<Object?, Object?>>()
+        .map((item) => WakeWordTelemetryEntry.fromMap(Map<Object?, Object?>.from(item)))
+        .toList();
+  }
+
+  Future<void> clearWakeWordTelemetry() {
+    return channel.invokeMethod<void>('clearWakeWordTelemetry');
   }
 
   @override
@@ -122,10 +152,18 @@ class ChannelTripPlatform implements TripPlatform {
   }
 
   Future<void> _handle(MethodCall call) async {
-    final controller = _controller;
-    if (controller == null) return;
     final args = call.arguments;
     final map = args is Map ? Map<Object?, Object?>.from(args) : const <Object?, Object?>{};
+    switch (call.method) {
+      case 'onWakeWordStatusChanged':
+        onWakeWordStatusChanged?.call(WakeWordStatus.fromMap(map));
+        return;
+      case 'onWakeWordTelemetry':
+        onWakeWordTelemetry?.call(WakeWordTelemetryEntry.fromMap(map));
+        return;
+    }
+    final controller = _controller;
+    if (controller == null) return;
     switch (call.method) {
       case 'onFix':
         final speed = map['speedKmh'];

@@ -71,12 +71,17 @@ object TripPlatformBridge {
 
   private var appContext: android.content.Context? = null
 
-  /** TripRuntime.modePrefKey / tagDemoPrefKey。今日行程以外，只多呢兩個 App 模式 key。 */
+  /** TripRuntime.modePrefKey / tagDemoPrefKey / wakeWordModePrefKey / hotwordPrefKey。 */
   internal const val APP_MODE_PREFS_KEY = "hkp_app_mode"
   internal const val TAG_DEMO_PREFS_KEY = "hkp_tag_demo_enabled"
+  internal const val WAKE_WORD_MODE_PREFS_KEY = "hkp_wake_word_mode"
+  internal const val HOTWORD_PREFS_KEY = "hkp_hotword_enabled"
 
   /** JVM 測試注入；正式路徑用 SharedPreferences。 */
   internal var prefsOverride: PrefsPort? = null
+  internal var wakeWordManagerOverride: com.hkparking.copilot.voice.WakeWordEngineManager? = null
+  internal var porcupineRuntimeAccessKey: String = ""
+  private var defaultWakeWordManager: com.hkparking.copilot.voice.WakeWordEngineManager? = null
   private var bound = false
   private var pendingResult: MethodChannel.Result? = null
   private var startTimedOut = false
@@ -166,6 +171,40 @@ object TripPlatformBridge {
     return handleSync(method, args)
   }
 
+  internal fun wakeWordManager(): com.hkparking.copilot.voice.WakeWordEngineManager {
+    wakeWordManagerOverride?.let { return it }
+    defaultWakeWordManager?.let { return it }
+    val created = com.hkparking.copilot.voice.WakeWordEngineManager(
+      engines = mapOf(
+        com.hkparking.copilot.voice.WakeWordEngineMode.OFF_TAP_TO_TALK to
+          com.hkparking.copilot.voice.OffTapToTalkWakeWordEngine(),
+        com.hkparking.copilot.voice.WakeWordEngineMode.PICOVOICE_PORCUPINE to
+          com.hkparking.copilot.voice.PorcupineWakeWordEngine(
+            com.hkparking.copilot.voice.AndroidPorcupineEnvironment(
+              contextProvider = { appContext },
+              runtimeKeyProvider = { porcupineRuntimeAccessKey },
+            ),
+          ),
+        com.hkparking.copilot.voice.WakeWordEngineMode.SHERPA_ONNX_KWS to
+          com.hkparking.copilot.voice.SherpaOnnxWakeWordEngine(
+            com.hkparking.copilot.voice.AndroidSherpaKwsEnvironment(
+              contextProvider = { appContext },
+            ),
+          ),
+      ),
+      chimePlayer = com.hkparking.copilot.voice.AndroidWakeChimePlayer(),
+      onStartStt = { DartBridgeRuntime.active?.startListening(hotword = false, chime = false) == true },
+      onStatusChanged = { status -> TripPlatformEvents.emit("onWakeWordStatusChanged", status.toMap()) },
+      onTelemetryRecorded = { event -> TripPlatformEvents.emit("onWakeWordTelemetry", event.toMap()) },
+    )
+    val saved = prefStore()?.getString(WAKE_WORD_MODE_PREFS_KEY)
+    if (saved != null) {
+      created.setMode(com.hkparking.copilot.voice.WakeWordEngineMode.fromWire(saved))
+    }
+    defaultWakeWordManager = created
+    return created
+  }
+
   internal fun resetForTest() {
     bound = false
     pendingResult = null
@@ -174,6 +213,10 @@ object TripPlatformBridge {
     cancelTimeout = null
     appContext = null
     prefsOverride = null
+    wakeWordManagerOverride = null
+    porcupineRuntimeAccessKey = ""
+    defaultWakeWordManager?.release()
+    defaultWakeWordManager = null
   }
 
   private fun dispatch(method: String, raw: Any?, result: MethodChannel.Result) {
@@ -273,9 +316,25 @@ object TripPlatformBridge {
         runtime?.setNotificationText(args["text"] as? String ?: "")
         ok(null)
       }
-      "startListening" -> ok(runtime?.startListening(args["hotword"] as? Boolean ?: false) == true)
+      "startListening" -> ok(
+        runtime?.startListening(
+          hotword = args["hotword"] as? Boolean ?: false,
+          chime = args["chime"] as? Boolean ?: false,
+        ) == true,
+      )
       "stopListening" -> {
         runtime?.stopListening()
+        ok(null)
+      }
+      "getWakeWordStatus" -> ok(wakeWordManager().status().toMap())
+      "setWakeWordMode" -> {
+        val mode = com.hkparking.copilot.voice.WakeWordEngineMode.fromWire(args["mode"] as? String)
+        prefStore()?.putString(WAKE_WORD_MODE_PREFS_KEY, mode.wireName)
+        ok(wakeWordManager().setMode(mode).toMap())
+      }
+      "getWakeWordTelemetry" -> ok(wakeWordManager().telemetryEvents().map { it.toMap() })
+      "clearWakeWordTelemetry" -> {
+        wakeWordManager().clearTelemetry()
         ok(null)
       }
       "speak" -> {
@@ -322,6 +381,8 @@ object TripPlatformBridge {
       NativeConfig.TODAY_TRIPS_HKT_DATE_KEY to prefs.getString(NativeConfig.TODAY_TRIPS_HKT_DATE_KEY),
       APP_MODE_PREFS_KEY to prefs.getString(APP_MODE_PREFS_KEY),
       TAG_DEMO_PREFS_KEY to prefs.getString(TAG_DEMO_PREFS_KEY),
+      WAKE_WORD_MODE_PREFS_KEY to prefs.getString(WAKE_WORD_MODE_PREFS_KEY),
+      HOTWORD_PREFS_KEY to prefs.getString(HOTWORD_PREFS_KEY),
     )
   }
 
@@ -330,7 +391,9 @@ object TripPlatformBridge {
     if (key != NativeConfig.TODAY_TRIPS_JSON_KEY &&
       key != NativeConfig.TODAY_TRIPS_HKT_DATE_KEY &&
       key != APP_MODE_PREFS_KEY &&
-      key != TAG_DEMO_PREFS_KEY
+      key != TAG_DEMO_PREFS_KEY &&
+      key != WAKE_WORD_MODE_PREFS_KEY &&
+      key != HOTWORD_PREFS_KEY
     ) {
       return com.hkparking.copilot.BridgeResult(ok = false, errorCode = "PREF_KEY", message = key)
     }
