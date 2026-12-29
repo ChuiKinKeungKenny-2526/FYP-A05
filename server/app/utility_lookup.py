@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import Settings
+from .osrm_client import DISTANCE_SOURCE_HAVERSINE, OsrmClient, RouteEstimate
 from .voice_intent_schema import VoiceIntent
 
 logger = logging.getLogger(__name__)
@@ -91,10 +92,12 @@ class UtilityLookupService:
         *,
         ha_fetcher: Callable[[str, float, dict[str, str]], Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        osrm_client: OsrmClient | None = None,
     ) -> None:
         self._settings = settings
         self._ha_fetcher = ha_fetcher if ha_fetcher is not None else _default_ha_fetcher
         self._clock = clock
+        self._osrm_client = osrm_client if osrm_client is not None else OsrmClient(settings)
         self._assets_dir = _resolve_assets_dir(settings.utility_assets_dir)
 
         self._datasets: dict[str, list[dict[str, Any]]] = {
@@ -126,29 +129,65 @@ class UtilityLookupService:
             return []
         return [item for item in data if isinstance(item, dict) and _has_valid_coords(item)]
 
+    def _rank_shortlist(
+        self,
+        key: str,
+        lat: float,
+        lng: float,
+        *,
+        shortlist_size: int = 5,
+    ) -> list[tuple[dict[str, Any], RouteEstimate]]:
+        records = self._datasets.get(key, ())
+        if not records:
+            return []
+        ranked = [
+            (haversine_meters(lat, lng, float(r["lat"]), float(r["lng"])), r)
+            for r in records
+        ]
+        ranked.sort(key=lambda pair: pair[0])
+        shortlist = ranked[:shortlist_size]
+        if self._osrm_client.is_enabled:
+            estimates = self._osrm_client.table(
+                (lat, lng),
+                [(float(r["lat"]), float(r["lng"])) for _, r in shortlist],
+            )
+            return [(r, est) for (_, r), est in zip(shortlist, estimates, strict=True)]
+        return [
+            (
+                r,
+                RouteEstimate(
+                    distance_m=dist,
+                    duration_s=None,
+                    distance_source=DISTANCE_SOURCE_HAVERSINE,
+                ),
+            )
+            for dist, r in shortlist
+        ]
+
+    @staticmethod
+    def _apply_route_metadata(result: dict[str, Any], estimate: RouteEstimate) -> dict[str, Any]:
+        result["distance_m"] = estimate.distance_m
+        result["distance_source"] = estimate.distance_source
+        if estimate.duration_s is not None:
+            result["duration_s"] = round(estimate.duration_s)
+        return result
+
     def _nearest_record(
         self,
         key: str,
         lat: float,
         lng: float,
-    ) -> tuple[dict[str, Any], int] | None:
-        records = self._datasets.get(key, ())
-        best_record: dict[str, Any] | None = None
-        best_dist: int | None = None
-        for record in records:
-            dist = haversine_meters(lat, lng, float(record["lat"]), float(record["lng"]))
-            if best_dist is None or dist < best_dist:
-                best_dist = dist
-                best_record = record
-        if best_record is None or best_dist is None:
+    ) -> tuple[dict[str, Any], RouteEstimate] | None:
+        shortlist = self._rank_shortlist(key, lat, lng, shortlist_size=5)
+        if not shortlist:
             return None
-        return best_record, best_dist
+        return min(shortlist, key=lambda pair: pair[1].distance_m)
 
     def find_nearest_toilet(self, lat: float, lng: float) -> dict[str, Any] | None:
         hit = self._nearest_record("toilets", lat, lng)
         if hit is None:
             return None
-        record, dist = hit
+        record, estimate = hit
         result: dict[str, Any] = {
             "kind": "toilet",
             "id": record.get("id"),
@@ -157,13 +196,13 @@ class UtilityLookupService:
             "district": record.get("district"),
             "lat": float(record["lat"]),
             "lng": float(record["lng"]),
-            "distance_m": dist,
             "accessible": record.get("accessible"),
             "universal": record.get("universal"),
             "toilet_type": record.get("toilet_type"),
             "opening_hours_tc": record.get("opening_hours_tc"),
             "source": record.get("source"),
         }
+        self._apply_route_metadata(result, estimate)
         petrol_name = record.get("nearest_petrol_name")
         petrol_m = record.get("nearest_petrol_m")
         if (
@@ -183,115 +222,121 @@ class UtilityLookupService:
         *,
         street_level_band_m: int = _AED_STREET_LEVEL_BAND_METERS,
     ) -> dict[str, Any] | None:
-        records = self._datasets.get("aeds", ())
-        if not records:
+        shortlist = self._rank_shortlist("aeds", lat, lng, shortlist_size=8)
+        if not shortlist:
             return None
 
-        scored: list[tuple[int, dict[str, Any]]] = [
-            (haversine_meters(lat, lng, float(r["lat"]), float(r["lng"])), r)
-            for r in records
-        ]
-        min_dist = min(dist for dist, _ in scored)
+        min_dist = min(est.distance_m for _, est in shortlist)
 
         # Prefer street_level=True AEDs within the same distance band for quick driver access.
         band_street = [
-            (dist, r)
-            for dist, r in scored
-            if dist <= min_dist + street_level_band_m and r.get("street_level") is True
+            (r, est)
+            for r, est in shortlist
+            if est.distance_m <= min_dist + street_level_band_m and r.get("street_level") is True
         ]
         if band_street:
-            dist, record = min(band_street, key=lambda pair: pair[0])
+            record, estimate = min(band_street, key=lambda pair: pair[1].distance_m)
         else:
-            dist, record = min(scored, key=lambda pair: pair[0])
+            record, estimate = min(shortlist, key=lambda pair: pair[1].distance_m)
 
-        return {
-            "kind": "aed",
-            "id": record.get("id"),
-            "name": record.get("name_tc") or "",
-            "address": record.get("address_tc") or "",
-            "detail_location": record.get("detail_location") or "",
-            "street_level": bool(record.get("street_level")),
-            "service_hours": record.get("service_hours"),
-            "lat": float(record["lat"]),
-            "lng": float(record["lng"]),
-            "distance_m": dist,
-        }
+        return self._apply_route_metadata(
+            {
+                "kind": "aed",
+                "id": record.get("id"),
+                "name": record.get("name_tc") or "",
+                "address": record.get("address_tc") or "",
+                "detail_location": record.get("detail_location") or "",
+                "street_level": bool(record.get("street_level")),
+                "service_hours": record.get("service_hours"),
+                "lat": float(record["lat"]),
+                "lng": float(record["lng"]),
+            },
+            estimate,
+        )
 
     def find_nearest_ev_charger(self, lat: float, lng: float) -> dict[str, Any] | None:
         hit = self._nearest_record("ev_chargers", lat, lng)
         if hit is None:
             return None
-        record, dist = hit
-        return {
-            "kind": "ev_charger",
-            "id": record.get("id"),
-            "name": record.get("name_tc") or "",
-            "address": record.get("address_tc") or "",
-            "district": record.get("district"),
-            "lat": float(record["lat"]),
-            "lng": float(record["lng"]),
-            "distance_m": dist,
-            "speeds": record.get("speeds") or {},
-            "plugs": record.get("plugs") or [],
-            "total": record.get("total"),
-        }
+        record, estimate = hit
+        return self._apply_route_metadata(
+            {
+                "kind": "ev_charger",
+                "id": record.get("id"),
+                "name": record.get("name_tc") or "",
+                "address": record.get("address_tc") or "",
+                "district": record.get("district"),
+                "lat": float(record["lat"]),
+                "lng": float(record["lng"]),
+                "speeds": record.get("speeds") or {},
+                "plugs": record.get("plugs") or [],
+                "total": record.get("total"),
+            },
+            estimate,
+        )
 
     def find_nearest_petrol(self, lat: float, lng: float) -> dict[str, Any] | None:
         hit = self._nearest_record("petrol", lat, lng)
         if hit is None:
             return None
-        record, dist = hit
-        return {
-            "kind": "petrol",
-            "id": record.get("id"),
-            "name": record.get("name") or record.get("name_tc") or "",
-            "address": record.get("address") or "",
-            "brand": record.get("brand"),
-            "region": record.get("region"),
-            "lat": float(record["lat"]),
-            "lng": float(record["lng"]),
-            "distance_m": dist,
-        }
+        record, estimate = hit
+        return self._apply_route_metadata(
+            {
+                "kind": "petrol",
+                "id": record.get("id"),
+                "name": record.get("name") or record.get("name_tc") or "",
+                "address": record.get("address") or "",
+                "brand": record.get("brand"),
+                "region": record.get("region"),
+                "lat": float(record["lat"]),
+                "lng": float(record["lng"]),
+            },
+            estimate,
+        )
 
     def find_nearest_lpg(self, lat: float, lng: float) -> dict[str, Any] | None:
         hit = self._nearest_record("lpg", lat, lng)
         if hit is None:
             return None
-        record, dist = hit
-        return {
-            "kind": "lpg",
-            "id": record.get("id"),
-            "name": record.get("name_tc") or "",
-            "district": record.get("district"),
-            "company_tc": record.get("company_tc"),
-            "company_en": record.get("company_en"),
-            "dedicated_site": bool(record.get("dedicated_site")),
-            "lat": float(record["lat"]),
-            "lng": float(record["lng"]),
-            "distance_m": dist,
-        }
+        record, estimate = hit
+        return self._apply_route_metadata(
+            {
+                "kind": "lpg",
+                "id": record.get("id"),
+                "name": record.get("name_tc") or "",
+                "district": record.get("district"),
+                "company_tc": record.get("company_tc"),
+                "company_en": record.get("company_en"),
+                "dedicated_site": bool(record.get("dedicated_site")),
+                "lat": float(record["lat"]),
+                "lng": float(record["lng"]),
+            },
+            estimate,
+        )
 
     def find_nearest_gpa_carpark(self, lat: float, lng: float) -> dict[str, Any] | None:
         hit = self._nearest_record("gpa_carparks", lat, lng)
         if hit is None:
             return None
-        record, dist = hit
-        return {
-            "kind": "gpa_carpark",
-            "id": record.get("id"),
-            "name": record.get("name_tc") or "",
-            "address": record.get("address_tc") or "",
-            "district": record.get("district"),
-            "height_limit_m": record.get("height_limit_m"),
-            "height_limit_note": record.get("height_limit_note"),
-            "is_24h": bool(record.get("is_24h")),
-            "night_open": bool(record.get("night_open")),
-            "weekend_open": bool(record.get("weekend_open")),
-            "opening_hours_tc": record.get("opening_hours_tc"),
-            "lat": float(record["lat"]),
-            "lng": float(record["lng"]),
-            "distance_m": dist,
-        }
+        record, estimate = hit
+        return self._apply_route_metadata(
+            {
+                "kind": "gpa_carpark",
+                "id": record.get("id"),
+                "name": record.get("name_tc") or "",
+                "address": record.get("address_tc") or "",
+                "district": record.get("district"),
+                "height_limit_m": record.get("height_limit_m"),
+                "height_limit_note": record.get("height_limit_note"),
+                "is_24h": bool(record.get("is_24h")),
+                "night_open": bool(record.get("night_open")),
+                "weekend_open": bool(record.get("weekend_open")),
+                "opening_hours_tc": record.get("opening_hours_tc"),
+                "lat": float(record["lat"]),
+                "lng": float(record["lng"]),
+            },
+            estimate,
+        )
 
     def _get_ha_ae_wait_times(self) -> tuple[dict[str, dict[str, Any]] | None, str | None]:
         now = self._clock()
@@ -340,7 +385,7 @@ class UtilityLookupService:
         hit = self._nearest_record("ha_hospitals", lat, lng)
         if hit is None:
             return None
-        record, dist = hit
+        record, estimate = hit
 
         name_tc = record.get("name_tc") or ""
         name_en = record.get("name_en") or ""
@@ -355,13 +400,13 @@ class UtilityLookupService:
             "cluster_tc": record.get("cluster_tc"),
             "lat": float(record["lat"]),
             "lng": float(record["lng"]),
-            "distance_m": dist,
             "wait_time_status": "unavailable",
             "wait_time_summary": None,
             "wait_time_details": None,
             "wait_time_updated_at": None,
             "wait_time_error": None,
         }
+        self._apply_route_metadata(result, estimate)
 
         wait_map, error_code = self._get_ha_ae_wait_times()
         if wait_map is None:

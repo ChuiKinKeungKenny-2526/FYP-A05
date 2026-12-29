@@ -9,6 +9,7 @@ from . import scoring
 from .lock_policy import CapacityReading
 from .config import Settings
 from .models import VacancyStatus, CarparkSnapshot, Preference, RecommendRequest, RegionSnapshot
+from .osrm_client import DISTANCE_SOURCE_HAVERSINE, DISTANCE_SOURCE_OSRM, OsrmClient
 from .poi import PoiCatalog
 from .snapshots import SnapshotSource, snapshot_age_seconds
 
@@ -22,6 +23,7 @@ class RecommendationService:
         repository: Any,
         jitter: scoring.Jitter | None = None,
         clock=None,
+        osrm_client: OsrmClient | None = None,
     ) -> None:
         self._settings = settings
         self._poi_catalog = poi_catalog
@@ -29,6 +31,7 @@ class RecommendationService:
         self._repository = repository
         self._jitter = jitter or scoring.default_jitter(settings)
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._osrm_client = osrm_client if osrm_client is not None else OsrmClient(settings)
         self._count_semaphore = asyncio.Semaphore(
             settings.firestore_max_concurrent_lock_counts
         )
@@ -162,10 +165,42 @@ class RecommendationService:
                 vacancies=carpark.vacancies, locks=0, distance_m=distance,
                 age_seconds=age, settings=self._settings,
             ).total
-            candidate_scores.append((preliminary, distance, region, carpark, age, stale, degraded))
+            candidate_scores.append(
+                (preliminary, distance, region, carpark, age, stale, degraded, None, DISTANCE_SOURCE_HAVERSINE)
+            )
         candidate_scores.sort(key=lambda entry: entry[0], reverse=True)
 
         k = self._settings.lock_count_top_k_candidates
+        if self._osrm_client.is_enabled and candidate_scores:
+            shortlist_n = min(len(candidate_scores), max(k * 3, 15))
+            shortlist = candidate_scores[:shortlist_n]
+            estimates = await self._osrm_client.table_async(
+                destination,
+                [(entry[3].lat, entry[3].lng) for entry in shortlist],
+            )
+            enriched = []
+            for entry, est in zip(shortlist, estimates, strict=True):
+                _, _old_dist, region, carpark, age, stale, degraded, _, _ = entry
+                preliminary = scoring.score(
+                    vacancies=carpark.vacancies, locks=0, distance_m=est.distance_m,
+                    age_seconds=age, settings=self._settings,
+                ).total
+                enriched.append(
+                    (
+                        preliminary,
+                        est.distance_m,
+                        region,
+                        carpark,
+                        age,
+                        stale,
+                        degraded,
+                        est.duration_s,
+                        est.distance_source,
+                    )
+                )
+            candidate_scores = enriched + candidate_scores[shortlist_n:]
+            candidate_scores.sort(key=lambda entry: entry[0], reverse=True)
+
         if request.preference == Preference.METERS_FOCUS:
             # Meters take the Top-K slots first (by score); indoor fills the rest as backup.
             candidate_scores.sort(key=lambda e: not scoring.is_meter(e[3].type))
@@ -190,7 +225,7 @@ class RecommendationService:
 
         cards = []
         for entry, lock_count, pain, perk in zip(top, lock_counts, pain_points, perks, strict=True):
-            _, distance, region, carpark, age, stale, degraded = entry
+            _, distance, region, carpark, age, stale, degraded, duration_s, distance_source = entry
             meter = scoring.is_meter(carpark.type)
             breakdown = scoring.score(
                 vacancies=carpark.vacancies, locks=lock_count, distance_m=distance,
@@ -205,33 +240,35 @@ class RecommendationService:
             effective_vacancies = (
                 -1 if availability == scoring.UNCONFIRMED else max(carpark.vacancies - lock_count, 0)
             )
-            cards.append(
-                {
-                    "carpark_id": carpark.carpark_id,
-                    "name": carpark.name,
-                    "type": carpark.type,
-                    "lat": carpark.lat,
-                    "lng": carpark.lng,
-                    "vacancies": effective_vacancies,
-                    "distance_meters": distance,
-                    "fee_summary": perk.get("fee_summary", carpark.fee_summary),
-                    "spoken_cue": "",
-                    "is_stale": stale,
-                    "crowd_warning": scoring.crowd_active(pain, now),
-                    "rank_capped": scoring.crowd_rank_capped(pain, now, self._settings),
-                    "_score": breakdown.total,
-                    "availability": availability,
-                    "vacancy_status": str(carpark.effective_status()),
-                    "data_source": region.source or region.region_id,
-                    "source_updated_at": carpark.source_updated_at,
-                    "commit_allowed": availability in scoring.COMMITTABLE,
-                    "is_fallback": carpark.carpark_id == fallback_id,
-                    "_meter_unknown": meter_unknown,
-                    "_stale": stale,
-                    "_degraded": degraded,
-                    "_age_seconds": age,
-                }
-            )
+            card = {
+                "carpark_id": carpark.carpark_id,
+                "name": carpark.name,
+                "type": carpark.type,
+                "lat": carpark.lat,
+                "lng": carpark.lng,
+                "vacancies": effective_vacancies,
+                "distance_meters": distance,
+                "distance_source": distance_source,
+                "fee_summary": perk.get("fee_summary", carpark.fee_summary),
+                "spoken_cue": "",
+                "is_stale": stale,
+                "crowd_warning": scoring.crowd_active(pain, now),
+                "rank_capped": scoring.crowd_rank_capped(pain, now, self._settings),
+                "_score": breakdown.total,
+                "availability": availability,
+                "vacancy_status": str(carpark.effective_status()),
+                "data_source": region.source or region.region_id,
+                "source_updated_at": carpark.source_updated_at,
+                "commit_allowed": availability in scoring.COMMITTABLE,
+                "is_fallback": carpark.carpark_id == fallback_id,
+                "_meter_unknown": meter_unknown,
+                "_stale": stale,
+                "_degraded": degraded,
+                "_age_seconds": age,
+            }
+            if duration_s is not None:
+                card["duration_seconds"] = round(duration_s)
+            cards.append(card)
         cards.sort(key=lambda card: card["_score"], reverse=True)
         if scarcity_mode:
             # Reference-only: fresh official 0 nearby, outside the valid pool, appended only to
@@ -284,6 +321,11 @@ class RecommendationService:
                 if oldest_region
                 else 0
             ),
+            "distance_source": (
+                DISTANCE_SOURCE_OSRM
+                if any(card.get("distance_source") == DISTANCE_SOURCE_OSRM for card in cards)
+                else DISTANCE_SOURCE_HAVERSINE
+            ),
             "cards": cards,
         }
         if speech_locale != request.speech_locale:
@@ -334,6 +376,7 @@ class RecommendationService:
             "carpark_id": carpark.carpark_id, "name": carpark.name, "type": carpark.type,
             "lat": carpark.lat, "lng": carpark.lng, "vacancies": 0,
             "distance_meters": _distance_meters(destination, (carpark.lat, carpark.lng)),
+            "distance_source": DISTANCE_SOURCE_HAVERSINE,
             "fee_summary": carpark.fee_summary, "spoken_cue": "", "is_stale": False,
             "crowd_warning": False, "rank_capped": False,
             "availability": scoring.NO_AVAILABILITY, "commit_allowed": False, "is_fallback": False,

@@ -19,6 +19,7 @@ from app.models import (
     SyncOutboxRequest,
     TripReportRequest,
 )
+from app.osrm_client import OsrmClient
 from app.poi import PoiCatalog, PoiCatalogUnavailable
 from app.recommend import RecommendationService
 from app.snapshots import GcsSnapshotSource, SnapshotSource, SnapshotUnavailable
@@ -35,6 +36,7 @@ def create_app(
     poi_catalog: PoiCatalog | None = None,
     utility_lookup: UtilityLookupService | None = None,
     voice_intent_service: VoiceIntentService | None = None,
+    osrm_client: OsrmClient | None = None,
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
     catalog = (
@@ -55,6 +57,8 @@ def create_app(
                 config.snapshot_memory_cache_ttl_seconds,
                 settings=config,
             )
+        shared_osrm = osrm_client if osrm_client is not None else OsrmClient(config)
+        app.state.osrm_client = shared_osrm
         app.state.repository = firestore_repository
         app.state.snapshots = snapshot_source
         app.state.recommendations = RecommendationService(
@@ -62,9 +66,12 @@ def create_app(
             catalog,
             snapshot_source,
             firestore_repository,
+            osrm_client=shared_osrm,
         )
         lookup_service = (
-            utility_lookup if utility_lookup is not None else UtilityLookupService(config)
+            utility_lookup
+            if utility_lookup is not None
+            else UtilityLookupService(config, osrm_client=shared_osrm)
         )
         app.state.utility_lookup = lookup_service
         app.state.voice_intent = (
