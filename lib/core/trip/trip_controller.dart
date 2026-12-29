@@ -55,6 +55,7 @@ class TripSnapshot {
     this.activeCardIndex = 0,
     this.navMuted = false,
     this.copilotMuted = false,
+    this.isRetrying = false,
   });
 
   final TripState state;
@@ -124,6 +125,9 @@ class TripSnapshot {
 
   /// 副駕主動對話靜音狀態（單一真相 SoT；唔阻斷司機主動喚醒／落指令）。
   final bool copilotMuted;
+
+  /// ApiClient 正喺自動重試（第 2–3 次嘗試）或 HTTP 429 Retry-After 退避等待期間為 true。
+  final bool isRetrying;
 }
 
 /// 改目的地時舊車位鎖嘅釋放狀態（合約 v2 `DESTINATION_CHANGED`）。
@@ -236,12 +240,15 @@ class TripController {
   int _activeCardIndex = 0;
   bool _navMuted = false;
   bool _copilotMuted = false;
+  final Set<int> _retryingTokens = {};
+  int _retryTokenSeq = 0;
   int voiceRetryCount = 0;
   bool get searchExpanded => _searchExpanded;
   double? get expandedSearchRadiusMeters => _expandedSearchRadiusMeters;
   int get activeCardIndex => _activeCardIndex;
   bool get navMuted => _navMuted;
   bool get copilotMuted => _copilotMuted;
+  bool get isRetrying => _retryingTokens.isNotEmpty;
   String? shareDroppedReason;
   LocFix? _lastFix;
   Future<void>? _jitRecommend;
@@ -277,6 +284,7 @@ class TripController {
         activeCardIndex: _activeCardIndex,
         navMuted: _navMuted,
         copilotMuted: _copilotMuted,
+        isRetrying: isRetrying,
       );
   HeldLock? heldLock;
   PendingLockRelease? pendingLockRelease;
@@ -383,6 +391,7 @@ class TripController {
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
     _activeCardIndex = 0;
+    _retryingTokens.clear();
     _resetScoringState();
     tsm.onDestinationChanged();
     if (wasGuiding) developer.log('destination changed during gate guidance', name: 'TripController');
@@ -992,14 +1001,27 @@ class TripController {
     }
     final capturedSession = tsm.sessionId;
     final capturedEpoch = destinationEpoch;
+    final retryToken = ++_retryTokenSeq;
+    void onRetry(bool active) {
+      if (_disposed) return;
+      if (active && !_stillCurrent(capturedSession, capturedEpoch)) return;
+      final changed = active ? _retryingTokens.add(retryToken) : _retryingTokens.remove(retryToken);
+      if (changed) _emit();
+    }
     _commitInFlightCarpark = card.carparkId;
     try {
-      final outcome = await api.commitSession(
-        capturedSession ?? '',
-        card.carparkId,
-        destinationEpoch: capturedEpoch,
-        idempotencyKey: _idempotencyKey(capturedEpoch, card.carparkId),
-      );
+      final CallOutcome outcome;
+      try {
+        outcome = await api.commitSession(
+          capturedSession ?? '',
+          card.carparkId,
+          destinationEpoch: capturedEpoch,
+          idempotencyKey: _idempotencyKey(capturedEpoch, card.carparkId),
+          onRetryStateChanged: onRetry,
+        );
+      } finally {
+        if (_retryingTokens.remove(retryToken) && !_disposed) _emit();
+      }
       if (_commitInFlightCarpark == card.carparkId) _commitInFlightCarpark = null;
       // 遲到結果（改咗目的地／完程）：唔導航、唔記鎖；伺服器端已由 DESTINATION_CHANGED（epoch）處理。
       if (!_stillCurrent(capturedSession, capturedEpoch)) {
@@ -1097,6 +1119,10 @@ class TripController {
     if (_disposed || shutdownInProgress) return;
     if (tsm.sessionId == null && !tsm.fgsRunning && !tsm.fgsStartAccepted) return;
     shutdownInProgress = true;
+    if (_retryingTokens.isNotEmpty) {
+      _retryingTokens.clear();
+      _emit();
+    }
     _lifecycleToken += 1;
     final session = tsm.sessionId;
     final lock = heldLock;
@@ -1260,6 +1286,13 @@ class TripController {
     if (online) {
       await sync.flushPendingConfirms();
       await _flushDestinationRelease();
+      if (!_disposed &&
+          tsm.fgsRunning &&
+          !shutdownInProgress &&
+          tsm.state == TripState.greyBreathing &&
+          tsm.destinationLocked) {
+        unawaited(retryFromGrey());
+      }
     }
   }
 
@@ -1287,6 +1320,7 @@ class TripController {
     _activeCardIndex = 0;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
+    _retryingTokens.clear();
     _resetScoringState();
     tsm.clearSession();
     tracker.reset();
@@ -1341,26 +1375,39 @@ class TripController {
   Future<void> _recommend(QueryTriggerMode mode, {required bool driverAsked}) async {
     final capturedSession = tsm.sessionId;
     final capturedEpoch = destinationEpoch;
+    final retryToken = ++_retryTokenSeq;
+    void onRetry(bool active) {
+      if (_disposed) return;
+      if (active && !_stillCurrent(capturedSession, capturedEpoch)) return;
+      final changed = active ? _retryingTokens.add(retryToken) : _retryingTokens.remove(retryToken);
+      if (changed) _emit();
+    }
     final fix = _lastFix;
     if (fix == null && !_loggedMissingOrigin) {
       _loggedMissingOrigin = true;
       developer.log('recommend origin missing; using 0,0', name: 'TripController');
     }
-    final outcome = await api.recommendAndRoute(
-      RecommendRequest(
-        sessionId: capturedSession ?? '',
-        originLat: fix?.lat ?? 0,
-        originLng: fix?.lng ?? 0,
-        destLat: tsm.destLat ?? 0,
-        destLng: tsm.destLng ?? 0,
-        destName: tsm.destinationName ?? '',
-        preference: preferenceCode,
-        expandScarcity: _searchExpanded,
-        destinationEpoch: capturedEpoch,
-        sessionStartedAtSec: sessionStartedAtMs == null ? null : sessionStartedAtMs! ~/ 1000,
-      ),
-      mode,
-    );
+    final CallOutcome outcome;
+    try {
+      outcome = await api.recommendAndRoute(
+        RecommendRequest(
+          sessionId: capturedSession ?? '',
+          originLat: fix?.lat ?? 0,
+          originLng: fix?.lng ?? 0,
+          destLat: tsm.destLat ?? 0,
+          destLng: tsm.destLng ?? 0,
+          destName: tsm.destinationName ?? '',
+          preference: preferenceCode,
+          expandScarcity: _searchExpanded,
+          destinationEpoch: capturedEpoch,
+          sessionStartedAtSec: sessionStartedAtMs == null ? null : sessionStartedAtMs! ~/ 1000,
+        ),
+        mode,
+        onRetry,
+      );
+    } finally {
+      if (_retryingTokens.remove(retryToken) && !_disposed) _emit();
+    }
     if (!_stillCurrent(capturedSession, capturedEpoch)) return;
     if (fix == null && !_spokeMissingOrigin) {
       _spokeMissingOrigin = true;
@@ -1586,6 +1633,7 @@ class TripController {
     voiceRetryCount = 0;
     _activeCardIndex = 0;
     _copilotMuted = false;
+    _retryingTokens.clear();
     lastRecommendStatus = RecommendQueryStatus.none;
     _resetScoringState();
     shutdownInProgress = false;
@@ -1608,6 +1656,7 @@ class TripController {
     voiceRetryCount = 0;
     _activeCardIndex = 0;
     _copilotMuted = false;
+    _retryingTokens.clear();
     voiceInputBlockedReason = null;
     lastVoiceError = null;
     cards.clear();
@@ -1626,6 +1675,7 @@ class TripController {
     shutdownInProgress = false;
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
+    _retryingTokens.clear();
     _resetScoringState();
     _lastFix = null;
     _loggedMissingOrigin = false;

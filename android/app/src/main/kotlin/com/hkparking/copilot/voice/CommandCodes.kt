@@ -148,11 +148,22 @@ object CommandCodes {
     return current
   }
 
+  private fun stripPolitePrefix(text: String): String {
+    var current = text.trim().trim(*TRIM_PUNCTUATION)
+    while (true) {
+      val next = POLITE_PREFIX.replace(current, "").trim().trim(*TRIM_PUNCTUATION)
+      if (next == current) break
+      current = next
+    }
+    return current
+  }
+
   private fun isCancel(core: String): Boolean {
-    if (core.isEmpty()) return false
-    if (CANCEL_CONTAINS_TOKENS.any { core.contains(it) }) return true
-    if (CANCEL_PREFIX_TOKENS.any { core.startsWith(it) }) return true
-    val withoutParkingTerms = core.replace("停車", "").replace("停泊", "")
+    val normalized = stripPolitePrefix(core)
+    if (normalized.isEmpty()) return false
+    if (CANCEL_CONTAINS_TOKENS.any { normalized.contains(it) }) return true
+    if (CANCEL_PREFIX_TOKENS.any { normalized.startsWith(it) }) return true
+    val withoutParkingTerms = normalized.replace("停車", "").replace("停泊", "")
     return withoutParkingTerms.contains("停")
   }
 
@@ -165,7 +176,14 @@ object CommandCodes {
     if (dest != null) {
       return cleanName(dest.groupValues[1])
     }
-    val natural = NATURAL_DESTINATION.find(text.trim())
+    var stripped = text.trim().trim(*TRIM_PUNCTUATION)
+    while (true) {
+      val afterWake = WAKE_PREFIX.replace(stripped, "").trim().trim(*TRIM_PUNCTUATION)
+      val afterPolite = POLITE_PREFIX.replace(afterWake, "").trim().trim(*TRIM_PUNCTUATION)
+      if (afterPolite == stripped) break
+      stripped = afterPolite
+    }
+    val natural = NATURAL_DESTINATION.find(stripped)
     if (natural != null) {
       return cleanName(natural.groupValues[1])
     }
@@ -205,6 +223,7 @@ object CommandCodes {
   private val CANCEL_CONTAINS_TOKENS = listOf("唔使", "唔洗", "算啦", "取消", "收埋", "等等", "唔好再講", "唔好講", "唔好啦")
   private val CANCEL_PREFIX_TOKENS = listOf("唔好")
   private val WAKE_PREFIX = Regex("""^(?:泊車助手|泊得住)[，,、\s]*""")
+  private val POLITE_PREFIX = Regex("""^(?:唔好意思)[，,、\s]*""")
   private val TRIM_PUNCTUATION = charArrayOf('。', '！', '!', '？', '?', '，', ',', '、', '…')
   private val NEXT_TOKENS = listOf("有冇第二個", "下一個", "轉場")
   private val ON_SITE_TOKENS = listOf("附近", "呢度", "而家位置")

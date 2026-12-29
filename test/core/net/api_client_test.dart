@@ -303,4 +303,56 @@ void main() {
     expect(badScenario.attempts, 0);
     expect(transport.calls, hasLength(1));
   });
+
+  test('onRetryStateChanged emits true/false on graded retry and 429 backoff only', () async {
+    final gradedEvents = <bool>[];
+    final gradedClient = ApiClient(
+      FakeApiTransport([
+        const HttpResult(timedOut: true, statusCode: 0),
+        ok(meter('ok', 4, false, '有位')),
+      ]),
+      sleeper: noSleep([]),
+      onRetryStateChanged: (retrying) {
+        gradedEvents.add(retrying);
+      },
+    );
+    final gradedCallEvents = <bool>[];
+    final gradedOut = await gradedClient.recommendAndRoute(
+      sample(),
+      QueryTriggerMode.driverActive,
+      gradedCallEvents.add,
+    );
+    expect(gradedOut.succeeded, isTrue);
+    expect(gradedEvents, [true, false]);
+    expect(gradedCallEvents, [true, false]);
+    expect(gradedClient.isRetrying, isFalse);
+
+    final rateEvents = <bool>[];
+    final rateClient = ApiClient(
+      FakeApiTransport([
+        const HttpResult(statusCode: 429, retryAfterSeconds: 2),
+        const HttpResult(statusCode: 429),
+      ]),
+      sleeper: noSleep([]),
+      onRetryStateChanged: rateEvents.add,
+    );
+    final rateOut = await rateClient.recommendAndRoute(sample(), QueryTriggerMode.driverActive);
+    expect(rateOut.succeeded, isFalse);
+    expect(rateEvents, [true, false]);
+    expect(rateClient.isRetrying, isFalse);
+
+    final okEvents = <bool>[];
+    final okClient = ApiClient(
+      FakeApiTransport([
+        ok(meter('ok', 4, false, '有位')),
+        const HttpResult(statusCode: 409, spokenCue: '滿'),
+      ]),
+      sleeper: noSleep([]),
+      onRetryStateChanged: okEvents.add,
+    );
+    await okClient.recommendAndRoute(sample());
+    await okClient.commitSession('sess', 'CP1');
+    expect(okEvents, isEmpty);
+    expect(okClient.isRetrying, isFalse);
+  });
 }

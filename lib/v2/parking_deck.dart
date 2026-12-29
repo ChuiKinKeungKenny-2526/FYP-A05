@@ -5,6 +5,100 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
+/// 推薦卡單行標籤顯示預算（預設最多 3 粒，其餘摺疊至 `+N`）。
+class TagDisplayBudget {
+  const TagDisplayBudget({required this.visible, required this.overflow});
+
+  final List<DemoTag> visible;
+  final List<DemoTag> overflow;
+
+  int get overflowCount => overflow.length;
+  bool get hasOverflow => overflow.isNotEmpty;
+}
+
+int _tagTierRank(int tier) => switch (tier) {
+  1 => 0, // Tier 1 紅：即時警告（最高）
+  3 => 1, // Tier 3 綠：泊車優惠／正向
+  _ => 2, // Tier 2 黃：物理特徵
+};
+
+/// 3-Slot 標籤排序與截斷純函式：
+/// 優先搶位順序為 **Tier 1 紅（最多 1 粒）＞ Tier 3 綠（最多 1 粒）＞ Tier 2 黃（最多 1 粒）**；
+/// 若某優先層為空則依同順序遞補至最多 [maxVisible] 粒，剩餘放入 [TagDisplayBudget.overflow]。
+TagDisplayBudget selectDisplayTags(List<DemoTag> tags, {int maxVisible = 3}) {
+  if (tags.isEmpty || maxVisible <= 0) {
+    return TagDisplayBudget(visible: const <DemoTag>[], overflow: List<DemoTag>.unmodifiable(tags));
+  }
+  final buckets = <int, List<DemoTag>>{
+    1: <DemoTag>[],
+    3: <DemoTag>[],
+    2: <DemoTag>[],
+  };
+  for (final tag in tags) {
+    final key = tag.tier == 1 ? 1 : (tag.tier == 2 ? 2 : 3);
+    buckets[key]!.add(tag);
+  }
+  const priorityOrder = <int>[1, 3, 2];
+  final picked = <DemoTag>[];
+  final consumed = <int, int>{1: 0, 3: 0, 2: 0};
+
+  // Pass 1：每層最多搶 1 粒（1 紅 ＞ 3 綠 ＞ 2 黃）
+  for (final tier in priorityOrder) {
+    if (picked.length >= maxVisible) break;
+    final list = buckets[tier]!;
+    if (list.isNotEmpty) {
+      picked.add(list.first);
+      consumed[tier] = 1;
+    }
+  }
+  // Pass 2：仍有空位就按同一優先順序遞補
+  if (picked.length < maxVisible) {
+    for (final tier in priorityOrder) {
+      final list = buckets[tier]!;
+      var idx = consumed[tier]!;
+      while (picked.length < maxVisible && idx < list.length) {
+        picked.add(list[idx]);
+        idx += 1;
+      }
+      consumed[tier] = idx;
+    }
+  }
+  // 穩定排序，確保顯示順序永遠係紅 ＞ 綠 ＞ 黃
+  final indexed = [for (var i = 0; i < picked.length; i++) (i, picked[i])];
+  indexed.sort((a, b) {
+    final rankCmp = _tagTierRank(a.$2.tier).compareTo(_tagTierRank(b.$2.tier));
+    return rankCmp != 0 ? rankCmp : a.$1.compareTo(b.$1);
+  });
+  final visible = [for (final item in indexed) item.$2];
+
+  final overflow = <DemoTag>[];
+  for (final tier in priorityOrder) {
+    final list = buckets[tier]!;
+    final start = consumed[tier]!;
+    if (start < list.length) overflow.addAll(list.sublist(start));
+  }
+  return TagDisplayBudget(
+    visible: List<DemoTag>.unmodifiable(visible),
+    overflow: List<DemoTag>.unmodifiable(overflow),
+  );
+}
+
+Color _tagDotColor(int tier) => switch (tier) {
+  1 => V2Palette.dark.vacancyLow,
+  2 => V2Palette.dark.vacancyTight,
+  _ => V2Palette.dark.vacancyGo,
+};
+
+const Color _tagChipBg = Color(0xFF1F262E);
+const Color _tagChipBorder = Color(0xFF35404B);
+const Color _tagMoreBg = Color(0xFF2B343E);
+const TextStyle _tagLabelStyle = TextStyle(
+  color: Color(0xFFFFFFFF),
+  fontSize: 12,
+  fontWeight: FontWeight.w700,
+  height: 1.2,
+);
+
 /// 行程中「附近停車場」牌堆：一次顯示一張、左右掃、頁點；第 3 次換場只改原本嗰張卡做「確認／取消」。
 class ParkingDeck extends StatefulWidget {
   const ParkingDeck({
@@ -90,8 +184,8 @@ class _ParkingDeckState extends State<ParkingDeck> {
     final hasStaleOrLegacy = widget.cards.any((c) => c.isStale || c.legacyContract);
     final scaler = MediaQuery.textScalerOf(context);
     final extra = (scaler.scale(14) - 14).clamp(0.0, 16.0);
-    // 矮身版：距離同收費併一行、示範標籤單行橫掃、間距收緊（字級完全唔變）。
-    final cardHeight = 136.0 + (hasStaleOrLegacy ? 19.0 : 0.0) + (hasDemoTags ? 26.0 : 0.0) + extra * 3.0;
+    // 矮身版：距離同收費併一行、標籤單行固定高度 26px（+ 4px 頂距）、間距收緊。
+    final cardHeight = 136.0 + (hasStaleOrLegacy ? 19.0 : 0.0) + (hasDemoTags ? 30.0 : 0.0) + extra * 3.0;
     return Material(
       color: V2.panel,
       shape: RoundedRectangleBorder(
@@ -325,35 +419,60 @@ class _ParkingCard extends StatelessWidget {
         if (demoTags.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            // 示範標籤單行橫掃（唔換行），字級／badge／tooltip 不變。
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                key: Key('demo_tags_wrap_$index'),
-                children: [
-                  Container(
-                    key: Key('demo_tags_badge_$index'),
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: V2.signal,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '示範',
-                      style: TextStyle(
-                        color: V2.onSignal,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        height: 1.2,
+            // 3-Slot 單行固定高度（26px），絕不換行或拉高卡片；超過 3 粒尾端補 +N。
+            child: SizedBox(
+              height: 26,
+              child: Builder(
+                builder: (context) {
+                  final budget = selectDisplayTags(demoTags, maxVisible: 3);
+                  final allOrdered = [...budget.visible, ...budget.overflow];
+                  return Row(
+                    children: [
+                      Flexible(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            key: Key('demo_tags_wrap_$index'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                key: Key('demo_tags_badge_$index'),
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: V2.signal,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '示範',
+                                  style: TextStyle(
+                                    color: V2.onSignal,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ),
+                              for (final tag in budget.visible)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: _DemoTagChip(cardIndex: index, tag: tag),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  for (final tag in demoTags)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: _DemoTagChip(cardIndex: index, tag: tag),
-                    ),
-                ],
+                      if (budget.hasOverflow)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: _MoreTagsChip(
+                            cardIndex: index,
+                            overflowCount: budget.overflowCount,
+                            onInspect: () => _showAllTagsSheet(context, card, allOrdered),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -419,28 +538,166 @@ class _DemoTagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (fg, bg, border) = switch (tag.tier) {
-      1 => (V2.vacancyLow, V2.vacancyLow.withValues(alpha: 0.16), V2.vacancyLow.withValues(alpha: 0.55)),
-      2 => (V2.vacancyTight, V2.noticePanel, V2.notice.withValues(alpha: 0.55)),
-      _ => (V2.vacancyGo, V2.successPanel, V2.vacancyGo.withValues(alpha: 0.50)),
-    };
+    final dotColor = _tagDotColor(tag.tier);
     return Tooltip(
       message: tag.detail,
       child: Container(
         key: Key('demo_tag_${cardIndex}_${tag.tier}_${tag.code}'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: bg,
+          color: _tagChipBg,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: border, width: 1),
+          border: Border.all(color: _tagChipBorder, width: 1),
         ),
-        child: Text(
-          tag.label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.w700, height: 1.2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              key: Key('demo_tag_dot_${cardIndex}_${tag.tier}_${tag.code}'),
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              tag.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _tagLabelStyle,
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _MoreTagsChip extends StatelessWidget {
+  const _MoreTagsChip({
+    required this.cardIndex,
+    required this.overflowCount,
+    required this.onInspect,
+  });
+
+  final int cardIndex;
+  final int overflowCount;
+  final VoidCallback onInspect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '檢視全部標籤（尚有 $overflowCount 項）',
+      child: Material(
+        color: _tagMoreBg,
+        shape: StadiumBorder(side: BorderSide(color: _tagChipBorder, width: 1)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: Key('demo_tags_more_$cardIndex'),
+          onTap: onInspect,
+          onLongPress: onInspect,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(
+              '+$overflowCount',
+              maxLines: 1,
+              style: _tagLabelStyle,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+void _showAllTagsSheet(BuildContext context, RecommendationCard card, List<DemoTag> tags) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: V2.panel,
+    builder: (sheetContext) {
+      final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.72;
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              key: const Key('demo_tags_detail_sheet'),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  card.name.isEmpty ? card.carparkId : card.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: V2.text, fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: tags.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (_, i) {
+                      final tag = tags[i];
+                      return Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: V2.panelRaised,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: V2.hairline, width: 1),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: _tagDotColor(tag.tier),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tag.label,
+                                    style: TextStyle(
+                                      color: V2.text,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    tag.detail,
+                                    style: TextStyle(
+                                      color: V2.textSecondary,
+                                      fontSize: 12.5,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
