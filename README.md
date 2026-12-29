@@ -41,7 +41,15 @@ debug APK：`flutter build apk --debug`。覆蓋安裝用 `adb install -r`，唔
 
 ## 而家點行
 
-行程嘅唯一真實狀態喺 Dart `TripRuntime`（`lib/app/trip_runtime.dart`、`lib/core/trip/`）。Kotlin `TripStateMachine` 同 overlay channel 仲留喺度。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`／「舊入口已停用」。定位、語音、前台服務冇停。
+行程嘅唯一真實狀態喺 Dart `TripRuntime`（`lib/app/trip_runtime.dart`、`lib/core/trip/`）。Step 0A–0B（PR #178–#179）已將 `FloatingBubbleService.kt` 瘦身為精簡 FGS + `DartBridgeRuntime` 外殼，並移除舊凍結 Kotlin 重複層（含原 `TripStateMachine.kt`、`DistanceTracker.kt`、`FloatingCardView.kt`、`ApiClient.kt`、`LocalPoiTrie.kt`、`TodayTripStore.kt` 等）；同時同步 Kotlin↔Flutter 語音／雙靜音契約（`navMuted` / `copilotMuted` SoT、自然粵語 `CANCEL`、最多 1 次重試優雅退出）。`getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用，回 `LEGACY_ENTRY_DISABLED`／「舊入口已停用」。定位、語音、前台服務冇停。
+
+2026-12-29 客戶端已合入 Step 3A–3C（PR #184–#186）以下功能（尚未通過實機／實車驗收嘅項目統一標註（待實測確認））：
+
+- `P` 掣外框狀態與斷網自動恢復 UI 表現（PR #184：琥珀呼吸＝重試／429、灰＝離線／未就緒、綠／黃／紅實線＝新鮮空位，`onNetworkChanged(true)` 由灰自動重試）（待實測確認）。
+- 推薦卡 3-Slot 高對比標籤、`+N` 抽屜與 1.5x 大字體適配（PR #184–#185：`Tier 1 Red > Tier 3 Green > Tier 2 Yellow`，最多 3 個＋`+N` 詳情抽屜；`ParkingDeck` `textScaler` 修正；另含禮貌詞排除「唔好意思」與 23 組粵語 STT 同音校正）（待實測確認）。
+- 離線公共設施資料集（`assets/utility/`，7 類共 7,062 筆，`UtilityDatasetStore`）與 5 個 Demo 情境實機表現（PR #181、#185）（待實測確認）。
+- 雲端語音意圖（`/v1/voice/intent`）、純雲端測試開關、兩步輕量繞路（`PENDING_CONFIRM` 10–15 秒 TTL）與 1-Slot 原目的地還原（`previousTripContext` 按鈕及語音指令）（PR #185）（待實測確認）。
+- 英文 `"Hey Parking"` 3 選 1 喚醒詞（Porcupine vs Sherpa-ONNX 實機對比）與 0.2 秒開咪提示音（PR #186：互斥 `WakeWordEngineManager` 三模式 `OFF_TAP_TO_TALK`／`PICOVOICE_PORCUPINE`／`SHERPA_ONNX_KWS`，零二進制／零金鑰入倉，設定見 [`docs/wakeword_local_setup.md`](docs/wakeword_local_setup.md)；STT／TTS 期間自動暫停＋20 筆觸發遙測環形緩衝）（待實測確認）。
 
 行程反饋 HTTP 只送：
 
@@ -64,7 +72,8 @@ debug APK：`flutter build apk --debug`。覆蓋安裝用 `adb install -r`，唔
 - 行程反饋：`main` 嘅 `submit_trip_report` 會驗證 feedback 內容，並拒絕同一 session 重複提交。日常 serving 映像由 `Deploy Backend` workflow（`.github/workflows/deploy-backend.yml`）部署，見 [`docs/CICD_DESIGN.md`](docs/CICD_DESIGN.md)；`variables.tf` 嘅 legacy bootstrap pin `dest-ea9a7d6` 只係建立新環境時用，唔代表線上 revision。trip-report 仍然冇香港時間午夜截止，body 亦冇 `target_carpark_id`。
 - 導航 SDK 轉彎語音跟裝置語言，App 控制唔到。App 自己嘅口播先係粵語。SDK 粵語未驗。
 - release 而家用 debug 簽名（`android/app/build.gradle.kts` 嘅 release `signingConfig`）。
-- 底欄留白同推薦卡 `BOTTOM OVERFLOWED BY 9.0 PIXELS` 交 UI。
+- `ParkingDeck` 標籤列字體縮放修正（`textScaler`）已於 PR #185 合入（推薦卡 3-Slot 高對比標籤、`+N` 抽屜與 1.5x 大字體適配（待實測確認））；其餘底欄留白及一般版面微調交 UI。
+- Step 0–4 端到端 UI／實機驗收項目已統一標註（待實測確認）；BigQuery J2／J3 分析及 `DEC-027` 商場泊車優惠維持由組員負責，架構圖重繪刻意順延至 UI／實機驗收完成後處理。
 - 第三次唔同停車場要明確確認。等待、逾時、殺 App 都唔會偷偷轉線；明確確認後只 commit／轉線一次。畫面確認已驗；真咪「好／唔好」未驗。
 - 冇 `canListen` 時唔可以叫人開口答，改用畫面確認／取消。
 - 手動結束唔等於泊妥。冇藍牙就唔會自動判斷「可能已泊入」，係已知缺口。
@@ -80,6 +89,7 @@ AI 預設先讀：
 - 目標設計藍圖（只作目標設計對照、唔係現況）：[`docs/TARGET_ARCHITECTURE.md`](docs/TARGET_ARCHITECTURE.md)
 - 目標同現況對照（只作目標設計對照、唔係現況）：[`docs/TARGET_VS_CURRENT.md`](docs/TARGET_VS_CURRENT.md)
 - 目標組件同連線（只作目標設計對照、唔係現況）：[`docs/TARGET_ARCHITECTURE_COMPONENTS.md`](docs/TARGET_ARCHITECTURE_COMPONENTS.md)
+- 英文 `"Hey Parking"` 本機喚醒詞設定（零二進制／零金鑰入倉）：[`docs/wakeword_local_setup.md`](docs/wakeword_local_setup.md)
 
 以下三份只作歷史參考，唔再列入 AI 預設讀檔清單。檔案保留，唔刪：
 
@@ -107,6 +117,9 @@ The API source is in [`server/`](./server/). It implements:
 - `POST /v1/sync/outbox`
 - `POST /v1/feedback/crowd-report`
 - `POST /v1/feedback/trip-report`
+- `POST /v1/voice/intent` (Step 2, PR #182–#183: "Python Sandwich" router — Layer 1 deterministic Cantonese rules → Layer 2 Gemini Decision 2 / 3.1 Flash-Lite → Layer 3 utility lookup from staged `assets/utility/` + on-demand HA A&E wait time with 300s cache + fixed Cantonese TTS templates; Docker build stages `assets/utility/`)
+
+Step 4 (PR #187–#189) integrates `OsrmClient` against the private Hong Kong OSRM Cloud Run service (`osrm-hk-service`), with Haversine fallback and `distance_source`. Live status: `backend-ai-service`（`OSRM_ENABLED=true` 與 `VOICE_CLOUD_ENABLED=true` 已啟用，端到端實車／實機表現）（待實測確認）.
 
 All API routes require `X-Internal-API-Key`. The key is a client identifier,
 not a security boundary. The service uses Cloud Run's public `run.app` URL and
@@ -154,8 +167,7 @@ Each referenced snapshot must contain `region_id`, timezone-aware
 `server/assets/hk_poi_master.json` currently contains no POIs because the
 specified Hong Kong POI master was not included. Supply records with
 `poi_id`, `name`, `aliases`, `lat`, and `lng` before enabling name-only
-destination resolution. Only the TD car park ingest (below) exists so far; other
-government sources and scheduled workers are not present; the API does not fabricate data
+destination resolution. Scheduled ingestion (`parking-data-ingest --with-history --with-context`) covers TD car parks, TD parking meters, history snapshots, and context signals. Step 1 (PR #181) adds a monthly GitHub Actions workflow (`update-utility-datasets.yml`) generating 7 HK utility datasets under `assets/utility/` (7,062 records: EV chargers, public toilets with petrol pairing ≤500m, petrol stations, LPG stations, GPA carparks, CARE AED with `street_level` priority, HA A&E hospitals) plus `manifest.json`. The API does not fabricate data
 when the manifest is missing and returns `503` instead.
 Name-only destination requests also return `503` until the POI file is seeded.
 The commit endpoint reads the latest GCS vacancy value before opening the
@@ -344,6 +356,12 @@ The legacy Terraform pins (`backend_image_digest` and `backend_traffic_revision`
 remain git defaults for standing up a fresh stack. They are not live Cloud Run
 state and do not track what `Deploy Backend` is serving.
 
+### Self-hosted Hong Kong OSRM & CI status (as of 2026-12-29)
+
+- **Hong Kong OSRM (`osrm-hk-service`, Step 4, PR #187–#189)**: Provisioned via `osrm.tf` (`osrm_enabled = true`) in `asia-east2` (`min=0, max=2, 2Gi`, private IAM-only via dedicated `osrm-hk-sa`). Rebuilt monthly by `.github/workflows/build-osrm-hk.yml` (IPv4 + OSM.fr fallback mirror and 4-route HK Golden Route Gate). **Verified Live** on Cloud Run: passed 4/4 HK Golden Route checks (`66–190 ms`: IFC → Harbour City 7.52 km / 4.90x, Times Square → Hysan Place 1.25 km / 4.98x, Sha Tin → Mong Kok 10.12 km, 1-to-5 `/table` 66 ms).
+- **Backend live flags**: `backend-ai-service`（`OSRM_ENABLED=true` 與 `VOICE_CLOUD_ENABLED=true` 已啟用，端到端實車／實機表現）（待實測確認）.
+- **CI**: `.github/workflows/ci.yml` includes conditional `./gradlew :app:testDebugUnitTest` (PR #180).
+
 ### 2. Configure Terraform and create the foundation
 
 Copy [`terraform.tfvars.example`](./terraform.tfvars.example) to
@@ -467,12 +485,9 @@ current GCP pricing and set project budgets/alerts before applying. No resources
 are created in GCP by this repository until an apply runs. Merging to `main`
 does not apply. Official apply is the `apply.yml` process above.
 
-DATA.GOV.HK scheduled ingestion is opt-in as described above. The current scope does not include history workers,
-official POI data, Gemini perk reconciliation, or the 7-day/14-day chronic
-hotspot escalation flow. The one-hour crowd-report penalty and two-source
+DATA.GOV.HK scheduled ingestion (`parking-data-ingest --with-history --with-context`) and the BigQuery `hkparking_history` dataset are deployed (see [`docs/OFFICIAL_STATUS.md`](docs/OFFICIAL_STATUS.md)). BigQuery J2/J3 analytics and `DEC-027` mall parking perks remain assigned to teammates; official POI master data and the 7-day/14-day chronic hotspot escalation flow remain out of current scope. The one-hour crowd-report penalty and two-source
 ranking cap are implemented by the API. The `history/` lifecycle ladder is unchanged
 (Nearline after 30 days, Coldline after 90 days, Archive after 365 days, deletion
 after 730 days). Objects under `raw/` are deleted after 7 days; the current job
 does not pass `--archive-raw`, so it does not write new raw archives. Live snapshots,
-`regions/`, `static/`, and `manifest.json` are unaffected. This does not create
-history workers, a scheduler, or BigQuery resources.
+`regions/`, `static/`, and `manifest.json` are unaffected. Architecture diagram updates are deferred until live UI/device acceptance completes.
