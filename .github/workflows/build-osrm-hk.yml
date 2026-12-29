@@ -39,7 +39,8 @@ jobs:
       AR_REPO: hkparking
       SERVICE: osrm-hk-service
       IMAGE_BASE: asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/osrm-hk
-      OSM_PBF_URL: https://download.geofabrik.de/asia/china/hong-kong-latest.osm.pbf
+      OSM_PBF_URL: https://download.geofabrik.de/asia/china/hong-kong/hong-kong-latest.osm.pbf
+      OSM_PBF_FALLBACK_URL: https://download.openstreetmap.fr/extracts/asia/china/hong_kong-latest.osm.pbf
     steps:
       - name: Validate WIF configuration (fail closed)
         if: inputs.dry_run != true
@@ -70,16 +71,34 @@ jobs:
         run: |
           set -euo pipefail
           PBF_PATH="osrm/hong-kong-latest.osm.pbf"
-          curl -fsSL --retry 3 --retry-delay 5 "${OSM_PBF_URL}" -o "${PBF_PATH}"
+          CURL_ARGS=(
+            -4
+            -fsSL
+            --connect-timeout 15
+            --max-time 180
+            --retry 3
+            --retry-all-errors
+            --retry-delay 5
+            -A "FYP-A05-OSRM-Builder/1.0"
+          )
+          if curl "${CURL_ARGS[@]}" "${OSM_PBF_URL}" -o "${PBF_PATH}"; then
+            SOURCE_URL="${OSM_PBF_URL}"
+          else
+            rm -f "${PBF_PATH}"
+            echo "::warning::Primary OSM PBF download failed (${OSM_PBF_URL}); falling back to mirror (${OSM_PBF_FALLBACK_URL})."
+            curl "${CURL_ARGS[@]}" "${OSM_PBF_FALLBACK_URL}" -o "${PBF_PATH}"
+            SOURCE_URL="${OSM_PBF_FALLBACK_URL}"
+          fi
           SIZE_BYTES="$(wc -c < "${PBF_PATH}")"
           if [[ "${SIZE_BYTES}" -lt 5000000 ]]; then
             echo "::error::Downloaded OSM PBF is unexpectedly small (${SIZE_BYTES} bytes). Aborting."
             exit 1
           fi
           SHA256="$(sha256sum "${PBF_PATH}" | awk '{print $1}')"
+          echo "source_url=${SOURCE_URL}" >> "${GITHUB_OUTPUT}"
           echo "size_bytes=${SIZE_BYTES}" >> "${GITHUB_OUTPUT}"
           echo "sha256=${SHA256}" >> "${GITHUB_OUTPUT}"
-          echo "Downloaded ${PBF_PATH}: ${SIZE_BYTES} bytes, sha256=${SHA256}"
+          echo "Downloaded ${PBF_PATH} from ${SOURCE_URL}: ${SIZE_BYTES} bytes, sha256=${SHA256}"
 
       - name: Build pre-baked OSRM container locally
         run: |
@@ -201,6 +220,7 @@ jobs:
         env:
           DRY_RUN: ${{ inputs.dry_run }}
           NOTE: ${{ inputs.note }}
+          PBF_SOURCE_URL: ${{ steps.pbf.outputs.source_url }}
           PBF_SIZE: ${{ steps.pbf.outputs.size_bytes }}
           PBF_SHA256: ${{ steps.pbf.outputs.sha256 }}
           VERSION_TAG: ${{ steps.push.outputs.version_tag }}
@@ -218,6 +238,7 @@ jobs:
             echo "| Field | Value |"
             echo "|---|---|"
             echo "| Dry run | \`${DRY_RUN:-false}\` |"
+            echo "| PBF source URL | \`${PBF_SOURCE_URL:-n/a}\` |"
             echo "| PBF size (bytes) | \`${PBF_SIZE:-n/a}\` |"
             echo "| PBF sha256 | \`${PBF_SHA256:-n/a}\` |"
             echo "| Version tag | \`${VERSION_TAG:-n/a}\` |"
