@@ -4,7 +4,7 @@
 
 統一起點見 [`UNIFIED_BASELINE.md`](UNIFIED_BASELINE.md)。擷取排程、`raw/` 生命週期同密鑰備份已經套用，見下面「已經官方套用」。原文欄位精簡仍未確認。
 
-紀錄日期：2026-11-29（香港時間）。2026-12-01 產品 pull request [#30](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/30) 刷新咗「官方基準」入面官方 CD 快樂路徑嗰一句；新路徑已經寫喺該次合併嘅 [`CICD_DESIGN.md`](CICD_DESIGN.md)。同日，指定確認人目視確認合併前要更新到最新嘅勾選已經開啟，見「已經官方套用」；呢項唔係 API 讀到 `strict`。本輪冇打 GCP，唔宣稱 Cloud Run 正在跑嘅 revision 已經係 `main` tip。
+紀錄日期：2026-11-29（香港時間）。2026-12-01 產品 pull request [#30](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/30) 刷新咗「官方基準」入面官方 CD 快樂路徑嗰一句；新路徑已經寫喺該次合併嘅 [`CICD_DESIGN.md`](CICD_DESIGN.md)。同日，指定確認人目視確認合併前要更新到最新嘅勾選已經開啟，見「已經官方套用」；呢項唔係 API 讀到 `strict`。本輪冇打 GCP，唔宣稱 Cloud Run 正在跑嘅 revision 已經係 `main` tip。2026-12-29 補充：下方已按 Step 0–4（PR #178–#189）加入已合併里程碑、已線上實測通過嘅 `osrm-hk-service`，以及尚未完成實機／實車驗收嘅項目（統一標註（待實測確認）），並保留所有 2026-11-29 歷史紀錄。
 
 ## 官方基準
 
@@ -16,12 +16,20 @@
 - 官方映像嘅快樂路徑（2026-12-01 產品 pull request [#30](https://github.com/ChuiKinKeungKenny-2526/FYP-A05/pull/30) 刷新呢句；全文已經喺該次合併寫入 [`CICD_DESIGN.md`](CICD_DESIGN.md)）：人手 build 並 push 去已經存在嘅 `hkparking`，pull request 只改 digest，合併之後人手跑一次官方 apply。同一次 apply 會等新 revision Ready，再把 100% 同 tag `cand` 切去嗰個 revision，然後開記錄 pull request 寫低 `backend_traffic_revision`。記錄 pull request 唔好再 apply。上一項 2026-11-29 關於 `dest-ea9a7d6`、`dest-15aab20` 同「另一次官方 apply／唔可以同一輪 apply」嘅句子係當日紀錄，唔係呢條路徑，亦唔係重新探測 live revision。
 - 合併入 `main`、而且改咗 `*.tf`、`.terraform.lock.hcl`、`ci/terraform-ci.tfvars` 或 `jobs/secret_backup/backup.py` 嘅 pull request，會由只負責留言嘅 `.github/workflows/official-apply-nudge.yml` 喺該 PR 寫低下一步：打開 https://github.com/ChuiKinKeungKenny-2526/FYP-A05/actions/workflows/apply.yml ，揀分支 `main`，將 confirm 設成正好 `APPLY`，再喺該次 run 批准 `gcp-apply`。只改 App、說明文件、其他 `ci/` 檔、`terraform.tfvars.example`，或者只改 workflow、腳本或呢份說明，唔會留呢則留言。留言有固定標記，重跑唔會重複貼。呢個工作流程唔會 dispatch apply。
 - 終端機可以執行 `bash scripts/dispatch-official-apply.sh`。操作者要先輸入 `APPLY`，腳本先用 `gh` 對官方倉庫 `main` dispatch 上面同一個工作流程，並印出今次 run 嘅網址。佢唔會喺本機跑 `terraform plan` 或 `terraform apply`，亦唔會跳過 `gcp-apply` 批准。
+- CI 與每月自動化：`.github/workflows/ci.yml` 已加入條件式 Android Kotlin 單元測試（`./gradlew :app:testDebugUnitTest`，PR #180）。每月資料集與香港 OSRM 路網建置分別由 `.github/workflows/update-utility-datasets.yml`（PR #181）與 `.github/workflows/build-osrm-hk.yml`（PR #187–#189）負責。
+- 架構圖更新策略：現階段所有架構圖、SVG 與 Mermaid 圖刻意維持不變，待線上 UI／實機驗收完成後再統一重繪。
 
 ## 元件齊、路徑打通（線上仍未驗）
 
 以下路徑喺官方 `main` 嘅 App 同伺服器源碼已經接好，但未驗 live API，唔可以當成線上通過。
 
-- 推薦：`POST /v1/recommend-and-route`
+- 推薦：`POST /v1/recommend-and-route`（Step 4，PR #187–#189 已接通後端 `OsrmClient` 查詢私有 `osrm-hk-service`，附 Haversine 後備與 `distance_source`；`backend-ai-service`（`OSRM_ENABLED=true` 與 `VOICE_CLOUD_ENABLED=true` 已啟用，端到端實車／實機表現）（待實測確認））
+- 語音意圖路由：`POST /v1/voice/intent`（Step 2，PR #182–#183：「Python Sandwich」三層路由 — Layer 1 決定性粵語規則 → Layer 2 Gemini Decision 2 / 3.1 Flash-Lite → Layer 3 `assets/utility/` 查詢＋醫管局急症室輪候時間按需查詢 300s 快取＋固定粵語 TTS 模板；Docker 構建已打包 `assets/utility/`）。App 端已接通雲端語音意圖（`/v1/voice/intent`）、純雲端測試開關、兩步輕量繞路（`PENDING_CONFIRM` 10–15s TTL）與 1-Slot `previousTripContext` 原目的地還原（PR #185）（待實測確認）
+- 原生瘦身與語音契約（Step 0A–0B，PR #178–#179）：`FloatingBubbleService.kt` 已瘦身為精簡 FGS + `DartBridgeRuntime` 外殼（移除舊凍結 Kotlin 重複層）；同步 Kotlin↔Flutter 雙靜音 SoT（`navMuted` / `copilotMuted`）、自然粵語 `CANCEL` 與最多 1 次重試優雅退出
+- `P` 掣外框狀態與斷網自動恢復 UI 表現（Step 3A，PR #184：琥珀呼吸＝重試／429、灰＝離線／未就緒、綠／黃／紅實線＝新鮮空位，`onNetworkChanged(true)` 由灰自動重試）（待實測確認）
+- 推薦卡 3-Slot 高對比標籤、`+N` 抽屜與 1.5x 大字體適配（Step 3A–3B，PR #184–#185：`Tier 1 Red > Tier 3 Green > Tier 2 Yellow` 最多 3 個＋`+N` 詳情抽屜、`ParkingDeck` `textScaler` 修正；另含「唔好意思」禮貌詞排除與 23 組粵語 STT 同音校正）（待實測確認）
+- 離線公共設施資料集（`assets/utility/`，7 類共 7,062 筆，`UtilityDatasetStore`）與 5 個 Demo 情境實機表現（Step 1 & 3B，PR #181、#185）（待實測確認）
+- 英文 `"Hey Parking"` 3 選 1 喚醒詞（Porcupine vs Sherpa-ONNX 實機對比）與 0.2 秒開咪提示音（Step 3C，PR #186：互斥 `WakeWordEngineManager` 三模式 `OFF_TAP_TO_TALK`／`PICOVOICE_PORCUPINE`／`SHERPA_ONNX_KWS`，零二進制／零金鑰入倉，設定見 [`wakeword_local_setup.md`](wakeword_local_setup.md)；STT／TTS 期間自動暫停＋20 筆觸發遙測環形緩衝）（待實測確認）
 - 鎖位：`POST /v1/session/commit` 而家仲帶 `destination_epoch` 同 `idempotency_key`（App 公式 `c{epoch}-{carpark}`）。有 `destination_epoch` 時，成功回應仲有 `contract_version` 2、`lock_id`（`{session_id}:{lock_revision}`）、`lock_revision`、`destination_epoch`、`replayed`
 - 釋放：v2 終結釋放要帶 `lock_revision`；`DESTINATION_CHANGED` 要 `new_destination_epoch`。成功回應有 `ratable=false`、`released`、`result`，冇 `lock_id`
 - 司機確認泊妥：走 Dart `TodayTripSync` → `POST /v1/sync/outbox`（`DRIVER_CONFIRMED`）。舊 overlay `getTodayTrips`、`confirmParkedCandidate`、`submitTripReport` 已停用
@@ -51,6 +59,25 @@
   - **GCS Lifecycle Rules（`gs://total-velocity-507606-q2-state-snapshots`）**：`raw/` 改為 7 日自動刪除、`regions/HK_TD/snapshots/` 與 `regions/HK_TD_METERS/snapshots/` 設為 7 日自動刪除；`history/` 維持 30 日 Nearline → 90 日 Coldline → 365 日 Archive → 730 日刪除。`history/grid_occupancy/` 改用 `.ndjson.gz` 壓縮（實測體積縮減 ~96%，單次兩區合計僅 46 KiB；`history_bq.py` 保持向下兼容舊 `.ndjson`）。
   - **BigQuery 歷史驗證備忘（2026-12-23）**：已透過臨時預覽表驗證 9 日歷史數據零斷層（三張正式表仍待後續 J2 Job 載入），並記錄 3 個數據注意事項供後續 J2／分析使用：`99` 疑似上限封頂值、4 個停車場連續 813 次長報 `0`、62 個停車場 100% `SOURCE_STALE/NO_COUNT`。
   - **App 近期合併備忘**：PR #164（`94fbb09`）已合入 `main`，`泊得住 2.0` 支援 Light/Dark/System 主題、偏好輔助與權限勾選顯示。
+- 2026-12-29 Step 0–4 合併與雲端上線紀錄（PR #178–#189）：
+  - **已合併里程碑摘要（PR #178–#189）**：
+    - **Step 0A–0B（PR #178–#179）**：瘦身 `FloatingBubbleService.kt` 為精簡 FGS + `DartBridgeRuntime` 外殼（移除舊凍結 Kotlin 重複層）；同步 Kotlin↔Flutter 雙靜音 SoT（`navMuted` / `copilotMuted`）、自然粵語 `CANCEL` 與最多 1 次重試優雅退出。
+    - **CI Android Kotlin 測試（PR #180）**：`.github/workflows/ci.yml` 加入條件式 `./gradlew :app:testDebugUnitTest`。
+    - **Step 1（PR #181）**：每月 GitHub Actions（`update-utility-datasets.yml`）產生 7 類香港公共設施資料集於 `assets/utility/`（共 7,062 筆：EV 充電器、公廁連 ≤500m 油站配對、油站、石油氣站、GPA 停車場、CARE AED 連 `street_level` 優先、醫管局急症室）＋`manifest.json`。
+    - **Step 2（PR #182–#183）**：後端 `POST /v1/voice/intent`「Python Sandwich」路由（Layer 1 決定性粵語規則 → Layer 2 Gemini Decision 2 / 3.1 Flash-Lite → Layer 3 公共設施查詢＋醫管局急症室輪候時間按需查詢 300s 快取＋固定粵語 TTS 模板），Docker 構建已打包 `assets/utility/`。
+    - **Step 3A（PR #184）**：`P` 掣外框狀態（琥珀呼吸＝重試／429、灰＝離線／未就緒、綠／黃／紅實線＝新鮮空位）、`onNetworkChanged(true)` 由灰自動重試、3-Slot 高對比深色膠囊標籤（`Tier 1 Red > Tier 3 Green > Tier 2 Yellow`，最多 3 個＋`+N` 抽屜）、禮貌詞排除（「唔好意思」）與 23 組粵語 STT 同音校正。
+    - **Step 3B（PR #185）**：`ParkingDeck` 標籤列字體縮放修正（`textScaler`）、內嵌離線 `assets/utility/` 後備（`UtilityDatasetStore`）、App 接通 `/v1/voice/intent`＋設定頁純雲端語音測試開關、兩步輕量繞路（`PENDING_CONFIRM` 10–15s TTL）＋1-Slot `previousTripContext` 原目的地還原按鈕及語音指令、以及 5 個公共設施／離線 Demo 情境。
+    - **Step 3C（PR #186）**：Android 英文 `"Hey Parking"` 互斥 3 選 1 `WakeWordEngineManager`（`OFF_TAP_TO_TALK`、`PICOVOICE_PORCUPINE`、`SHERPA_ONNX_KWS`，零二進制／零金鑰入倉，設定見 [`wakeword_local_setup.md`](wakeword_local_setup.md)）、STT／TTS 期間自動暫停、200ms 開咪提示音與 20 筆觸發遙測環形緩衝。
+    - **Step 4（PR #187–#189）**：自託管香港 OSRM（`osrm-hk-service`、`asia-east2`、`min=0, max=2, 2Gi`、專屬 `osrm-hk-sa` 私有 IAM-only、每月 `build-osrm-hk.yml` 含 IPv4＋OSM.fr 後備鏡像與 4 條香港黃金路線閘門）＋後端 `OsrmClient`（附 Haversine 後備與 `distance_source`）。
+  - **已線上實測通過（Verified Live）**：`osrm-hk-service` 已透過 Terraform Apply（`osrm.tf`，`osrm_enabled = true`）部署上線，並在 Cloud Run 通過 4/4 香港黃金路線實測（`66–190 ms`：IFC → 海港城 7.52 km / 4.90x、時代廣場 → 希慎廣場 1.25 km / 4.98x、沙田 → 旺角 10.12 km、1 對 5 `/table` 66 ms）。
+  - **已線上啟用／合併，待 UI 與實機驗收**：
+    - `backend-ai-service`（`OSRM_ENABLED=true` 與 `VOICE_CLOUD_ENABLED=true` 已啟用，端到端實車／實機表現）（待實測確認）
+    - `P` 掣外框狀態與斷網自動恢復 UI 表現（待實測確認）
+    - 推薦卡 3-Slot 高對比標籤、`+N` 抽屜與 1.5x 大字體適配（待實測確認）
+    - 離線公共設施資料集（`assets/utility/`）與 5 個 Demo 情境實機表現（待實測確認）
+    - 雲端語音意圖（`/v1/voice/intent`）、純雲端測試開關、兩步輕量繞路與 1-Slot 原目的地還原（待實測確認）
+    - 英文 `"Hey Parking"` 3 選 1 喚醒詞（Porcupine vs Sherpa-ONNX 實機對比）與 0.2 秒開咪提示音（待實測確認）
+  - **明確維持不變／範圍以外**：BigQuery J2／J3 分析與 `DEC-027` 商場泊車優惠繼續由組員負責；架構圖重繪刻意順延至 UI／實機驗收完成後處理。
 
 ## 未整好，所以最後一步做唔到
 
@@ -59,13 +86,19 @@
 - 原文欄位精簡仍待研究。
 - 而家範圍仍未包括官方 POI 資料、Gemini 優惠核對、7 日／14 日慢性熱點升級流程。
 - 冇藍牙就唔會自動判斷「可能已泊入」。手動結束唔等於泊妥。
-- J2 每晚 GCS→BigQuery 自動入庫未加排程（三張正式表仍待後續 J2 Job 載入）。
-- J3（`context_insights.py`）未接上即時搵位路徑。
-- 手機端計分遷移同 Context／標籤 UI 卡片留待基本 Flutter UI 完成後接手。
+- BigQuery J2／J3 分析（每晚 GCS→BigQuery 自動入庫與即時洞察接線）及 `DEC-027` 商場泊車優惠維持由組員負責，不在 Step 0–4 範圍內。
+- 推薦卡 3-Slot 高對比標籤、`+N` 抽屜與 1.5x 大字體適配已於 Step 3A–3B 合入（待實測確認）；手機端個人計分遷移仍未切換（維持現行雲端推薦出卡）。
 
 ## 有咗，但未驗證
 
-- 未驗 live API。模擬器反饋用 debug 測試注入，唔能當成線上通過。
+- `osrm-hk-service` 已於 Cloud Run 實測通過 4/4 香港黃金路線檢查（`66–190 ms`）；以下 Step 0–4 已啟用／已合併項目尚未完成 UI／實機／實車驗收：
+  - `backend-ai-service`（`OSRM_ENABLED=true` 與 `VOICE_CLOUD_ENABLED=true` 已啟用，端到端實車／實機表現）（待實測確認）
+  - `P` 掣外框狀態與斷網自動恢復 UI 表現（待實測確認）
+  - 推薦卡 3-Slot 高對比標籤、`+N` 抽屜與 1.5x 大字體適配（待實測確認）
+  - 離線公共設施資料集（`assets/utility/`）與 5 個 Demo 情境實機表現（待實測確認）
+  - 雲端語音意圖（`/v1/voice/intent`）、純雲端測試開關、兩步輕量繞路與 1-Slot 原目的地還原（待實測確認）
+  - 英文 `"Hey Parking"` 3 選 1 喚醒詞（Porcupine vs Sherpa-ONNX 實機對比）與 0.2 秒開咪提示音（待實測確認）
+- 除上方已實測嘅 `osrm-hk-service` 外，其餘 live API 仍未驗。模擬器反饋用 debug 測試注入，唔能當成線上通過。
 - Navigation SDK 粵語未驗證。App 自己嘅粵語 TTS 唔可以當 SDK 係粵語。
 - 第三次唔同停車場嘅畫面確認已驗；真機咪「好／唔好」未驗。
 - 未驗：藍牙熄匙先至有「可能已泊入」、橫向、成功空推薦（`parse=ok cards=0`）。
