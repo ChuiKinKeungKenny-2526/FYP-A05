@@ -224,6 +224,9 @@ def test_voice_intent_enum_and_policy_table():
 def test_settings_voice_cloud_defaults_to_false():
     cfg = Settings()
     assert cfg.voice_cloud_enabled is False
+    assert cfg.voice_cloud_provider == "ai_studio"
+    assert cfg.vertex_ai_location == "global"
+    assert cfg.vertex_token_cache_ttl_seconds == 2700
     assert cfg.gemini_api_key == ""
     assert cfg.gemini_decision_model == "gemini-decision-2"
     assert cfg.gemini_flash_lite_model == "gemini-3.1-flash-lite"
@@ -661,6 +664,392 @@ def test_gemini_rest_client_request_payload_contracts():
     assert gen_cfg["responseMimeType"] == "application/json"
     assert gen_cfg["responseSchema"]["required"] == ["intent", "is_chitchat_or_noise"]
     assert any(p.get("inlineData", {}).get("mimeType") == "audio/ogg" for p in pay1["contents"][0]["parts"])
+
+
+def test_vertex_ai_client_global_and_regional_urls_and_schemas():
+    captured: list[tuple[str, dict[str, str], dict[str, Any], float]] = []
+
+    def fake_opener(request, timeout):
+        payload = json.loads(request.data.decode("utf-8"))
+        headers = {k.lower(): v for k, v in request.header_items()}
+        captured.append((request.full_url, headers, payload, timeout))
+        schema_props = payload["generationConfig"]["responseSchema"]["properties"]
+        if "choice" in schema_props:
+            return _FakeHttpResponse(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "choice": "CONFIRM_YES",
+                                                "confidence": 0.91,
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            )
+        return _FakeHttpResponse(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "intent": "FIND_EV_CHARGER",
+                                            "destination_name": None,
+                                            "confidence": 0.94,
+                                            "is_chitchat_or_noise": False,
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+
+    cfg = Settings(
+        project_id="demo-proj",
+        voice_cloud_enabled=True,
+        voice_cloud_provider="vertex_ai",
+        vertex_ai_location="global",
+        gemini_api_key="",
+        voice_cloud_timeout_seconds=4.0,
+    )
+    client = GeminiRestClient(
+        cfg,
+        opener=fake_opener,
+        token_provider=lambda: "mock-oauth-token",
+    )
+    audio_b64 = base64.b64encode(b"audio-data").decode("ascii")
+
+    f_res = client.classify_utterance(
+        text="搵快充",
+        audio_base64=audio_b64,
+        audio_mime_type="audio/webm",
+    )
+    assert f_res.intent == "FIND_EV_CHARGER"
+    assert f_res.confidence == pytest.approx(0.94)
+    assert f_res.is_chitchat_or_noise is False
+
+    url0, hdr0, pay0, t0 = captured[0]
+    assert url0 == (
+        "https://aiplatform.googleapis.com/v1/projects/demo-proj"
+        "/locations/global/publishers/google/models/gemini-3.1-flash-lite:generateContent"
+    )
+    assert hdr0["authorization"] == "Bearer mock-oauth-token"
+    assert "x-goog-api-key" not in hdr0
+    assert pay0["contents"][0]["role"] == "user"
+    assert pay0["generationConfig"]["responseSchema"]["required"] == [
+        "intent",
+        "is_chitchat_or_noise",
+    ]
+    assert any(p.get("inlineData", {}).get("mimeType") == "audio/webm" for p in pay0["contents"][0]["parts"])
+    assert t0 == pytest.approx(4.0)
+
+    d_res = client.classify_confirmation(
+        text="得呀轉過去",
+        audio_base64=audio_b64,
+        audio_mime_type="audio/ogg",
+        pending=PendingConfirmContext(intent=VoiceIntent.FIND_TOILET, target_name="中環公廁"),
+    )
+    assert d_res.choice == "CONFIRM_YES"
+    assert d_res.confidence == pytest.approx(0.91)
+
+    url1, hdr1, pay1, _ = captured[1]
+    assert url1 == (
+        "https://aiplatform.googleapis.com/v1/projects/demo-proj"
+        "/locations/global/publishers/google/models/gemini-3.1-flash-lite:generateContent"
+    )
+    assert not url1.endswith("/decisions")
+    assert hdr1["authorization"] == "Bearer mock-oauth-token"
+    assert "x-goog-api-key" not in hdr1
+    confirm_schema = pay1["generationConfig"]["responseSchema"]
+    assert confirm_schema["required"] == ["choice"]
+    assert confirm_schema["properties"]["choice"]["enum"] == [
+        "CONFIRM_YES",
+        "CONFIRM_NO",
+        "NEXT_OPTION",
+        "CANCEL",
+        "UNRELATED",
+    ]
+    assert "confidence" in confirm_schema["properties"]
+    assert any(p.get("inlineData", {}).get("mimeType") == "audio/ogg" for p in pay1["contents"][0]["parts"])
+
+    # Non-global location uses regional host prefix.
+    regional_cfg = Settings(
+        project_id="demo-proj",
+        voice_cloud_enabled=True,
+        voice_cloud_provider="vertex_ai",
+        vertex_ai_location="us-central1",
+        gemini_api_key="",
+    )
+    regional_client = GeminiRestClient(
+        regional_cfg,
+        opener=fake_opener,
+        token_provider=lambda: "mock-regional-token",
+    )
+    regional_client.classify_utterance(text="搵油站", audio_base64=None, audio_mime_type="audio/webm")
+    url2, hdr2, _, _ = captured[2]
+    assert url2 == (
+        "https://us-central1-aiplatform.googleapis.com/v1/projects/demo-proj"
+        "/locations/us-central1/publishers/google/models/gemini-3.1-flash-lite:generateContent"
+    )
+    assert hdr2["authorization"] == "Bearer mock-regional-token"
+
+
+def test_vertex_ai_metadata_token_cache_and_401_single_retry(caplog):
+    clock = FakeClock(now=100.0)
+    metadata_calls = 0
+    vertex_auth_headers: list[str] = []
+    vertex_attempts = 0
+    force_401_mode = {"always": False, "once": True}
+
+    def fake_opener(request, timeout):
+        nonlocal metadata_calls, vertex_attempts
+        headers = {k.lower(): v for k, v in request.header_items()}
+        if request.full_url.startswith("http://metadata.google.internal/"):
+            assert headers.get("metadata-flavor") == "Google"
+            metadata_calls += 1
+            tok = f"tok-{metadata_calls}"
+            return _FakeHttpResponse({"access_token": tok, "expires_in": 3600})
+
+        vertex_attempts += 1
+        auth = headers.get("authorization", "")
+        vertex_auth_headers.append(auth)
+        if force_401_mode["always"] or (force_401_mode["once"] and vertex_attempts == 2):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                401,
+                "Unauthorized",
+                hdrs=None,
+                fp=io.BytesIO(b""),
+            )
+        return _FakeHttpResponse(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "intent": "FIND_PETROL",
+                                            "confidence": 0.85,
+                                            "is_chitchat_or_noise": False,
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+
+    cfg = Settings(
+        project_id="demo-proj",
+        voice_cloud_enabled=True,
+        voice_cloud_provider="vertex_ai",
+        vertex_ai_location="global",
+        vertex_token_cache_ttl_seconds=2700,
+    )
+    client = GeminiRestClient(cfg, opener=fake_opener, clock=clock)
+
+    with caplog.at_level("WARNING"):
+        # First call fetches tok-1.
+        res1 = client.classify_utterance(text="搵油", audio_base64=None, audio_mime_type="audio/webm")
+        assert res1.intent == "FIND_PETROL"
+        assert metadata_calls == 1
+        assert vertex_auth_headers == ["Bearer tok-1"]
+
+        # Second call gets 401 with cached tok-1 -> clears cache, fetches tok-2, retries once and succeeds.
+        res2 = client.classify_utterance(text="搵油", audio_base64=None, audio_mime_type="audio/webm")
+        assert res2.intent == "FIND_PETROL"
+        assert metadata_calls == 2
+        assert vertex_auth_headers == ["Bearer tok-1", "Bearer tok-1", "Bearer tok-2"]
+
+        # Third call within TTL reuses cached tok-2.
+        clock.now += 600.0
+        res3 = client.classify_utterance(text="搵油", audio_base64=None, audio_mime_type="audio/webm")
+        assert res3.intent == "FIND_PETROL"
+        assert metadata_calls == 2
+        assert vertex_auth_headers[-1] == "Bearer tok-2"
+
+        # Fourth call past TTL refreshes to tok-3.
+        clock.now += 2500.0
+        res4 = client.classify_utterance(text="搵油", audio_base64=None, audio_mime_type="audio/webm")
+        assert res4.intent == "FIND_PETROL"
+        assert metadata_calls == 3
+        assert vertex_auth_headers[-1] == "Bearer tok-3"
+
+        # Repeated 401 stops after 1 retry (2 total attempts) and raises HTTPError.
+        force_401_mode["always"] = True
+        attempts_before = vertex_attempts
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            client.classify_utterance(text="搵油", audio_base64=None, audio_mime_type="audio/webm")
+        assert exc_info.value.code == 401
+        assert vertex_attempts - attempts_before == 2
+
+    assert "tok-1" not in caplog.text
+    assert "tok-2" not in caplog.text
+    assert "tok-3" not in caplog.text
+
+
+def test_voice_intent_service_vertex_ai_qualification_and_safe_fallback(monkeypatch, caplog):
+    # 1. Missing project_id in vertex_ai mode falls back cleanly.
+    missing_proj_cfg = Settings(
+        internal_api_key="test-key",
+        gcs_state_bucket="unused",
+        voice_cloud_enabled=True,
+        voice_cloud_provider="vertex_ai",
+        project_id=None,
+        gemini_api_key="",
+    )
+    lookup = UtilityLookupService(missing_proj_cfg)
+    svc_missing = VoiceIntentService(missing_proj_cfg, lookup)
+    app_missing = create_app(
+        missing_proj_cfg,
+        repository=FakeRepository(),
+        snapshots=FakeSnapshots(),
+        utility_lookup=lookup,
+        voice_intent_service=svc_missing,
+    )
+    with TestClient(app_missing) as client:
+        resp = client.post(
+            "/v1/voice/intent",
+            headers={"X-Internal-API-Key": "test-key"},
+            json={"text": "差唔多冇晒電點算好"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["intent"] == VoiceIntent.UNKNOWN.value
+        assert body["source_layer"] == SourceLayer.FALLBACK.value
+        assert body["fallback_reason"] == "missing_project_id"
+
+    # 2. Default client path (no injected cloud_client) works without GEMINI_API_KEY.
+    def fake_urlopen(request, timeout):
+        if request.full_url.startswith("http://metadata.google.internal/"):
+            return _FakeHttpResponse({"access_token": "secret-token-xyz", "expires_in": 3600})
+        payload = json.loads(request.data.decode("utf-8"))
+        if "choice" in payload["generationConfig"]["responseSchema"]["properties"]:
+            return _FakeHttpResponse(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [{"text": json.dumps({"choice": "CONFIRM_YES", "confidence": 0.9})}]
+                            }
+                        }
+                    ]
+                }
+            )
+        return _FakeHttpResponse(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "intent": "FIND_TOILET",
+                                            "confidence": 0.92,
+                                            "is_chitchat_or_noise": False,
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr("app.voice_intent_service._default_urlopen", fake_urlopen)
+    vertex_cfg = Settings(
+        internal_api_key="test-key",
+        gcs_state_bucket="unused",
+        project_id="demo-proj",
+        voice_cloud_enabled=True,
+        voice_cloud_provider="vertex_ai",
+        vertex_ai_location="global",
+        gemini_api_key="",
+    )
+    svc_ok = VoiceIntentService(vertex_cfg, lookup)
+    app_ok = create_app(
+        vertex_cfg,
+        repository=FakeRepository(),
+        snapshots=FakeSnapshots(),
+        utility_lookup=lookup,
+        voice_intent_service=svc_ok,
+    )
+    with TestClient(app_ok) as client, caplog.at_level("WARNING"):
+        r_utt = client.post(
+            "/v1/voice/intent",
+            headers={"X-Internal-API-Key": "test-key"},
+            json={"text": "忍唔住好急呀", "lat": 22.27631, "lng": 114.13422},
+        )
+        assert r_utt.status_code == 200
+        b_utt = r_utt.json()
+        assert b_utt["intent"] == VoiceIntent.FIND_TOILET.value
+        assert b_utt["source_layer"] == SourceLayer.GEMINI_FLASH_LITE.value
+        assert b_utt["needs_confirm"] is True
+
+        r_cfm = client.post(
+            "/v1/voice/intent",
+            headers={"X-Internal-API-Key": "test-key"},
+            json={
+                "text": "好呀順路兜去啦",
+                "pending_confirm": {"intent": "FIND_TOILET", "age_seconds": 3.0},
+            },
+        )
+        assert r_cfm.status_code == 200
+        b_cfm = r_cfm.json()
+        assert b_cfm["intent"] == VoiceIntent.CONFIRM_YES.value
+        assert b_cfm["source_layer"] == SourceLayer.GEMINI_DECISION_2.value
+    assert "secret-token-xyz" not in caplog.text
+
+    # 3. Token provider failures degrade safely without leaking secrets.
+    for error, expected_reason in (
+        (urllib.error.URLError("metadata down secret-tok"), "cloud_error"),
+        (RuntimeError("empty token secret-tok"), "cloud_error"),
+        (TimeoutError("metadata timeout"), "cloud_timeout"),
+    ):
+        def failing_token_provider(err=error):
+            raise err
+
+        failing_client = GeminiRestClient(vertex_cfg, token_provider=failing_token_provider)
+        svc_fail = VoiceIntentService(vertex_cfg, lookup, cloud_client=failing_client)
+        app_fail = create_app(
+            vertex_cfg,
+            repository=FakeRepository(),
+            snapshots=FakeSnapshots(),
+            utility_lookup=lookup,
+            voice_intent_service=svc_fail,
+        )
+        with TestClient(app_fail) as client, caplog.at_level("WARNING"):
+            resp = client.post(
+                "/v1/voice/intent",
+                headers={"X-Internal-API-Key": "test-key"},
+                json={"text": "差唔多冇晒電點算好"},
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["intent"] == VoiceIntent.UNKNOWN.value
+            assert body["source_layer"] == SourceLayer.FALLBACK.value
+            assert body["fallback_reason"] == expected_reason
+        assert "secret-tok" not in caplog.text
 
 
 # --- 5. Utility Lookup: Real 7 Datasets + AED Street Priority + HA A&E Cache/Degradation ---

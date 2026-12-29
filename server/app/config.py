@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -72,6 +74,9 @@ class Settings(BaseSettings):
     # Step 2: Unified Cantonese voice intent router + static utility lookup.
     utility_assets_dir: str = "assets/utility"
     voice_cloud_enabled: bool = False
+    voice_cloud_provider: Literal["ai_studio", "vertex_ai"] = "ai_studio"
+    vertex_ai_location: str = "global"
+    vertex_token_cache_ttl_seconds: int = Field(default=2700, ge=60, le=3500)
     gemini_api_key: str = ""
     gemini_api_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_decision_model: str = "gemini-decision-2"
