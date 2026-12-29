@@ -1,4 +1,5 @@
 import 'package:copilot/core/platform/overlay_channel.dart';
+import 'package:copilot/core/voice/wake_word_models.dart';
 
 enum DriverPreference {
   indoorOnly('INDOOR_ONLY'),
@@ -23,10 +24,12 @@ enum DriverPreference {
 class PreferenceManager {
   DriverPreference preference;
   bool hotwordEnabled;
+  WakeWordEngineMode wakeWordMode;
 
   PreferenceManager({
     this.preference = DriverPreference.defaultPreference,
     this.hotwordEnabled = DriverPreference.defaultHotwordEnabled,
+    this.wakeWordMode = WakeWordEngineMode.defaultMode,
   });
 
   Future<void> setPreference(DriverPreference value) async {
@@ -36,7 +39,22 @@ class PreferenceManager {
 
   Future<void> setHotwordEnabled(bool enabled) async {
     hotwordEnabled = enabled;
+    if (!enabled) {
+      wakeWordMode = WakeWordEngineMode.offTapToTalk;
+    }
     await _sync();
+  }
+
+  Future<void> setWakeWordMode(WakeWordEngineMode mode) async {
+    wakeWordMode = mode;
+    if (mode.isWakeWordActive) {
+      hotwordEnabled = true;
+    }
+    await OverlayChannel.setPreferences(
+      preference: preference.code,
+      hotwordEnabled: hotwordEnabled,
+      wakeWordMode: mode.wireName,
+    );
   }
 
   Future<void> _sync() {

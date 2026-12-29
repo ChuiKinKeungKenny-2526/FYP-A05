@@ -84,3 +84,11 @@ venv/
 
 # Backend Docker build staging copy (root assets/utility -> server/assets/utility)
 server/assets/utility/
+
+# Local wake-word SDK binaries, models & keyword files (Step 3C — never commit)
+android/app/libs/*.aar
+android/app/libs/*.jar
+android/app/src/main/assets/wakeword/*.onnx
+android/app/src/main/assets/wakeword/*.ppn
+android/app/src/main/assets/wakeword/*.pv
+android/app/src/main/assets/wakeword/sherpa-onnx-*/

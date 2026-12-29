@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'app_mode.dart';
 
 import '../core/constants/app_config.dart';
+import '../core/constants/native_config.dart';
 import '../core/demo/demo_scenario_service.dart';
 import '../core/nav/fake_nav_engine.dart';
 import '../core/nav/google_nav_engine.dart';
@@ -26,6 +27,7 @@ import '../core/trip/today_trip_store.dart';
 import '../core/trip/today_trip_sync.dart';
 import '../core/trip/trip_controller.dart';
 import '../core/utility/utility_dataset_store.dart';
+import '../core/voice/wake_word_models.dart';
 import '../platform/trip_platform_channel.dart';
 
 class TripRuntime {
@@ -56,6 +58,7 @@ class TripRuntime {
   static const String cloudOnlyVoicePrefKey = 'hkp_cloud_only_voice_test';
   static const String preferencePrefKey = 'hkp_driver_preference';
   static const String hotwordPrefKey = 'hkp_hotword_enabled';
+  static const String wakeWordModePrefKey = 'hkp_wake_word_mode';
 
   /// 測試用：模擬 release build（DEMO 被禁）。
   @visibleForTesting
@@ -100,6 +103,14 @@ class TripRuntime {
   /// 共享偏好單一來源（泊車口味＋語音熱詞開關），供設定／偏好／座艙同步讀取。
   final PreferenceManager preferences = PreferenceManager();
 
+  /// Step 3C: English `"Hey Parking"` 3-way wake-word mode, live status & telemetry ring buffer.
+  final ValueNotifier<WakeWordEngineMode> wakeWordModeNotifier =
+      ValueNotifier<WakeWordEngineMode>(WakeWordEngineMode.defaultMode);
+  final ValueNotifier<WakeWordStatus> wakeWordStatusNotifier =
+      ValueNotifier<WakeWordStatus>(WakeWordStatus.initial());
+  final ValueNotifier<List<WakeWordTelemetryEntry>> wakeWordTelemetryNotifier =
+      ValueNotifier<List<WakeWordTelemetryEntry>>(const []);
+
   String _preferenceCode = DriverPreference.defaultPreference.code;
   bool _hotwordEnabled = DriverPreference.defaultHotwordEnabled;
 
@@ -107,6 +118,8 @@ class TripRuntime {
   String get preferenceCode => _preferenceCode;
 
   bool get hotwordEnabled => _hotwordEnabled;
+
+  WakeWordEngineMode get wakeWordMode => wakeWordModeNotifier.value;
 
   void setPreferenceCode(String code) {
     final parsed = DriverPreference.fromWire(code);
@@ -121,6 +134,85 @@ class TripRuntime {
     _hotwordEnabled = enabled;
     preferences.hotwordEnabled = enabled;
     _prefs?.putString(hotwordPrefKey, enabled ? 'true' : 'false');
+    if (!enabled) {
+      preferences.wakeWordMode = WakeWordEngineMode.offTapToTalk;
+      wakeWordModeNotifier.value = WakeWordEngineMode.offTapToTalk;
+      _prefs?.putString(wakeWordModePrefKey, WakeWordEngineMode.offTapToTalk.wireName);
+      final tripPlatform = platform;
+      if (tripPlatform != null) {
+        unawaited(
+          tripPlatform
+              .setWakeWordMode(WakeWordEngineMode.offTapToTalk)
+              .then((status) => wakeWordStatusNotifier.value = status)
+              .catchError((Object _) => WakeWordStatus.initial()),
+        );
+      }
+    }
+  }
+
+  Future<WakeWordStatus> setWakeWordMode(WakeWordEngineMode mode) async {
+    await attach();
+    wakeWordModeNotifier.value = mode;
+    preferences.wakeWordMode = mode;
+    if (mode.isWakeWordActive) {
+      _hotwordEnabled = true;
+      preferences.hotwordEnabled = true;
+      _prefs?.putString(hotwordPrefKey, 'true');
+    }
+    _prefs?.putString(wakeWordModePrefKey, mode.wireName);
+    WakeWordStatus status = WakeWordStatus.initial(configuredMode: mode);
+    final tripPlatform = platform;
+    if (tripPlatform != null) {
+      try {
+        status = await tripPlatform.setWakeWordMode(mode);
+      } on MissingPluginException {
+        status = WakeWordStatus.initial(configuredMode: mode);
+      } on PlatformException {
+        status = WakeWordStatus.initial(configuredMode: mode);
+      }
+    }
+    wakeWordStatusNotifier.value = status;
+    await refreshWakeWordTelemetry();
+    return status;
+  }
+
+  Future<void> refreshWakeWordState() async {
+    final tripPlatform = platform;
+    if (tripPlatform == null) return;
+    try {
+      wakeWordStatusNotifier.value = await tripPlatform.getWakeWordStatus();
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+    await refreshWakeWordTelemetry();
+  }
+
+  Future<void> refreshWakeWordTelemetry() async {
+    final tripPlatform = platform;
+    if (tripPlatform == null) return;
+    try {
+      final events = await tripPlatform.getWakeWordTelemetry();
+      wakeWordTelemetryNotifier.value = events.take(NativeConfig.WAKE_TELEMETRY_MAX_EVENTS).toList();
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  Future<void> clearWakeWordTelemetry() async {
+    wakeWordTelemetryNotifier.value = const [];
+    final tripPlatform = platform;
+    if (tripPlatform == null) return;
+    try {
+      await tripPlatform.clearWakeWordTelemetry();
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
   }
 
   bool get demoAllowed => demoModeAllowed(releaseOverride: releaseOverride);
@@ -269,12 +361,24 @@ class TripRuntime {
     final storedHotword = prefs.getString(hotwordPrefKey);
     _hotwordEnabled = storedHotword == null ? DriverPreference.defaultHotwordEnabled : storedHotword != 'false';
     preferences.hotwordEnabled = _hotwordEnabled;
+    final storedWakeMode = WakeWordEngineMode.fromWire(prefs.getString(wakeWordModePrefKey));
+    final effectiveWakeMode = _hotwordEnabled ? storedWakeMode : WakeWordEngineMode.offTapToTalk;
+    preferences.wakeWordMode = effectiveWakeMode;
+    wakeWordModeNotifier.value = effectiveWakeMode;
+    tripPlatform.onWakeWordStatusChanged = (status) {
+      wakeWordStatusNotifier.value = status;
+    };
+    tripPlatform.onWakeWordTelemetry = (entry) {
+      final next = [entry, ...wakeWordTelemetryNotifier.value];
+      wakeWordTelemetryNotifier.value = next.take(NativeConfig.WAKE_TELEMETRY_MAX_EVENTS).toList();
+    };
     _resolver = await loadPoiResolver();
     utilityStore.attachPrefs(prefs);
     _prefs = prefs;
     platform = tripPlatform;
     store = tripStore;
     _buildController();
+    unawaited(refreshWakeWordState());
     unawaited(utilityStore.loadManifest());
     unawaited(utilityStore.checkManifestUpdateInBackground());
     if (tagDemoEnabled) {

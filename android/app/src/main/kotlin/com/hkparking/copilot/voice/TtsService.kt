@@ -25,6 +25,7 @@ class TtsService(
 ) {
   var isSpeaking: Boolean = false
     private set
+  var speakingStateListener: ((Boolean) -> Unit)? = null
   val spokenCues = ArrayDeque<String>()
 
   private var engine: TtsEngine? = engine
@@ -112,10 +113,12 @@ class TtsService(
   }
 
   fun interrupt() {
+    val wasSpeaking = isSpeaking
     playbackEpoch += 1
     val pending = queue.toList()
     queue.clear()
     isSpeaking = false
+    if (wasSpeaking) notifySpeakingState(false)
     pending.forEach { finishOnce(it, false) }
     engine?.stop()
   }
@@ -167,7 +170,9 @@ class TtsService(
     val head = queue.firstOrNull() ?: return
     playbackEpoch += 1
     val epoch = playbackEpoch
+    val wasSpeaking = isSpeaking
     isSpeaking = true
+    if (!wasSpeaking) notifySpeakingState(true)
     val active = engine
     if (active == null) {
       logEngineFailure("engine_missing")
@@ -200,8 +205,14 @@ class TtsService(
       isSpeaking = true
       playHead()
     } else {
+      val wasSpeaking = isSpeaking
       isSpeaking = false
+      if (wasSpeaking) notifySpeakingState(false)
     }
+  }
+
+  private fun notifySpeakingState(speaking: Boolean) {
+    runCatching { speakingStateListener?.invoke(speaking) }
   }
 
   private fun finishOnce(item: QueuedUtterance, played: Boolean) {

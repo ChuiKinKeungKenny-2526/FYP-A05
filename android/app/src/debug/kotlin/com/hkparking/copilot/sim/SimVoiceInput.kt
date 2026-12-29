@@ -16,18 +16,25 @@ class SimVoiceInput : VoiceInput {
   var lastParseResult: ParseResult? = null
     private set
 
+  private var errorListener: ((String) -> Unit)? = null
+  private var listeningStateListener: ((Boolean) -> Unit)? = null
+
   override fun setUtteranceListener(listener: ((String, Double?) -> Unit)?) {
     this.listener = listener
     if (listener == null) {
+      val wasListening = isListening
       isListening = false
       isHotwordStandby = false
+      if (wasListening) listeningStateListener?.invoke(false)
     }
   }
 
-  private var errorListener: ((String) -> Unit)? = null
-
   override fun setErrorListener(listener: ((String) -> Unit)?) {
     errorListener = listener
+  }
+
+  override fun setListeningStateListener(listener: ((Boolean) -> Unit)?) {
+    listeningStateListener = listener
   }
 
   /** SIM：模擬原生辨識錯誤（唔代表真咪）。 */
@@ -40,12 +47,16 @@ class SimVoiceInput : VoiceInput {
   }
 
   override fun startListening(hotword: Boolean) {
+    val wasListening = isListening
     isListening = true
     if (hotword) isHotwordStandby = true
+    if (!wasListening && !hotword) listeningStateListener?.invoke(true)
   }
 
   override fun stopListening() {
+    val wasListening = isListening
     isListening = false
+    if (wasListening) listeningStateListener?.invoke(false)
   }
 
   fun injectUtterance(text: String, confidence: Double? = null) {

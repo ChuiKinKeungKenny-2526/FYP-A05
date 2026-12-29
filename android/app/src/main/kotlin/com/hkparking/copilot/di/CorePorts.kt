@@ -18,6 +18,9 @@ interface VoiceInput {
 
   /** 錯誤碼（NO_PERMISSION、NO_RECOGNIZER、LANGUAGE_UNAVAILABLE、NO_MATCH…）；預設唔支援。 */
   fun setErrorListener(listener: ((String) -> Unit)?) {}
+
+  /** 監聽 STT 開／關咪狀態（供喚醒詞引擎自動暫停／恢復，避免搶咪）。 */
+  fun setListeningStateListener(listener: ((Boolean) -> Unit)?) {}
 }
 
 interface LocationSource {

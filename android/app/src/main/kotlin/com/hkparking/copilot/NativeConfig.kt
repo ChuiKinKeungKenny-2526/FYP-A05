@@ -28,4 +28,15 @@ object NativeConfig {
   const val TODAY_TRIPS_PREFS_NAME = "hkparking_copilot"
   const val TODAY_TRIPS_JSON_KEY = "today_trips_json"
   const val TODAY_TRIPS_HKT_DATE_KEY = "today_trips_hkt_date"
+
+  // --- Step 3C: Wake-word engine, chime sequencing & telemetry ---
+  const val WAKE_PHRASE = "Hey Parking"
+  const val WAKE_CHIME_DURATION_MS = 180L
+  const val CHIME_TO_STT_DELAY_MS = 200L
+  const val WAKE_TELEMETRY_MAX_EVENTS = 20
+  const val WAKE_PORCUPINE_ASSET_PATH = "wakeword/hey_parking.ppn"
+  const val WAKE_SHERPA_ASSETS_DIR = "wakeword"
+  const val WAKE_SHERPA_DEFAULT_KEYWORDS_SCORE = 1.5f
+  const val WAKE_SHERPA_DEFAULT_KEYWORDS_THRESHOLD = 0.25f
+  const val WAKE_AUDIO_SAMPLE_RATE_HZ = 16000
 }
