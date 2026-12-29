@@ -257,7 +257,12 @@ class GeminiRestClient:
                 f"Pending confirmation intent={pending.intent.value}"
                 + (f", target={pending.target_name}" if pending.target_name else "")
                 + ". Choose the driver's response to the pending diversion/navigation "
-                "confirmation prompt."
+                "confirmation prompt. "
+                "Only choose CONFIRM_NO when the driver explicitly declines, refuses to divert, "
+                "or asks to stay on the original route (e.g., 唔去、唔要、繼續原路). "
+                "If the utterance is cabin chitchat, remarks about weather/traffic/traffic lights "
+                "(e.g., 哇前面紅綠燈塞死晒), background speech, or anything unrelated to the "
+                "pending confirmation, you MUST choose UNRELATED."
             )
             parts: list[dict[str, Any]] = [{"text": context_note}]
             if text:
@@ -458,14 +463,25 @@ _CANCEL_CONTAINS_TOKENS = (
     "唔使",
     "唔洗",
     "唔駛",
+    "唔要",
     "算啦",
+    "算喇",
+    "算數",
     "取消",
     "收埋",
     "等等",
     "唔好再講",
     "唔好講",
     "唔好啦",
+    "停止導航",
+    "停止語音",
+    "唔去喇",
+    "唔去啦",
+    "唔轉喇",
+    "唔轉啦",
 )
+_CANCEL_EXACT_STOP_TOKENS = frozenset({"停", "停低", "停啦", "停喇", "停止"})
+_PUNCT_AND_SPACE_RE = re.compile(r"[\s。！!？?，,、…；;.]+")
 _METER_TOKENS = ("搵個錶位", "想泊街錶", "泊錶位", "泊街錶", "搵錶位")
 _DETAILS_TOKENS = ("詳細啲", "講詳細啲", "睇詳情")
 _NEXT_TOKENS = ("有冇第二個", "下一個", "轉場", "換一個", "下一間")
@@ -558,13 +574,8 @@ def _is_cancel(core: str) -> bool:
         return True
     if core.startswith("唔好"):
         return True
-    stripped_parking = (
-        core.replace("停車場", "")
-        .replace("停車塲", "")
-        .replace("停車", "")
-        .replace("停泊", "")
-    )
-    return "停" in stripped_parking
+    compact = _PUNCT_AND_SPACE_RE.sub("", core)
+    return compact in _CANCEL_EXACT_STOP_TOKENS
 
 
 def _clean_destination(raw: str) -> str | None:
