@@ -1,4 +1,4 @@
-# osrm.tf — Self-hosted Hong Kong OSRM on Cloud Run (isolated, disabled by default).
+# osrm.tf — Self-hosted Hong Kong OSRM on Cloud Run (isolated, enabled with dedicated osrm-hk-sa).
 #
 # Rollout steps (after this PR merges):
 #   1. Run .github/workflows/build-osrm-hk.yml to build, pass the HK golden route
@@ -16,8 +16,8 @@
 
 variable "osrm_enabled" {
   type        = bool
-  description = "Manage private Cloud Run service osrm-hk-service and its invoker IAM binding. Keep false until the first verified hkparking/osrm-hk image exists in Artifact Registry."
-  default     = false
+  description = "Manage private Cloud Run service osrm-hk-service, its dedicated runtime SA, deploy/apply actAs bindings, and backend invoker IAM binding. Enabled now that the verified hkparking/osrm-hk:latest image exists in Artifact Registry."
+  default     = true
 }
 
 variable "osrm_image" {
@@ -49,6 +49,26 @@ resource "google_service_account" "osrm_sa" {
   display_name = "Runtime Service Account for private HK OSRM Cloud Run service"
 
   depends_on = [google_project_service.required_apis]
+}
+
+# Least-privilege deploy actAs: allow the CI deploy SA (build-osrm-hk.yml) to
+# attach osrm-hk-sa when rolling new Cloud Run revisions without touching the
+# default Compute Engine service account.
+resource "google_service_account_iam_member" "osrm_deploy_act_as" {
+  count              = var.osrm_enabled ? 1 : 0
+  service_account_id = google_service_account.osrm_sa[0].name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:fyp-backend-deploy@${var.project_id}.iam.gserviceaccount.com"
+}
+
+# Least-privilege Terraform apply actAs: allow the official Terraform apply SA
+# (apply.yml) to attach osrm-hk-sa when creating or updating osrm-hk-service
+# (mirrors secret_backup.tf, since fyp-terraform-apply has no project-wide actAs).
+resource "google_service_account_iam_member" "osrm_apply_act_as" {
+  count              = var.osrm_enabled ? 1 : 0
+  service_account_id = google_service_account.osrm_sa[0].name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${local.terraform_apply_service_account}"
 }
 
 resource "google_cloud_run_v2_service" "osrm_hk" {
@@ -112,6 +132,7 @@ resource "google_cloud_run_v2_service" "osrm_hk" {
 
   depends_on = [
     google_project_service.required_apis,
+    google_service_account_iam_member.osrm_apply_act_as,
   ]
 }
 
