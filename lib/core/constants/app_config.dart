@@ -38,4 +38,9 @@ class AppConfig {
 
   /// 「現場即泊」等待精確定位超過呢段時間後顯示非阻斷提示。
   static const Duration onSitePendingFixHintDelay = Duration(seconds: 15);
+
+  /// 兩步輕量繞路確認卡（公廁、油站、充電站、AED、急症室等）自動逾時秒數範圍。
+  static const int diversionConfirmMinTtlSeconds = 10;
+  static const int diversionConfirmMaxTtlSeconds = 15;
+  static const int diversionConfirmDefaultTtlSeconds = 15;
 }

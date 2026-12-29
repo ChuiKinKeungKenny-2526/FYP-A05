@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:copilot/app/trip_runtime.dart';
 import 'package:copilot/core/constants/app_config.dart';
 import 'package:copilot/core/nav/nav_engine.dart';
+import 'package:copilot/core/trip/diversion_models.dart';
 import 'package:copilot/core/trip/trip_controller.dart';
 import 'package:copilot/core/trip/trip_types.dart';
 import 'package:flutter/foundation.dart';
@@ -193,7 +194,9 @@ class _TripCockpitState extends State<TripCockpit> {
       initialData: widget.controller.snapshot,
       builder: (context, snap) {
         final data = snap.data ?? widget.controller.snapshot;
-        final showDeck = data.cardsOpen && data.cards.isNotEmpty;
+        final pendingDiversion = data.pendingDiversion;
+        final previousTrip = data.previousTripContext;
+        final showDeck = data.cardsOpen && data.cards.isNotEmpty && pendingDiversion == null;
         final routeFailed = widget.controller.navTarget?.state == NavTargetState.failed;
         final hasWarning = routeFailed ||
             data.serverIssue != null ||
@@ -271,6 +274,17 @@ class _TripCockpitState extends State<TripCockpit> {
                 ],
               ),
             ),
+            if (pendingDiversion != null)
+              Positioned(
+                left: 12,
+                right: 78,
+                bottom: pad.bottom + footerBand,
+                child: _DiversionConfirmCard(
+                  diversion: pendingDiversion,
+                  onConfirm: () => unawaited(widget.controller.confirmPendingDiversion()),
+                  onCancel: widget.controller.cancelPendingDiversion,
+                ),
+              ),
             if (showDeck)
               Positioned(
                 left: 12,
@@ -298,21 +312,32 @@ class _TripCockpitState extends State<TripCockpit> {
                 ),
               ),
             // 細粒狀態膠囊（闊度跟內容，撳一下彈出行程詳情 overlay；DEMO 用細 tag 收喺入面）。
-            // 泊喺 ETA bar 上面、左下角，唔會遮住 SDK 頂部轉向／車道箭咀；牌堆開咗就暫時收埋。
-            if (!showDeck)
+            // 泊喺 ETA bar 上面、左下角，唔會遮住 SDK 頂部轉向／車道箭咀；牌堆或繞路確認卡開咗就暫時收埋。
+            if (!showDeck && pendingDiversion == null)
               Positioned(
                 left: 12,
                 right: 78,
                 bottom: pad.bottom + (showEta ? 73 : 12),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: _StatusCapsule(
-                    data: data,
-                    destination: destination,
-                    hasWarning: hasWarning,
-                    demo: demo,
-                    onTap: _openDetails,
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (previousTrip != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _RestorePreviousTripButton(
+                          destinationName: previousTrip.destinationName,
+                          onTap: () => unawaited(widget.controller.restorePreviousTrip()),
+                        ),
+                      ),
+                    _StatusCapsule(
+                      data: data,
+                      destination: destination,
+                      hasWarning: hasWarning,
+                      demo: demo,
+                      onTap: _openDetails,
+                    ),
+                  ],
                 ),
               ),
             if (showEta)
@@ -600,6 +625,160 @@ class _StatusCapsule extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RestorePreviousTripButton extends StatelessWidget {
+  const _RestorePreviousTripButton({
+    required this.destinationName,
+    required this.onTap,
+  });
+
+  final String destinationName;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: V2.panelRaised,
+      elevation: 4,
+      shadowColor: Colors.black,
+      shape: StadiumBorder(side: BorderSide(color: V2.signal, width: 1.2)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const Key('restore_previous_trip_button'),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.undo_rounded, size: 16, color: V2.signal),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '返去原目的地（$destinationName）',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: V2.text, fontSize: 12.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiversionConfirmCard extends StatelessWidget {
+  const _DiversionConfirmCard({
+    required this.diversion,
+    required this.onConfirm,
+    required this.onCancel,
+  });
+
+  final PendingDiversion diversion;
+  final VoidCallback onConfirm;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final categoryLabel = diversion.category?.displayNameTc ?? '繞路';
+    final hint = diversion.candidate?.metadataHint;
+    return Material(
+      key: const Key('diversion_confirm_card'),
+      color: V2.panel,
+      elevation: 8,
+      shadowColor: Colors.black,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(V2.rPanel),
+        side: BorderSide(color: V2.signal.withValues(alpha: 0.7), width: 1.2),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                V2Pill(
+                  label: categoryLabel,
+                  foreground: V2.onSignal,
+                  background: V2.signal,
+                  borderColor: Colors.transparent,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  diversion.formattedDistance,
+                  style: TextStyle(color: V2.textSecondary, fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                const Spacer(),
+                Text(
+                  '${diversion.effectiveTtlSeconds}秒後取消',
+                  style: TextStyle(color: V2.textMuted, fontSize: 11.5, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              diversion.targetName,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: V2.text, fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+            if (hint != null && hint.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                hint,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: V2.notice, fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ],
+            const SizedBox(height: 6),
+            Text(
+              diversion.spokenCue,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: V2.textSecondary, fontSize: 12.5, height: 1.35),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    key: const Key('diversion_confirm_accept'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                    ),
+                    onPressed: onConfirm,
+                    child: const Text('確認轉去'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    key: const Key('diversion_confirm_cancel'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                    ),
+                    onPressed: onCancel,
+                    child: const Text('取消'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

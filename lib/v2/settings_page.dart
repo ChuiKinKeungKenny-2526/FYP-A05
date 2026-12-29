@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:copilot/app/app_mode.dart';
 import 'package:copilot/app/trip_runtime.dart';
+import 'package:copilot/core/demo/utility_demo_scenarios.dart';
 import 'package:copilot/core/platform/overlay_channel.dart';
 import 'package:copilot/core/platform/trip_permissions.dart';
+import 'package:copilot/core/utility/utility_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -26,6 +28,11 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _permissionStatus;
   String _nativeState = '';
   String _nativeDataJson = '';
+  UtilityManifestInfo? _utilityManifest;
+  bool _checkingManifest = false;
+  String? _manifestCheckNote;
+  UtilityDemoRunResult? _demoResult;
+  bool _runningDemo = false;
 
   @override
   void initState() {
@@ -33,6 +40,72 @@ class _SettingsPageState extends State<SettingsPage> {
     OverlayChannel.attach();
     OverlayChannel.tripStateListeners.add(_onNative);
     unawaited(_refresh());
+    unawaited(_loadUtilityManifest());
+  }
+
+  Future<void> _loadUtilityManifest() async {
+    try {
+      final info = await TripRuntime.instance.utilityStore.loadManifest();
+      if (mounted) setState(() => _utilityManifest = info);
+    } catch (_) {}
+  }
+
+  Future<void> _checkManifest() async {
+    if (_checkingManifest) return;
+    setState(() => _checkingManifest = true);
+    try {
+      final online = TripRuntime.instance.controller?.network.isOnline() ?? true;
+      final res = await TripRuntime.instance.utilityStore.checkManifestUpdateInBackground(
+        isOnline: online,
+      );
+      final latest = await TripRuntime.instance.utilityStore.loadManifest();
+      if (!mounted) return;
+      setState(() {
+        _utilityManifest = latest;
+        _manifestCheckNote = res.checked
+            ? (res.updateAvailable ? '偵測到新版本：${res.remoteVersionLabel ?? ''}' : '已是最新版本')
+            : '略過檢查（${res.skippedReason ?? 'offline'}）';
+      });
+    } finally {
+      if (mounted) setState(() => _checkingManifest = false);
+    }
+  }
+
+  Future<void> _setCloudOnlyVoiceTest(bool enabled) async {
+    final ok = await TripRuntime.instance.setCloudOnlyVoiceTest(enabled);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Release 版停用純雲端語音測試開關')),
+      );
+    }
+    setState(() {});
+  }
+
+  Future<void> _runUtilityDemo(UtilityDemoScenarioId id) async {
+    if (_runningDemo) return;
+    setState(() => _runningDemo = true);
+    try {
+      final runner = UtilityDemoRunner(TripRuntime.instance.utilityStore);
+      final result = await runner.run(id);
+      if (!mounted) return;
+      setState(() => _demoResult = result);
+      final controller = TripRuntime.instance.controller;
+      if (controller != null && controller.tripRunning && result.primaryDiversion != null) {
+        if (id == UtilityDemoScenarioId.toiletDiversionRestore &&
+            (controller.tsm.destinationName == null || controller.tsm.destinationName!.isEmpty)) {
+          controller.lockDestinationAt(
+            UtilityDemoRunner.sampleOriginDestination,
+            UtilityDemoRunner.sampleOriginDestLat,
+            UtilityDemoRunner.sampleOriginDestLng,
+            autoPrefetch: false,
+          );
+        }
+        controller.armPendingDiversion(result.primaryDiversion!, speakCue: false);
+      }
+    } finally {
+      if (mounted) setState(() => _runningDemo = false);
+    }
   }
 
   @override
@@ -349,6 +422,134 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
+          const V2GroupLabel('語音與離線資料集'),
+          V2Panel(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                ValueListenableBuilder<bool>(
+                  valueListenable: TripRuntime.instance.cloudOnlyVoiceTestNotifier,
+                  builder: (context, rawValue, _) {
+                    final value = info.demoAllowed && rawValue;
+                    return SwitchListTile(
+                      key: const Key('cloud_only_voice_switch'),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+                      title: Text('純雲端語音判斷（測試）', style: TextStyle(color: V2.text, fontSize: 15.5, fontWeight: FontWeight.w600)),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          info.demoAllowed
+                              ? '跳過本機非取消指令／POI 比對，直接交 POST /v1/voice/intent 評估雲端準確度與延遲（取消／靜音仍由 Layer 0 即時攔截）。'
+                              : 'Release 版停用測試開關',
+                          style: TextStyle(color: V2.textMuted, fontSize: 12.5, height: 1.4),
+                        ),
+                      ),
+                      value: value,
+                      onChanged: info.demoAllowed ? (v) => unawaited(_setCloudOnlyVoiceTest(v)) : null,
+                    );
+                  },
+                ),
+                const Divider(indent: 18, endIndent: 18),
+                ListTile(
+                  key: const Key('utility_dataset_info'),
+                  contentPadding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+                  leading: Icon(Icons.offline_pin_rounded, color: V2.textSecondary),
+                  title: Text('離線公共設施資料集', style: TextStyle(color: V2.text, fontSize: 15, fontWeight: FontWeight.w600)),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      _utilityManifest == null
+                          ? '載入緊 assets/utility/manifest.json…'
+                          : '版本 ${_utilityManifest!.versionLabel} · 共 ${_utilityManifest!.totalRecordCount} 筆（${_utilityManifest!.datasetCount} 類設施）'
+                              '${_manifestCheckNote == null ? '' : '\n$_manifestCheckNote'}',
+                      style: TextStyle(color: V2.textMuted, fontSize: 12.5, height: 1.4),
+                    ),
+                  ),
+                  trailing: IconButton(
+                    key: const Key('utility_manifest_check_btn'),
+                    tooltip: '檢查 manifest 更新',
+                    icon: _checkingManifest
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Icon(Icons.sync_rounded, color: V2.text),
+                    onPressed: _checkingManifest ? null : () => unawaited(_checkManifest()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (info.demoAllowed) ...[
+            const V2GroupLabel('公共設施與語音示範情境'),
+            V2Panel(
+              key: const Key('utility_demo_scenarios_panel'),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final scenario in UtilityDemoScenarioId.values) ...[
+                    if (scenario != UtilityDemoScenarioId.values.first) const SizedBox(height: 8),
+                    OutlinedButton(
+                      key: Key('demo_scenario_${scenario.key}'),
+                      style: OutlinedButton.styleFrom(
+                        alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      onPressed: _runningDemo ? null : () => unawaited(_runUtilityDemo(scenario)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            scenario.title,
+                            style: TextStyle(color: V2.text, fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            scenario.subtitle,
+                            style: TextStyle(color: V2.textMuted, fontSize: 11.5, height: 1.3),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (_demoResult != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      key: const Key('demo_scenario_result'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: V2.panelRaised,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: V2.hairline, width: 1),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _demoResult!.title,
+                            style: TextStyle(color: V2.signal, fontSize: 13, fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 6),
+                          for (final line in _demoResult!.summaryLines)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 3),
+                              child: Text(
+                                line,
+                                style: TextStyle(color: V2.text, fontSize: 12.5, height: 1.35),
+                              ),
+                            ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '口播：${_demoResult!.spokenCue}',
+                            style: TextStyle(color: V2.textSecondary, fontSize: 12, height: 1.35),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../constants/app_config.dart';
 import '../constants/native_config.dart';
 import '../nav/fake_nav_engine.dart';
 import '../nav/gate_coord_resolver.dart';
@@ -9,13 +10,18 @@ import '../nav/nav_engine.dart';
 import '../net/api_client.dart';
 import '../net/recommendation_card.dart';
 import '../net/server_issue.dart';
+import '../net/voice_intent_models.dart';
 import '../poi/poi_name_resolver.dart';
 import '../poi/trie_result.dart';
 import '../preferences/preference_manager.dart';
 import '../scoring/scoring.dart';
+import '../utility/utility_dataset_store.dart';
+import '../utility/utility_models.dart';
 import '../voice/voice_capability.dart';
+import '../voice/voice_intent_matcher.dart';
 import '../voice/zh_hk_templates.dart';
 import 'distance_tracker.dart';
+import 'diversion_models.dart';
 import 'sync_api.dart';
 import 'today_trip_store.dart';
 import 'today_trip_sync.dart';
@@ -56,6 +62,9 @@ class TripSnapshot {
     this.navMuted = false,
     this.copilotMuted = false,
     this.isRetrying = false,
+    this.pendingDiversion,
+    this.previousTripContext,
+    this.cloudOnlyVoiceTest = false,
   });
 
   final TripState state;
@@ -128,6 +137,15 @@ class TripSnapshot {
 
   /// ApiClient 正喺自動重試（第 2–3 次嘗試）或 HTTP 429 Retry-After 退避等待期間為 true。
   final bool isRetrying;
+
+  /// 兩步輕量繞路確認卡（公廁、油站、充電站、AED、急症室等）。
+  final PendingDiversion? pendingDiversion;
+
+  /// 1-slot 原目的地記憶（只存記憶體，完程即清除）。
+  final PreviousTripContext? previousTripContext;
+
+  /// 設定頁「純雲端語音判斷（測試）」開關狀態。
+  final bool cloudOnlyVoiceTest;
 }
 
 /// 改目的地時舊車位鎖嘅釋放狀態（合約 v2 `DESTINATION_CHANGED`）。
@@ -176,10 +194,13 @@ class TripController {
     this.resolver,
     NavEngine? navEngine,
     ParkingScoringEngine? scoringEngine,
+    UtilityDatasetStore? utilityStore,
+    this._cloudOnlyVoiceTest = false,
     String Function()? sessionIdFactory,
   }) : network = network ?? TripNetwork(),
        navEngine = navEngine ?? FakeNavEngine(),
-       scoringEngine = scoringEngine ?? const ParkingScoringEngine() {
+       scoringEngine = scoringEngine ?? const ParkingScoringEngine(),
+       utilityStore = utilityStore ?? UtilityDatasetStore() {
     tsm = TripStateMachine(onTripEnded: _handleTripEnded, sessionIdFactory: sessionIdFactory);
     tracker = DistanceTracker(DistanceTrackerListener(onSample: _onSample, onTierChanged: platform.applySamplingTier));
     detector = EngineShutdownDetector(nowMs: nowMs);
@@ -197,6 +218,7 @@ class TripController {
   final PoiNameResolver? resolver;
   final NavEngine navEngine;
   final ParkingScoringEngine scoringEngine;
+  final UtilityDatasetStore utilityStore;
 
   late final TripStateMachine tsm;
   late final DistanceTracker tracker;
@@ -243,12 +265,24 @@ class TripController {
   final Set<int> _retryingTokens = {};
   int _retryTokenSeq = 0;
   int voiceRetryCount = 0;
+  PendingDiversion? _pendingDiversion;
+  int _diversionToken = 0;
+  PreviousTripContext? _previousTripContext;
+  bool _cloudOnlyVoiceTest = false;
   bool get searchExpanded => _searchExpanded;
   double? get expandedSearchRadiusMeters => _expandedSearchRadiusMeters;
   int get activeCardIndex => _activeCardIndex;
   bool get navMuted => _navMuted;
   bool get copilotMuted => _copilotMuted;
   bool get isRetrying => _retryingTokens.isNotEmpty;
+  PendingDiversion? get pendingDiversion => _pendingDiversion;
+  PreviousTripContext? get previousTripContext => _previousTripContext;
+  bool get cloudOnlyVoiceTest => _cloudOnlyVoiceTest;
+  set cloudOnlyVoiceTest(bool value) {
+    if (_cloudOnlyVoiceTest == value) return;
+    _cloudOnlyVoiceTest = value;
+    _emit();
+  }
   String? shareDroppedReason;
   LocFix? _lastFix;
   Future<void>? _jitRecommend;
@@ -285,6 +319,9 @@ class TripController {
         navMuted: _navMuted,
         copilotMuted: _copilotMuted,
         isRetrying: isRetrying,
+        pendingDiversion: _pendingDiversion,
+        previousTripContext: _previousTripContext,
+        cloudOnlyVoiceTest: _cloudOnlyVoiceTest,
       );
   HeldLock? heldLock;
   PendingLockRelease? pendingLockRelease;
@@ -521,19 +558,525 @@ class TripController {
 
   void toggleCopilotMute() => setCopilotMuted(!_copilotMuted);
 
-  /// 原生 STT 文字（已由現有 CommandCodes 解析）派發。只喺全語音（有 STT、開咗語音輸入）＋行程中生效。
-  String onVoiceUtterance({
-    required String code,
-    String text = '',
+  /// 啟動兩步輕量繞路確認（TTL 固定夾喺 10–15 秒，逾時自動取消、唔改寫原路線）。
+  void armPendingDiversion(PendingDiversion diversion, {bool speakCue = true}) {
+    if (_disposed || shutdownInProgress) return;
+    _diversionToken += 1;
+    final token = _diversionToken;
+    final safeTtl = diversion.effectiveTtlSeconds;
+    final armed = PendingDiversion(
+      intent: diversion.intent,
+      category: diversion.category,
+      targetId: diversion.targetId,
+      targetName: diversion.targetName,
+      targetAddress: diversion.targetAddress,
+      targetLat: diversion.targetLat,
+      targetLng: diversion.targetLng,
+      distanceM: diversion.distanceM,
+      spokenCue: diversion.spokenCue,
+      createdAtMs: diversion.createdAtMs,
+      ttlSeconds: safeTtl,
+      candidate: diversion.candidate,
+      sourceLayer: diversion.sourceLayer,
+    );
+    _pendingDiversion = armed;
+    confirmNote = '待確認轉去「${armed.targetName}」（${armed.formattedDistance}）';
+    if (speakCue && armed.spokenCue.trim().isNotEmpty) {
+      _speak(armed.spokenCue, driverAsked: true, listenAfter: _voiceUsable);
+    }
+    _emit();
+
+    final session = tsm.sessionId;
+    unawaited(() async {
+      await delay(safeTtl * 1000);
+      if (token != _diversionToken || _disposed || shutdownInProgress) return;
+      if (session != null && tsm.sessionId != session) return;
+      if (_pendingDiversion == null) return;
+      final expiredName = _pendingDiversion!.targetName;
+      _pendingDiversion = null;
+      confirmNote = '逾時未確認「$expiredName」，繼續原本行程';
+      _emit();
+    }());
+  }
+
+  /// 確認繞路：將原本目的地存落 1-slot `previousTripContext`（覆蓋舊紀錄），再切換導航。
+  Future<void> confirmPendingDiversion() async {
+    final pending = _pendingDiversion;
+    if (pending == null || _disposed || shutdownInProgress) return;
+    _diversionToken += 1;
+    _pendingDiversion = null;
+
+    final prevName = tsm.destinationName;
+    if (prevName != null && prevName.trim().isNotEmpty) {
+      _previousTripContext = PreviousTripContext(
+        destinationName: prevName,
+        destLat: tsm.destLat,
+        destLng: tsm.destLng,
+        destinationPoiId: tsm.destinationPoiId,
+        savedAtMs: nowMs(),
+      );
+    }
+
+    lockDestinationAt(
+      pending.targetName,
+      pending.targetLat,
+      pending.targetLng,
+      autoPrefetch: false,
+    );
+    confirmNote = '已轉去「${pending.targetName}」';
+    _speak('收到，幫你轉去${pending.targetName}。', driverAsked: true);
+    _emit();
+  }
+
+  void cancelPendingDiversion({bool speak = true}) {
+    final pending = _pendingDiversion;
+    if (pending == null) return;
+    _diversionToken += 1;
+    _pendingDiversion = null;
+    confirmNote = '已取消「${pending.targetName}」，繼續原本行程';
+    if (speak) {
+      _speak('好，唔轉過去，繼續原本行程。', driverAsked: true);
+    }
+    _emit();
+  }
+
+  /// 一鍵／語音還原 1-slot 原目的地並清除該格。
+  Future<bool> restorePreviousTrip() async {
+    if (_disposed || shutdownInProgress) return false;
+    final prev = _previousTripContext;
+    if (prev == null) {
+      _speak('暫時冇上一個目的地可以返去。', driverAsked: true);
+      _emit();
+      return false;
+    }
+    _diversionToken += 1;
+    _pendingDiversion = null;
+    _previousTripContext = null;
+    lockDestinationAt(
+      prev.destinationName,
+      prev.destLat,
+      prev.destLng,
+      poiId: prev.destinationPoiId,
+    );
+    confirmNote = '已返去原目的地「${prev.destinationName}」';
+    _speak('好，返去原本目的地${prev.destinationName}。', driverAsked: true);
+    _emit();
+    return true;
+  }
+
+  /// 完整語音文字路由管線：
+  /// - Layer 0（永遠本機）：`CANCEL`、`MUTE_NAV`／`UNMUTE_NAV`、`MUTE_COPILOT`／`UNMUTE_COPILOT`
+  /// - 純雲端測試開關：跳過非 Layer 0 本機指令／POI 比對，直打 `POST /v1/voice/intent`
+  /// - 正常模式：`SttTypoCorpus` 標準化 → 本機規則／還原目的地／設施查詢走雲端＋離線自動降級
+  Future<VoiceRouteResult> handleVoiceTranscript(
+    String rawText, {
+    String? preParsedCode,
     String? destinationName,
     String? preferenceOverride,
     bool confirmed = false,
     bool lowConfidence = false,
     bool blockedAsSelfHearing = false,
+    bool bypassVoiceUsable = false,
+  }) async {
+    if (_disposed || !tsm.fgsRunning || shutdownInProgress) {
+      return const VoiceRouteResult(handledCode: 'IGNORED_NOT_RUNNING', sourceLayer: 'layer0_local');
+    }
+    if (!bypassVoiceUsable && !_voiceUsable) {
+      return const VoiceRouteResult(handledCode: 'IGNORED_NO_STT', sourceLayer: 'layer0_local');
+    }
+    if (lowConfidence || blockedAsSelfHearing) {
+      return const VoiceRouteResult(handledCode: 'IGNORED_LOW_CONFIDENCE', sourceLayer: 'layer0_local');
+    }
+
+    final text = rawText.trim();
+
+    // Layer 0：安全指令永遠本機即時攔截（即使開啟「純雲端語音判斷（測試）」或離線）。
+    final layer0 = LocalVoiceMatcher.matchLayer0(text);
+    if (layer0 != null) {
+      final handled = _executeLayer0(layer0);
+      return VoiceRouteResult(handledCode: handled, sourceLayer: 'layer0_local');
+    }
+
+    // 純雲端語音判斷（測試）模式：跳過非 Layer 0 本機比對，直打 /v1/voice/intent。
+    if (_cloudOnlyVoiceTest) {
+      return _routeViaCloudWithFallback(text, allowLocalFallbackOnUtility: true);
+    }
+
+    // 正常模式：若正處於繞路確認中，先用本機極速處理肯定／否定回覆。
+    if (_pendingDiversion != null) {
+      final reply = LocalVoiceMatcher.matchPendingReply(text);
+      if (reply == 'CONFIRM_YES') {
+        voiceRetryCount = 0;
+        await confirmPendingDiversion();
+        return const VoiceRouteResult(handledCode: 'CONFIRM_YES', sourceLayer: 'local_rule');
+      }
+      if (reply == 'CONFIRM_NO') {
+        voiceRetryCount = 0;
+        cancelPendingDiversion();
+        return const VoiceRouteResult(handledCode: 'CONFIRM_NO', sourceLayer: 'local_rule');
+      }
+      if (network.isOnline() && text.isNotEmpty) {
+        return _routeViaCloudWithFallback(text, allowLocalFallbackOnUtility: false);
+      }
+    }
+
+    final typo = resolver?.typo;
+
+    // 還原 1-slot 原目的地（唯讀控制，直接執行）。
+    if (LocalVoiceMatcher.isRestorePreviousTrip(text, typo: typo)) {
+      voiceRetryCount = 0;
+      await restorePreviousTrip();
+      return const VoiceRouteResult(handledCode: 'RESTORE_PREVIOUS_TRIP', sourceLayer: 'local_rule');
+    }
+
+    // 公共設施查詢：在線優先走 /v1/voice/intent，離線或雲端不可用時自動降級本地 assets/utility/。
+    final utilityIntent = LocalVoiceMatcher.matchUtilityIntent(text, typo: typo);
+    if (utilityIntent != null) {
+      voiceRetryCount = 0;
+      if (network.isOnline()) {
+        final cloudResult = await _routeViaCloudWithFallback(
+          text,
+          fallbackUtilityIntent: utilityIntent,
+          allowLocalFallbackOnUtility: true,
+        );
+        return cloudResult;
+      }
+      return _fallbackLocalUtility(utilityIntent);
+    }
+
+    // 其餘本機已解析指令（SHOW_DETAILS / FIND_PARKING / SET_DESTINATION 等）直接執行。
+    if (preParsedCode != null && preParsedCode != 'UNKNOWN') {
+      final handled = _dispatchCoreVoiceCode(
+        code: preParsedCode,
+        destinationName: destinationName,
+        preferenceOverride: preferenceOverride,
+        confirmed: confirmed,
+      );
+      return VoiceRouteResult(handledCode: handled, sourceLayer: 'local_rule');
+    }
+
+    // 未能本機解析且有文字：在線交雲端 /v1/voice/intent。
+    if (text.isNotEmpty && network.isOnline()) {
+      return _routeViaCloudWithFallback(text, allowLocalFallbackOnUtility: true);
+    }
+
+    _handleVoiceMisunderstood();
+    return const VoiceRouteResult(handledCode: 'UNKNOWN', sourceLayer: 'fallback');
+  }
+
+  String _executeLayer0(String code) {
+    voiceRetryCount = 0;
+    switch (code) {
+      case 'CANCEL':
+        _pendingListen = null;
+        platform.interruptSpeech();
+        platform.stopListening();
+        if (_pendingDiversion != null) {
+          cancelPendingDiversion(speak: false);
+        }
+        if (pendingSwitchCarparkId != null) {
+          rejectPendingSwitch();
+        }
+        _needsExpansionPrompt = false;
+        _recommendedExpandedRadiusMeters = null;
+        cardsOpen = false;
+        _emit();
+        return 'CANCEL';
+      case 'MUTE_NAV':
+        unawaited(setNavMuted(true));
+        return 'MUTE_NAV';
+      case 'UNMUTE_NAV':
+        unawaited(setNavMuted(false));
+        return 'UNMUTE_NAV';
+      case 'MUTE_COPILOT':
+        setCopilotMuted(true);
+        return 'MUTE_COPILOT';
+      case 'UNMUTE_COPILOT':
+        setCopilotMuted(false);
+        return 'UNMUTE_COPILOT';
+      default:
+        return code;
+    }
+  }
+
+  (double?, double?) _currentVoiceCoords() {
+    final fix = _lastFix;
+    if (fix != null) return (fix.lat, fix.lng);
+    if (tsm.destLat != null && tsm.destLng != null) return (tsm.destLat, tsm.destLng);
+    return (null, null);
+  }
+
+  Future<VoiceRouteResult> _routeViaCloudWithFallback(
+    String text, {
+    String? fallbackUtilityIntent,
+    required bool allowLocalFallbackOnUtility,
+  }) async {
+    if (!network.isOnline()) {
+      final offlineIntent = fallbackUtilityIntent ??
+          (allowLocalFallbackOnUtility
+              ? LocalVoiceMatcher.matchUtilityIntent(text, typo: resolver?.typo)
+              : null);
+      if (offlineIntent != null) {
+        return _fallbackLocalUtility(offlineIntent);
+      }
+      if (LocalVoiceMatcher.isRestorePreviousTrip(text, typo: resolver?.typo)) {
+        await restorePreviousTrip();
+        return const VoiceRouteResult(
+          handledCode: 'RESTORE_PREVIOUS_TRIP',
+          sourceLayer: 'offline_utility',
+          usedOfflineFallback: true,
+        );
+      }
+      _handleVoiceMisunderstood();
+      return const VoiceRouteResult(
+        handledCode: 'UNKNOWN',
+        sourceLayer: 'fallback',
+        usedOfflineFallback: true,
+      );
+    }
+
+    final (lat, lng) = _currentVoiceCoords();
+    final pendingPayload = _pendingDiversion?.toPendingConfirmPayload(nowMs());
+    final call = await api.voiceIntent(
+      VoiceIntentRequestPayload(
+        sessionId: tsm.sessionId,
+        text: text,
+        lat: lat,
+        lng: lng,
+        speechLocale: NativeConfig.SPEECH_LOCALE_DEFAULT,
+        pendingConfirm: pendingPayload,
+      ),
+    );
+
+    final response = call.response;
+    if (call.succeeded && response != null && !call.shouldFallbackLocally) {
+      return _applyCloudVoiceIntent(response, fallbackUtilityIntent: fallbackUtilityIntent);
+    }
+
+    // Boundary A & B：雲端不可達或回 fallback 時，自動用本地 assets/utility/ 降級。
+    final fallbackIntent = fallbackUtilityIntent ??
+        (allowLocalFallbackOnUtility
+            ? LocalVoiceMatcher.matchUtilityIntent(text, typo: resolver?.typo)
+            : null);
+    if (fallbackIntent != null) {
+      return _fallbackLocalUtility(fallbackIntent, usedCloud: true);
+    }
+    if (LocalVoiceMatcher.isRestorePreviousTrip(text, typo: resolver?.typo)) {
+      await restorePreviousTrip();
+      return const VoiceRouteResult(
+        handledCode: 'RESTORE_PREVIOUS_TRIP',
+        sourceLayer: 'local_rule',
+        usedCloud: true,
+        usedOfflineFallback: true,
+      );
+    }
+    _handleVoiceMisunderstood();
+    return const VoiceRouteResult(
+      handledCode: 'UNKNOWN',
+      sourceLayer: 'fallback',
+      usedCloud: true,
+      usedOfflineFallback: true,
+    );
+  }
+
+  Future<VoiceRouteResult> _applyCloudVoiceIntent(
+    VoiceIntentResponseData response, {
+    String? fallbackUtilityIntent,
+  }) async {
+    final intent = response.intent;
+    voiceRetryCount = 0;
+
+    if (intent == 'CHITCHAT_IGNORE') {
+      return VoiceRouteResult(
+        handledCode: 'CHITCHAT_IGNORE',
+        sourceLayer: response.sourceLayer,
+        usedCloud: true,
+      );
+    }
+    if (intent == 'CONFIRM_YES') {
+      if (_pendingDiversion != null) {
+        await confirmPendingDiversion();
+      } else if (pendingSwitchCarparkId != null) {
+        await acceptPendingSwitch();
+      }
+      return VoiceRouteResult(
+        handledCode: 'CONFIRM_YES',
+        sourceLayer: response.sourceLayer,
+        spokenCue: response.spokenCue,
+        usedCloud: true,
+      );
+    }
+    if (intent == 'CONFIRM_NO') {
+      if (_pendingDiversion != null) {
+        cancelPendingDiversion();
+      } else if (pendingSwitchCarparkId != null) {
+        rejectPendingSwitch();
+      }
+      return VoiceRouteResult(
+        handledCode: 'CONFIRM_NO',
+        sourceLayer: response.sourceLayer,
+        spokenCue: response.spokenCue,
+        usedCloud: true,
+      );
+    }
+    if (intent == 'RESTORE_PREVIOUS_TRIP') {
+      await restorePreviousTrip();
+      return VoiceRouteResult(
+        handledCode: 'RESTORE_PREVIOUS_TRIP',
+        sourceLayer: response.sourceLayer,
+        spokenCue: response.spokenCue,
+        usedCloud: true,
+      );
+    }
+
+    final utilityCategory = UtilityCategory.fromVoiceIntent(intent);
+    if (utilityCategory != null) {
+      final candidate = response.candidate;
+      if (candidate != null) {
+        final cue = response.spokenCue.trim().isNotEmpty
+            ? response.spokenCue
+            : candidate.buildSpokenCue();
+        final diversion = PendingDiversion(
+          intent: intent,
+          category: utilityCategory,
+          targetId: candidate.id,
+          targetName: candidate.name,
+          targetAddress: candidate.address,
+          targetLat: candidate.lat,
+          targetLng: candidate.lng,
+          distanceM: candidate.distanceM,
+          spokenCue: cue,
+          createdAtMs: nowMs(),
+          ttlSeconds: response.confirmTtlSeconds > 0
+              ? response.confirmTtlSeconds
+              : AppConfig.diversionConfirmDefaultTtlSeconds,
+          candidate: candidate,
+          sourceLayer: response.sourceLayer,
+        );
+        armPendingDiversion(diversion);
+        return VoiceRouteResult(
+          handledCode: intent,
+          sourceLayer: response.sourceLayer,
+          spokenCue: cue,
+          pendingDiversion: _pendingDiversion,
+          usedCloud: true,
+        );
+      }
+      return _fallbackLocalUtility(intent, usedCloud: true);
+    }
+
+    if (intent == 'CANCEL' ||
+        intent == 'MUTE_NAV' ||
+        intent == 'UNMUTE_NAV' ||
+        intent == 'MUTE_COPILOT' ||
+        intent == 'UNMUTE_COPILOT') {
+      final handled = _executeLayer0(intent);
+      return VoiceRouteResult(
+        handledCode: handled,
+        sourceLayer: response.sourceLayer,
+        spokenCue: response.spokenCue,
+        usedCloud: true,
+      );
+    }
+
+    if (intent == 'SET_DESTINATION' ||
+        intent == 'FIND_PARKING' ||
+        intent == 'SHOW_DETAILS' ||
+        intent == 'NEXT_OPTION' ||
+        intent == 'CONFIRM_TARGET' ||
+        intent == 'ON_SITE' ||
+        intent == 'METER_PREFERENCE_OVERRIDE') {
+      final handled = _dispatchCoreVoiceCode(
+        code: intent,
+        destinationName: response.destinationName,
+        confirmed: intent == 'CONFIRM_TARGET',
+      );
+      return VoiceRouteResult(
+        handledCode: handled,
+        sourceLayer: response.sourceLayer,
+        spokenCue: response.spokenCue,
+        usedCloud: true,
+      );
+    }
+
+    if (fallbackUtilityIntent != null) {
+      return _fallbackLocalUtility(fallbackUtilityIntent, usedCloud: true);
+    }
+    _handleVoiceMisunderstood();
+    return VoiceRouteResult(
+      handledCode: 'UNKNOWN',
+      sourceLayer: response.sourceLayer,
+      spokenCue: response.spokenCue,
+      usedCloud: true,
+    );
+  }
+
+  Future<VoiceRouteResult> _fallbackLocalUtility(
+    String utilityIntent, {
+    bool usedCloud = false,
+  }) async {
+    final (lat, lng) = _currentVoiceCoords();
+    if (lat == null || lng == null) {
+      _speak(ZhHkTemplates.ON_SITE_LOCATION_MISSED, driverAsked: true);
+      _emit();
+      return VoiceRouteResult(
+        handledCode: utilityIntent,
+        sourceLayer: 'offline_utility',
+        spokenCue: ZhHkTemplates.ON_SITE_LOCATION_MISSED,
+        usedCloud: usedCloud,
+        usedOfflineFallback: true,
+      );
+    }
+    final candidate = await utilityStore.findNearestForIntent(
+      utilityIntent,
+      lat: lat,
+      lng: lng,
+    );
+    if (candidate == null) {
+      const msg = '暫時搵唔到附近相關設施，請稍後再試。';
+      _speak(msg, driverAsked: true);
+      _emit();
+      return VoiceRouteResult(
+        handledCode: utilityIntent,
+        sourceLayer: 'offline_utility',
+        spokenCue: msg,
+        usedCloud: usedCloud,
+        usedOfflineFallback: true,
+      );
+    }
+    final cue = candidate.buildSpokenCue();
+    final diversion = PendingDiversion(
+      intent: utilityIntent,
+      category: UtilityCategory.fromVoiceIntent(utilityIntent),
+      targetId: candidate.id,
+      targetName: candidate.name,
+      targetAddress: candidate.address,
+      targetLat: candidate.lat,
+      targetLng: candidate.lng,
+      distanceM: candidate.distanceM,
+      spokenCue: cue,
+      createdAtMs: nowMs(),
+      ttlSeconds: AppConfig.diversionConfirmDefaultTtlSeconds,
+      candidate: candidate,
+      sourceLayer: 'offline_utility',
+    );
+    armPendingDiversion(diversion);
+    return VoiceRouteResult(
+      handledCode: utilityIntent,
+      sourceLayer: 'offline_utility',
+      spokenCue: cue,
+      pendingDiversion: _pendingDiversion,
+      usedCloud: usedCloud,
+      usedOfflineFallback: true,
+    );
+  }
+
+  String _dispatchCoreVoiceCode({
+    required String code,
+    String? destinationName,
+    String? preferenceOverride,
+    bool confirmed = false,
   }) {
-    if (_disposed || !tsm.fgsRunning || shutdownInProgress) return 'IGNORED_NOT_RUNNING';
-    if (!_voiceUsable) return 'IGNORED_NO_STT';
-    if (lowConfidence || blockedAsSelfHearing) return 'IGNORED_LOW_CONFIDENCE';
     switch (code) {
       case 'SHOW_DETAILS':
         if (cards.isEmpty) return 'NO_CARDS';
@@ -557,23 +1100,17 @@ class TripController {
           unawaited(acceptPendingSwitch());
           return 'CONFIRM_TARGET';
         }
+        if (_pendingDiversion != null) {
+          voiceRetryCount = 0;
+          unawaited(confirmPendingDiversion());
+          return 'CONFIRM_TARGET';
+        }
         if (cards.isEmpty) return 'IGNORED_UNCONFIRMED';
         voiceRetryCount = 0;
         unawaited(confirmCandidate(_currentCardIndex));
         return 'CONFIRM_TARGET';
       case 'CANCEL':
-        voiceRetryCount = 0;
-        _pendingListen = null;
-        platform.interruptSpeech();
-        platform.stopListening();
-        if (pendingSwitchCarparkId != null) {
-          rejectPendingSwitch();
-        }
-        _needsExpansionPrompt = false;
-        _recommendedExpandedRadiusMeters = null;
-        cardsOpen = false;
-        _emit();
-        return 'CANCEL';
+        return _executeLayer0('CANCEL');
       case 'NEXT_OPTION':
         voiceRetryCount = 0;
         _selectNextOption();
@@ -589,21 +1126,135 @@ class TripController {
         _emit();
         return 'METER_PREFERENCE_OVERRIDE';
       case 'MUTE_NAV':
-        voiceRetryCount = 0;
-        unawaited(setNavMuted(true));
-        return 'MUTE_NAV';
+        return _executeLayer0('MUTE_NAV');
       case 'UNMUTE_NAV':
-        voiceRetryCount = 0;
-        unawaited(setNavMuted(false));
-        return 'UNMUTE_NAV';
+        return _executeLayer0('UNMUTE_NAV');
       case 'MUTE_COPILOT':
-        voiceRetryCount = 0;
-        setCopilotMuted(true);
-        return 'MUTE_COPILOT';
+        return _executeLayer0('MUTE_COPILOT');
       case 'UNMUTE_COPILOT':
+        return _executeLayer0('UNMUTE_COPILOT');
+      case 'UNKNOWN':
+      default:
+        _handleVoiceMisunderstood();
+        return 'UNKNOWN';
+    }
+  }
+
+  /// 原生 STT 文字（已由現有 CommandCodes 解析）派發。只喺全語音（有 STT、開咗語音輸入）＋行程中生效。
+  String onVoiceUtterance({
+    required String code,
+    String text = '',
+    String? destinationName,
+    String? preferenceOverride,
+    bool confirmed = false,
+    bool lowConfidence = false,
+    bool blockedAsSelfHearing = false,
+  }) {
+    if (_disposed || !tsm.fgsRunning || shutdownInProgress) return 'IGNORED_NOT_RUNNING';
+    if (!_voiceUsable) return 'IGNORED_NO_STT';
+    if (lowConfidence || blockedAsSelfHearing) return 'IGNORED_LOW_CONFIDENCE';
+
+    final trimmed = text.trim();
+    if (trimmed.isNotEmpty) {
+      final layer0 = LocalVoiceMatcher.matchLayer0(trimmed);
+      if (layer0 != null) return _executeLayer0(layer0);
+      if (_cloudOnlyVoiceTest) {
+        unawaited(handleVoiceTranscript(
+          trimmed,
+          preParsedCode: code,
+          destinationName: destinationName,
+          preferenceOverride: preferenceOverride,
+          confirmed: confirmed,
+        ));
+        return 'CLOUD_VOICE_ROUTING';
+      }
+      if (_pendingDiversion != null) {
+        final reply = LocalVoiceMatcher.matchPendingReply(trimmed);
+        if (reply == 'CONFIRM_YES') {
+          voiceRetryCount = 0;
+          unawaited(confirmPendingDiversion());
+          return 'DIVERSION_CONFIRM_YES';
+        }
+        if (reply == 'CONFIRM_NO') {
+          voiceRetryCount = 0;
+          cancelPendingDiversion();
+          return 'DIVERSION_CONFIRM_NO';
+        }
+        unawaited(handleVoiceTranscript(trimmed, preParsedCode: code));
+        return 'CLOUD_VOICE_ROUTING';
+      }
+      if (LocalVoiceMatcher.isRestorePreviousTrip(trimmed, typo: resolver?.typo)) {
         voiceRetryCount = 0;
-        setCopilotMuted(false);
-        return 'UNMUTE_COPILOT';
+        unawaited(restorePreviousTrip());
+        return 'RESTORE_PREVIOUS_TRIP';
+      }
+      final utilityIntent = LocalVoiceMatcher.matchUtilityIntent(trimmed, typo: resolver?.typo);
+      if (utilityIntent != null) {
+        unawaited(handleVoiceTranscript(trimmed, preParsedCode: code));
+        return 'UTILITY_ROUTING';
+      }
+      if (code == 'UNKNOWN' && network.isOnline()) {
+        unawaited(handleVoiceTranscript(trimmed, preParsedCode: code));
+        return 'CLOUD_VOICE_ROUTING';
+      }
+    }
+
+    switch (code) {
+      case 'SHOW_DETAILS':
+        if (cards.isEmpty) return 'NO_CARDS';
+        voiceRetryCount = 0;
+        showCardDetails();
+        return 'SHOW_DETAILS';
+      case 'FIND_PARKING':
+        voiceRetryCount = 0;
+        unawaited(requestRecommendation());
+        return 'FIND_PARKING';
+      case 'SET_DESTINATION':
+        final name = destinationName?.trim() ?? '';
+        if (name.isEmpty) return 'IGNORED_NO_DESTINATION';
+        voiceRetryCount = 0;
+        unawaited(submitDestinationText(name));
+        return 'SET_DESTINATION';
+      case 'CONFIRM_TARGET':
+        if (!confirmed) return 'IGNORED_UNCONFIRMED';
+        if (pendingSwitchCarparkId != null) {
+          voiceRetryCount = 0;
+          unawaited(acceptPendingSwitch());
+          return 'CONFIRM_TARGET';
+        }
+        if (_pendingDiversion != null) {
+          voiceRetryCount = 0;
+          unawaited(confirmPendingDiversion());
+          return 'CONFIRM_TARGET';
+        }
+        if (cards.isEmpty) return 'IGNORED_UNCONFIRMED';
+        voiceRetryCount = 0;
+        unawaited(confirmCandidate(_currentCardIndex));
+        return 'CONFIRM_TARGET';
+      case 'CANCEL':
+        return _executeLayer0('CANCEL');
+      case 'NEXT_OPTION':
+        voiceRetryCount = 0;
+        _selectNextOption();
+        return 'NEXT_OPTION';
+      case 'ON_SITE':
+        voiceRetryCount = 0;
+        _triggerOnSiteFromVoice();
+        return 'ON_SITE';
+      case 'METER_PREFERENCE_OVERRIDE':
+        voiceRetryCount = 0;
+        preferenceCode = _resolvePreferenceOverride(preferenceOverride).code;
+        unawaited(requestRecommendation());
+        _emit();
+        return 'METER_PREFERENCE_OVERRIDE';
+      case 'MUTE_NAV':
+        return _executeLayer0('MUTE_NAV');
+      case 'UNMUTE_NAV':
+        return _executeLayer0('UNMUTE_NAV');
+      case 'MUTE_COPILOT':
+        return _executeLayer0('MUTE_COPILOT');
+      case 'UNMUTE_COPILOT':
+        return _executeLayer0('UNMUTE_COPILOT');
       case 'UNKNOWN':
       default:
         _handleVoiceMisunderstood();
@@ -1321,6 +1972,9 @@ class TripController {
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
     _retryingTokens.clear();
+    _diversionToken += 1;
+    _pendingDiversion = null;
+    _previousTripContext = null;
     _resetScoringState();
     tsm.clearSession();
     tracker.reset();
@@ -1634,6 +2288,9 @@ class TripController {
     _activeCardIndex = 0;
     _copilotMuted = false;
     _retryingTokens.clear();
+    _diversionToken += 1;
+    _pendingDiversion = null;
+    _previousTripContext = null;
     lastRecommendStatus = RecommendQueryStatus.none;
     _resetScoringState();
     shutdownInProgress = false;
@@ -1676,6 +2333,9 @@ class TripController {
     _enteredApproachMuted = false;
     lastRecommendStatus = RecommendQueryStatus.none;
     _retryingTokens.clear();
+    _diversionToken += 1;
+    _pendingDiversion = null;
+    _previousTripContext = null;
     _resetScoringState();
     _lastFix = null;
     _loggedMissingOrigin = false;

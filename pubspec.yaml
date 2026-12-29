@@ -64,6 +64,7 @@ flutter:
   assets:
     - assets/poi/hk_poi_master.json
     - assets/poi/stt_typo_corpus.json
+    - assets/utility/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

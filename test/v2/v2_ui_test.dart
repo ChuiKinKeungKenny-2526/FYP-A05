@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:copilot/app/app_mode.dart';
@@ -13,6 +14,7 @@ import 'package:copilot/core/net/recommend_response.dart';
 import 'package:copilot/core/net/recommendation_card.dart';
 import 'package:copilot/core/platform/overlay_channel.dart';
 import 'package:copilot/core/preferences/preference_manager.dart';
+import 'package:copilot/core/trip/diversion_models.dart';
 import 'package:copilot/core/trip/prefs_port.dart';
 import 'package:copilot/core/trip/sync_api.dart';
 import 'package:copilot/core/trip/today_trip_store.dart';
@@ -542,6 +544,67 @@ void main() {
       expect(find.text('限高1.9米'), findsOneWidget);
       expect(find.text('轉角較窄'), findsOneWidget);
     });
+
+    testWidgets('tag row and card height scale cleanly at TextScaler.linear(1.5) with zero overflow', (tester) async {
+      const scenario = DemoScenario(
+        scenarioId: 'scale_test',
+        source: 'local',
+        carparkTags: {
+          'CP_SCALE': [
+            DemoTag(tier: 1, code: 'QUEUE', label: '入口排長龍', severity: 'CRITICAL', detail: 'd1'),
+            DemoTag(tier: 2, code: 'TIGHT', label: '柱位窄', severity: 'WARNING', detail: 'd2'),
+            DemoTag(tier: 2, code: 'LOW_H', label: '限高1.9米', severity: 'WARNING', detail: 'd3'),
+            DemoTag(tier: 3, code: 'FREE_2H', label: '免費2小時', severity: 'POSITIVE', detail: 'd4'),
+            DemoTag(tier: 3, code: 'EV', label: 'EV充電', severity: 'POSITIVE', detail: 'd5'),
+          ],
+        },
+        slotTags: {},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 360,
+                  child: ParkingDeck(
+                    cards: [
+                      _card(id: 'CP_SCALE', name: '高對比多標籤場'),
+                      const RecommendationCard(
+                        carparkId: 'CP_STALE',
+                        name: '舊資料場',
+                        type: 'INDOOR',
+                        vacancies: 3,
+                        distanceMeters: 200,
+                        feeSummary: '每小時 30',
+                        spokenCue: '去',
+                        isStale: true,
+                      ),
+                    ],
+                    tagDemoEnabled: true,
+                    demoScenario: scenario,
+                    onConfirm: (_) {},
+                    onDismiss: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('demo_tags_more_0')), findsOneWidget);
+      final tagRowSize = tester.getSize(
+        find.ancestor(
+          of: find.byKey(const Key('demo_tags_more_0')),
+          matching: find.byType(SizedBox),
+        ).first,
+      );
+      expect(tagRowSize.height, 32.0);
+    });
   });
 
   group('TripCockpit', () {
@@ -930,6 +993,50 @@ void main() {
       expect(controller.searchExpanded, isTrue);
       expect(find.byType(ParkingDeck), findsOneWidget);
       expect(find.text('遠處停車場'), findsOneWidget);
+
+      await tester.runAsync(() => controller.abortTripByUser());
+    });
+
+    testWidgets('diversion confirm card switches destination and exposes 1-tap restore button', (tester) async {
+      final store = _store();
+      final pendingExpiry = Completer<void>();
+      final controller = TripController(
+        platform: _Platform(),
+        api: ApiClient(_ScriptTransport(), sleeper: (_) async {}),
+        store: store,
+        sync: TodayTripSync(store, _NoSync(), _Online()),
+        nowMs: () => 5_000,
+        delay: (_) => pendingExpiry.future,
+      );
+      await tester.runAsync(() => controller.start(StartupEntry.a2));
+      controller.lockDestinationAt('朗豪坊', 22.3180, 114.1686, autoPrefetch: false);
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
+
+      controller.armPendingDiversion(
+        const PendingDiversion(
+          intent: 'FIND_TOILET',
+          targetName: '洋松街公廁',
+          targetLat: 22.32343,
+          targetLng: 114.16218,
+          distanceM: 50,
+          spokenCue: '最近係洋松街公廁，距離約 50 米，幫你轉去好唔好？',
+          createdAtMs: 5000,
+        ),
+        speakCue: false,
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('diversion_confirm_card')), findsOneWidget);
+      expect(find.byKey(const Key('restore_previous_trip_button')), findsNothing);
+
+      await _tapAsync(tester, find.byKey(const Key('diversion_confirm_accept')));
+      expect(find.byKey(const Key('diversion_confirm_card')), findsNothing);
+      expect(controller.tsm.destinationName, '洋松街公廁');
+      expect(find.byKey(const Key('restore_previous_trip_button')), findsOneWidget);
+      expect(find.text('返去原目的地（朗豪坊）'), findsOneWidget);
+
+      await _tapAsync(tester, find.byKey(const Key('restore_previous_trip_button')));
+      expect(controller.tsm.destinationName, '朗豪坊');
+      expect(find.byKey(const Key('restore_previous_trip_button')), findsNothing);
 
       await tester.runAsync(() => controller.abortTripByUser());
     });
@@ -1484,6 +1591,27 @@ void main() {
       expect(find.byKey(const Key('perm_action_bluetooth')), findsOneWidget);
       expect(find.byKey(const Key('perm_granted_notifications')), findsNothing);
       messenger.setMockMethodCallHandler(OverlayChannel.channel, null);
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), null);
+    });
+
+    testWidgets('settings renders cloud-only voice toggle, utility dataset info, and 5 demo scenario buttons', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), (call) async => null);
+      await _attach(tester);
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: const SettingsPage()));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(find.byKey(const Key('cloud_only_voice_switch')), 300);
+      expect(find.byKey(const Key('cloud_only_voice_switch')), findsOneWidget);
+      expect(find.text('純雲端語音判斷（測試）'), findsOneWidget);
+      await tester.scrollUntilVisible(find.byKey(const Key('utility_dataset_info')), 200);
+      expect(find.byKey(const Key('utility_dataset_info')), findsOneWidget);
+      await tester.scrollUntilVisible(find.byKey(const Key('demo_scenario_offline')), 300);
+      expect(find.byKey(const Key('utility_demo_scenarios_panel')), findsOneWidget);
+      for (final key in ['toilet', 'petrol_ev', 'aed', 'ae_hospital', 'offline']) {
+        expect(find.byKey(Key('demo_scenario_$key')), findsOneWidget);
+      }
+      await tester.runAsync(() => TripRuntime.instance.setCloudOnlyVoiceTest(false));
       messenger.setMockMethodCallHandler(const MethodChannel(ChannelTripPlatform.name), null);
     });
   });
