@@ -25,6 +25,7 @@ import '../core/trip/api_client_sync_api.dart';
 import '../core/trip/today_trip_store.dart';
 import '../core/trip/today_trip_sync.dart';
 import '../core/trip/trip_controller.dart';
+import '../core/utility/utility_dataset_store.dart';
 import '../platform/trip_platform_channel.dart';
 
 class TripRuntime {
@@ -52,6 +53,7 @@ class TripRuntime {
 
   static const String modePrefKey = 'hkp_app_mode';
   static const String tagDemoPrefKey = 'hkp_tag_demo_enabled';
+  static const String cloudOnlyVoicePrefKey = 'hkp_cloud_only_voice_test';
   static const String preferencePrefKey = 'hkp_driver_preference';
   static const String hotwordPrefKey = 'hkp_hotword_enabled';
 
@@ -62,6 +64,9 @@ class TripRuntime {
   /// 測試用：覆寫雲端示範標籤服務。
   @visibleForTesting
   DemoScenarioService demoScenarioService = DemoScenarioService();
+
+  /// 離線公共設施資料集快取（`assets/utility/` 7 類 JSON + `manifest.json`）。
+  UtilityDatasetStore utilityStore = UtilityDatasetStore();
 
   /// 測試用：覆寫已附著 runtime 嘅 baseUrl／apiKey，驗證 Tag Demo 雲端拉取與回報路由。
   @visibleForTesting
@@ -88,6 +93,9 @@ class TripRuntime {
 
   /// 當前生效嘅雲端／保底示範標籤（Tag Demo 關閉時為 null）。
   final ValueNotifier<DemoScenario?> activeDemoScenario = ValueNotifier<DemoScenario?>(null);
+
+  /// 設定頁「純雲端語音判斷（測試）」開關（預設 false，release 版強制停用）。
+  final ValueNotifier<bool> cloudOnlyVoiceTestNotifier = ValueNotifier<bool>(false);
 
   /// 共享偏好單一來源（泊車口味＋語音熱詞開關），供設定／偏好／座艙同步讀取。
   final PreferenceManager preferences = PreferenceManager();
@@ -121,11 +129,26 @@ class TripRuntime {
 
   bool get anyDemoActive => demoAllowed && (modeInfo.isDemo || tagDemoEnabled);
 
+  bool get cloudOnlyVoiceTest => demoAllowed && cloudOnlyVoiceTestNotifier.value;
+
   DemoScenario? get effectiveDemoScenario => tagDemoEnabled ? activeDemoScenario.value : null;
 
   @visibleForTesting
   static bool restoredTagDemoEnabled(String? stored, {required bool demoAllowed}) =>
       demoAllowed && stored == 'true';
+
+  Future<bool> setCloudOnlyVoiceTest(bool enabled) async {
+    await attach();
+    if (enabled && !demoAllowed) {
+      cloudOnlyVoiceTestNotifier.value = false;
+      controller?.cloudOnlyVoiceTest = false;
+      return false;
+    }
+    _prefs?.putString(cloudOnlyVoicePrefKey, enabled ? 'true' : 'false');
+    cloudOnlyVoiceTestNotifier.value = enabled;
+    controller?.cloudOnlyVoiceTest = enabled;
+    return true;
+  }
 
   Future<bool> setTagDemoEnabled(bool enabled) async {
     await attach();
@@ -232,6 +255,8 @@ class TripRuntime {
       _tagDemoFetchSeq += 1;
       activeDemoScenario.value = null;
     }
+    cloudOnlyVoiceTestNotifier.value =
+        demoAllowed && prefs.getString(cloudOnlyVoicePrefKey) == 'true';
     final storedPreference = prefs.getString(preferencePrefKey);
     if (storedPreference != null) {
       try {
@@ -245,10 +270,13 @@ class TripRuntime {
     _hotwordEnabled = storedHotword == null ? DriverPreference.defaultHotwordEnabled : storedHotword != 'false';
     preferences.hotwordEnabled = _hotwordEnabled;
     _resolver = await loadPoiResolver();
+    utilityStore.attachPrefs(prefs);
     _prefs = prefs;
     platform = tripPlatform;
     store = tripStore;
     _buildController();
+    unawaited(utilityStore.loadManifest());
+    unawaited(utilityStore.checkManifestUpdateInBackground());
     if (tagDemoEnabled) {
       unawaited(_refreshDemoScenario());
     }
@@ -319,6 +347,8 @@ class TripRuntime {
       network: network,
       resolver: _resolver,
       navEngine: engine,
+      utilityStore: utilityStore,
+      cloudOnlyVoiceTest: cloudOnlyVoiceTest,
     );
     tripController.preferenceCode = _preferenceCode;
     tripController.isolateDemonstrationSupply = info.liveApi;

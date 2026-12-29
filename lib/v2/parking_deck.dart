@@ -184,8 +184,12 @@ class _ParkingDeckState extends State<ParkingDeck> {
     final hasStaleOrLegacy = widget.cards.any((c) => c.isStale || c.legacyContract);
     final scaler = MediaQuery.textScalerOf(context);
     final extra = (scaler.scale(14) - 14).clamp(0.0, 16.0);
-    // 矮身版：距離同收費併一行、標籤單行固定高度 26px（+ 4px 頂距）、間距收緊。
-    final cardHeight = 136.0 + (hasStaleOrLegacy ? 19.0 : 0.0) + (hasDemoTags ? 30.0 : 0.0) + extra * 3.0;
+    final tagRowHeight = 26.0 + (scaler.scale(12) - 12).clamp(0.0, 10.0);
+    // 矮身版：距離同收費併一行、標籤單行高度隨字級彈性調整（基準 26px + 4px 頂距）。
+    final cardHeight = 136.0 +
+        (hasStaleOrLegacy ? (19.0 + extra * 1.2) : 0.0) +
+        (hasDemoTags ? (tagRowHeight + 4.0) : 0.0) +
+        extra * 4.2;
     return Material(
       color: V2.panel,
       shape: RoundedRectangleBorder(
@@ -261,6 +265,7 @@ class _ParkingDeckState extends State<ParkingDeck> {
                     card: card,
                     isBackup: isBackup,
                     demoTags: perCardTags[index],
+                    tagRowHeight: tagRowHeight,
                     pending: card.carparkId == widget.pendingCarparkId,
                     onConfirm: () => widget.onConfirm(index),
                     onAcceptPending: widget.onAcceptPending,
@@ -302,6 +307,7 @@ class _ParkingCard extends StatelessWidget {
     required this.card,
     required this.isBackup,
     required this.demoTags,
+    required this.tagRowHeight,
     required this.pending,
     required this.onConfirm,
     this.onAcceptPending,
@@ -312,6 +318,7 @@ class _ParkingCard extends StatelessWidget {
   final RecommendationCard card;
   final bool isBackup;
   final List<DemoTag> demoTags;
+  final double tagRowHeight;
   final bool pending;
   final VoidCallback onConfirm;
   final VoidCallback? onAcceptPending;
@@ -419,9 +426,9 @@ class _ParkingCard extends StatelessWidget {
         if (demoTags.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            // 3-Slot 單行固定高度（26px），絕不換行或拉高卡片；超過 3 粒尾端補 +N。
+            // 3-Slot 單行高度隨字級彈性調整（基準 26px，上限 +10px），超過 3 粒尾端補 +N。
             child: SizedBox(
-              height: 26,
+              height: tagRowHeight,
               child: Builder(
                 builder: (context) {
                   final budget = selectDisplayTags(demoTags, maxVisible: 3);

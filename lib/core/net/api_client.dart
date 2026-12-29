@@ -12,6 +12,7 @@ import 'server_issue.dart';
 import 'api_transport.dart';
 import 'http_result.dart';
 import 'recommend_response.dart';
+import 'voice_intent_models.dart';
 
 final RegExp _demoScenarioIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
 
@@ -235,6 +236,7 @@ class ApiClient {
   static const String TRIP = '/v1/feedback/trip-report';
   static const String DEMO_SCENARIOS = '/v1/demo/scenarios';
   static const String DEMO_REPORT = '/v1/demo/reports';
+  static const String VOICE_INTENT = '/v1/voice/intent';
   static const List<String> ENDPOINTS = [RECOMMEND, COMMIT, RELEASE, SYNC, CROWD, TRIP];
 
   static const int _httpOk = 200;
@@ -414,6 +416,55 @@ class ApiClient {
     );
     if (payload == null) return Future.value(_localReject());
     return _dispatch(DEMO_REPORT, payload, null, graded: true, ready: false, silentConflict: true);
+  }
+
+  /// 呼叫 `POST /v1/voice/intent`（Python 三明治雲端語音意圖路由器）。
+  /// 單次請求、唔做 9.5s 分級重試、亦**絕不觸發** `onNetworkEffects(grey: true)`，
+  /// 以免上游外部 API（例如 HA 急症室輪候時間）或 AI 判斷失誤造成假灰燈。
+  Future<VoiceIntentCallResult> voiceIntent(VoiceIntentRequestPayload request) async {
+    if (!request.hasInput || !request.hasPairedCoords) {
+      return const VoiceIntentCallResult(
+        succeeded: false,
+        httpStatus: null,
+        shouldFallbackLocally: true,
+      );
+    }
+    final body = jsonEncode(request.toJson());
+    final HttpResult result;
+    try {
+      result = await transport.post(VOICE_INTENT, body);
+    } catch (_) {
+      return const VoiceIntentCallResult(
+        succeeded: false,
+        httpStatus: 0,
+        networkError: true,
+        shouldFallbackLocally: true,
+      );
+    }
+    if (result.timedOut || result.networkError || !_isOk(result)) {
+      return VoiceIntentCallResult(
+        succeeded: false,
+        httpStatus: result.statusCode,
+        timedOut: result.timedOut,
+        networkError: result.networkError,
+        shouldFallbackLocally: true,
+      );
+    }
+    final parsed = VoiceIntentResponseData.fromJson(result.bodyJson);
+    if (parsed == null) {
+      return VoiceIntentCallResult(
+        succeeded: false,
+        httpStatus: result.statusCode,
+        networkError: true,
+        shouldFallbackLocally: true,
+      );
+    }
+    return VoiceIntentCallResult(
+      succeeded: true,
+      httpStatus: result.statusCode,
+      response: parsed,
+      shouldFallbackLocally: parsed.isFallback,
+    );
   }
 
   CallOutcome _localReject() => const CallOutcome(
