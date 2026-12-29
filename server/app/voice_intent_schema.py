@@ -55,6 +55,10 @@ class SourceLayer(StrEnum):
 DEFAULT_CONFIRM_TTL_SECONDS = 15
 MAX_AUDIO_BYTES = 256 * 1024
 MAX_AUDIO_DURATION_SECONDS = 6.0
+HK_LAT_MIN = 22.10
+HK_LAT_MAX = 22.60
+HK_LNG_MIN = 113.80
+HK_LNG_MAX = 114.50
 DECISION_2_OPTIONS = (
     "CONFIRM_YES",
     "CONFIRM_NO",
@@ -128,8 +132,8 @@ class VoiceIntentRequest(BaseModel):
     audio_base64: str | None = None
     audio_mime_type: str = Field(default="audio/webm", max_length=64)
     audio_duration_seconds: float | None = Field(default=None, ge=0)
-    lat: float | None = Field(default=None, ge=-90, le=90)
-    lng: float | None = Field(default=None, ge=-180, le=180)
+    lat: float | None = Field(default=None, ge=HK_LAT_MIN, le=HK_LAT_MAX)
+    lng: float | None = Field(default=None, ge=HK_LNG_MIN, le=HK_LNG_MAX)
     speech_locale: str = Field(default="zh-HK", max_length=35)
     pending_confirm: PendingConfirmContext | None = None
 

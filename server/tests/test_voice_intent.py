@@ -1286,3 +1286,147 @@ def test_voice_intent_endpoint_requires_api_key():
         }.issubset(keys)
     finally:
         client.__exit__(None, None, None)
+
+
+# --- 7. Live E2E Edge-Case Regression Tests ---
+
+
+def test_cancel_rule_allows_long_sentence_with_stop_word_and_matches_explicit_cancels():
+    cfg = Settings(
+        internal_api_key="test-key",
+        gcs_state_bucket="unused",
+        voice_cloud_enabled=True,
+    )
+    cloud = FakeCloudClient(
+        flash=FlashLiteResult(intent=VoiceIntent.FIND_TOILET.value, confidence=0.92),
+    )
+    client, headers, cloud = _make_client(settings=cfg, cloud_client=cloud)
+    try:
+        resp = client.post(
+            "/v1/voice/intent",
+            headers=headers,
+            json={
+                "text": "個小朋友話肚痛忍唔住啦，快啲睇下邊度停低解決",
+                "lat": 22.27631,
+                "lng": 114.13422,
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["intent"] == VoiceIntent.FIND_TOILET.value
+        assert body["source_layer"] == SourceLayer.GEMINI_FLASH_LITE.value
+        assert len(cloud.flash_calls) == 1
+
+        flash_calls_before = len(cloud.flash_calls)
+        for cancel_text in (
+            "停",
+            "停低",
+            "停啦",
+            "停低！",
+            "泊車助手，停低。",
+            "唔要",
+            "算數",
+            "停止導航",
+            "停止語音",
+            "唔去喇",
+            "唔轉喇",
+        ):
+            r_cancel = client.post(
+                "/v1/voice/intent",
+                headers=headers,
+                json={"text": cancel_text, "lat": 22.27631, "lng": 114.13422},
+            )
+            assert r_cancel.status_code == 200, f"failed for {cancel_text}"
+            b_cancel = r_cancel.json()
+            assert b_cancel["intent"] == VoiceIntent.CANCEL.value, f"failed for {cancel_text}"
+            assert b_cancel["source_layer"] == SourceLayer.PYTHON_RULE.value, f"failed for {cancel_text}"
+        assert len(cloud.flash_calls) == flash_calls_before
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_voice_intent_rejects_zero_and_out_of_hk_coordinates():
+    cfg = Settings(
+        internal_api_key="test-key",
+        gcs_state_bucket="unused",
+        voice_cloud_enabled=True,
+    )
+    client, headers, cloud = _make_client(settings=cfg)
+    try:
+        for lat, lng in (
+            (0.0, 0.0),
+            (35.6762, 139.6503),
+            (22.09, 114.17),
+            (22.61, 114.17),
+            (22.28, 113.79),
+            (22.28, 114.51),
+        ):
+            resp = client.post(
+                "/v1/voice/intent",
+                headers=headers,
+                json={"text": "搵公廁", "lat": lat, "lng": lng},
+            )
+            assert resp.status_code == 422, f"expected 422 for ({lat}, {lng}), got {resp.status_code}"
+        assert cloud.decision_calls == []
+        assert cloud.flash_calls == []
+
+        for lat, lng in ((22.10, 113.80), (22.60, 114.50)):
+            resp_ok = client.post(
+                "/v1/voice/intent",
+                headers=headers,
+                json={"text": "搵公廁", "lat": lat, "lng": lng},
+            )
+            assert resp_ok.status_code == 200, f"expected 200 for ({lat}, {lng}), got {resp_ok.status_code}"
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_vertex_ai_classify_confirmation_prompt_guides_unrelated_vs_confirm_no():
+    captured_payloads: list[dict[str, Any]] = []
+
+    def fake_opener(request, timeout):
+        captured_payloads.append(json.loads(request.data.decode("utf-8")))
+        return _FakeHttpResponse(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {"choice": "UNRELATED", "confidence": 0.94}
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+
+    cfg = Settings(
+        project_id="demo-proj",
+        voice_cloud_enabled=True,
+        voice_cloud_provider="vertex_ai",
+        vertex_ai_location="global",
+        gemini_api_key="",
+    )
+    client = GeminiRestClient(
+        cfg,
+        opener=fake_opener,
+        token_provider=lambda: "mock-token",
+    )
+    result = client.classify_confirmation(
+        text="哇前面紅綠燈塞死晒",
+        audio_base64=None,
+        audio_mime_type="audio/webm",
+        pending=PendingConfirmContext(intent=VoiceIntent.FIND_TOILET, target_name="中環公廁"),
+    )
+    assert result.choice == "UNRELATED"
+    assert len(captured_payloads) == 1
+    prompt_text = captured_payloads[0]["contents"][0]["parts"][0]["text"]
+    assert "CONFIRM_NO" in prompt_text
+    assert "UNRELATED" in prompt_text
+    assert "chitchat" in prompt_text.lower()
+    assert "traffic" in prompt_text.lower()
+    assert "哇前面紅綠燈塞死晒" in prompt_text
