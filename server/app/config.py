@@ -80,6 +80,12 @@ class Settings(BaseSettings):
     ha_ae_wait_time_url: str = "https://www.ha.org.hk/opendata/aed/aedwtdata2-tc.json"
     ha_ae_cache_ttl_seconds: int = Field(default=300, gt=0)
     ha_ae_fetch_timeout_seconds: float = Field(default=4.0, gt=0, le=15)
+    # Step 4: Self-hosted Hong Kong OSRM client (disabled by default until first image is live).
+    osrm_enabled: bool = False
+    osrm_base_url: str = ""
+    osrm_timeout_seconds: float = Field(default=2.5, gt=0, le=15.0)
+    osrm_use_gcp_metadata_token: bool = True
+    osrm_token_cache_ttl_seconds: int = Field(default=2700, ge=60, le=3500)
 
     @model_validator(mode="after")
     def retention_covers_windows(self) -> "Settings":

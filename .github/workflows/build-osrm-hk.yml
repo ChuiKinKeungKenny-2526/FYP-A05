@@ -1,0 +1,235 @@
+name: Build Hong Kong OSRM
+
+"on":
+  schedule:
+    # Monthly on the 1st at 21:00 UTC (05:00 HKT on the 2nd)
+    - cron: "0 21 1 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只建置並跑香港黃金路線門檻測試（唔推上 Artifact Registry、唔部署 Cloud Run）"
+        required: false
+        type: boolean
+        default: false
+      note:
+        description: "建置或部署備註（選填）"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: build-osrm-hk
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-and-deploy-osrm-hk:
+    name: build-and-deploy-osrm-hk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT_ID: total-velocity-507606-q2
+      REGION: asia-east2
+      AR_REPO: hkparking
+      SERVICE: osrm-hk-service
+      IMAGE_BASE: asia-east2-docker.pkg.dev/total-velocity-507606-q2/hkparking/osrm-hk
+      OSM_PBF_URL: https://download.geofabrik.de/asia/china/hong-kong-latest.osm.pbf
+    steps:
+      - name: Validate WIF configuration (fail closed)
+        if: inputs.dry_run != true
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SA: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${WIF_PROVIDER}" || -z "${DEPLOY_SA}" ]]; then
+            echo "::error::GitHub Actions variables GCP_WORKLOAD_IDENTITY_PROVIDER and/or GCP_DEPLOY_SERVICE_ACCOUNT are not set. Failing closed."
+            exit 1
+          fi
+          echo "WIF repository variables validated."
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Download Hong Kong OSM extract
+        id: pbf
+        run: |
+          set -euo pipefail
+          PBF_PATH="osrm/hong-kong-latest.osm.pbf"
+          curl -fsSL --retry 3 --retry-delay 5 "${OSM_PBF_URL}" -o "${PBF_PATH}"
+          SIZE_BYTES="$(wc -c < "${PBF_PATH}")"
+          if [[ "${SIZE_BYTES}" -lt 5000000 ]]; then
+            echo "::error::Downloaded OSM PBF is unexpectedly small (${SIZE_BYTES} bytes). Aborting."
+            exit 1
+          fi
+          SHA256="$(sha256sum "${PBF_PATH}" | awk '{print $1}')"
+          echo "size_bytes=${SIZE_BYTES}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${SHA256}" >> "${GITHUB_OUTPUT}"
+          echo "Downloaded ${PBF_PATH}: ${SIZE_BYTES} bytes, sha256=${SHA256}"
+
+      - name: Build pre-baked OSRM container locally
+        run: |
+          set -euo pipefail
+          trap 'rm -f osrm/hong-kong-latest.osm.pbf' EXIT
+          docker build -t osrm-hk:gate osrm
+          rm -f osrm/hong-kong-latest.osm.pbf
+
+      - name: Run Hong Kong Golden Route Sanity Gate
+        run: |
+          set -euo pipefail
+          cleanup() {
+            echo "--- osrm-hk-gate container logs (tail) ---"
+            docker logs osrm-hk-gate 2>&1 | tail -n 50 || true
+            docker rm -f osrm-hk-gate >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name osrm-hk-gate -p 127.0.0.1:8080:8080 -e PORT=8080 osrm-hk:gate
+
+          READY=false
+          for attempt in $(seq 1 30); do
+            if ! docker ps --format '{{.Names}}' | grep -qx 'osrm-hk-gate'; then
+              echo "::error::osrm-hk-gate container exited unexpectedly before becoming ready."
+              exit 1
+            fi
+            if curl -fsS --max-time 2 "http://127.0.0.1:8080/nearest/v1/driving/114.1580,22.2855" >/dev/null 2>&1; then
+              echo "OSRM container ready on attempt ${attempt}/30."
+              READY=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [[ "${READY}" != "true" ]]; then
+            echo "::error::OSRM container did not become ready within 60 seconds."
+            exit 1
+          fi
+
+          python3 tools/osrm/verify_hk_routes.py --url http://127.0.0.1:8080 | tee "${RUNNER_TEMP}/osrm-gate-report.txt"
+
+      - name: Authenticate to Google Cloud (WIF)
+        if: inputs.dry_run != true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Push verified image to Artifact Registry and resolve digest
+        id: push
+        if: inputs.dry_run != true
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker asia-east2-docker.pkg.dev --quiet
+          DATE_UTC="$(date -u +%Y%m%d)"
+          SHA7="${GITHUB_SHA:0:7}"
+          VERSION_TAG="${IMAGE_BASE}:osm-${DATE_UTC}-${SHA7}"
+          LATEST_TAG="${IMAGE_BASE}:latest"
+
+          docker tag osrm-hk:gate "${VERSION_TAG}"
+          docker tag osrm-hk:gate "${LATEST_TAG}"
+          docker push "${VERSION_TAG}"
+          docker push "${LATEST_TAG}"
+
+          DIGEST="$(gcloud artifacts docker images describe "${VERSION_TAG}" \
+            --project="${PROJECT_ID}" \
+            --format='value(image_summary.digest)')"
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to resolve immutable sha256 digest for ${VERSION_TAG} (got '${DIGEST}')."
+            exit 1
+          fi
+          IMAGE_DIGEST="${IMAGE_BASE}@${DIGEST}"
+          echo "version_tag=${VERSION_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "image_digest=${IMAGE_DIGEST}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved immutable digest: ${IMAGE_DIGEST}"
+
+      - name: Deploy private Cloud Run service osrm-hk-service
+        id: deploy
+        if: inputs.dry_run != true
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy "${SERVICE}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --image="${IMAGE_DIGEST}" \
+            --min-instances=0 \
+            --max-instances=2 \
+            --cpu=1 \
+            --memory=2Gi \
+            --concurrency=80 \
+            --timeout=30 \
+            --port=8080 \
+            --no-allow-unauthenticated
+
+          SERVICE_JSON="$(gcloud run services describe "${SERVICE}" \
+            --project="${PROJECT_ID}" \
+            --region="${REGION}" \
+            --format=json)"
+
+          DEPLOY_INFO="$(python3 -c '
+          import json, sys
+          data = json.loads(sys.stdin.read())
+          status = data.get("status") or {}
+          print(status.get("latestReadyRevisionName") or "")
+          print(status.get("url") or "")
+          ' <<< "${SERVICE_JSON}")"
+          REV="$(echo "${DEPLOY_INFO}" | sed -n '1p')"
+          URL="$(echo "${DEPLOY_INFO}" | sed -n '2p')"
+          echo "revision=${REV}" >> "${GITHUB_OUTPUT}"
+          echo "url=${URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed ${SERVICE} revision=${REV} url=${URL}"
+
+      - name: Write workflow summary
+        if: always() && !cancelled()
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          NOTE: ${{ inputs.note }}
+          PBF_SIZE: ${{ steps.pbf.outputs.size_bytes }}
+          PBF_SHA256: ${{ steps.pbf.outputs.sha256 }}
+          VERSION_TAG: ${{ steps.push.outputs.version_tag }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.image_digest }}
+          REVISION: ${{ steps.deploy.outputs.revision }}
+          SERVICE_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          SAFE_NOTE="${NOTE//$'\r'/ }"
+          SAFE_NOTE="${SAFE_NOTE//$'\n'/ }"
+          SAFE_NOTE="${SAFE_NOTE//|/\\|}"
+          {
+            echo "## Hong Kong OSRM Build & Gate Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Dry run | \`${DRY_RUN:-false}\` |"
+            echo "| PBF size (bytes) | \`${PBF_SIZE:-n/a}\` |"
+            echo "| PBF sha256 | \`${PBF_SHA256:-n/a}\` |"
+            echo "| Version tag | \`${VERSION_TAG:-n/a}\` |"
+            echo "| Immutable digest | \`${IMAGE_DIGEST:-n/a}\` |"
+            echo "| Revision | \`${REVISION:-n/a}\` |"
+            echo "| Private URL | \`${SERVICE_URL:-n/a}\` |"
+            echo "| Note | ${SAFE_NOTE:-（無）} |"
+            if [[ -f "${RUNNER_TEMP}/osrm-gate-report.txt" ]]; then
+              echo ""
+              echo "### Golden Route Gate Output"
+              echo '```text'
+              cat "${RUNNER_TEMP}/osrm-gate-report.txt"
+              echo '```'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
