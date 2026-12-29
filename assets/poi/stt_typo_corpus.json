@@ -50,5 +50,30 @@
   {"from": "a p m", "to": "APM"},
   {"from": "i f c", "to": "IFC"},
   {"from": "東會城", "to": "東薈城"},
-  {"from": "如心廣塲", "to": "如心廣場"}
+  {"from": "如心廣塲", "to": "如心廣場"},
+
+  {"from": "公次", "to": "公廁", "category": "utility"},
+  {"from": "工廁", "to": "公廁", "category": "utility"},
+  {"from": "郵站", "to": "油站", "category": "utility"},
+  {"from": "遊站", "to": "油站", "category": "utility"},
+  {"from": "加郵站", "to": "加油站", "category": "utility"},
+  {"from": "沖電", "to": "充電", "category": "utility"},
+  {"from": "沖電站", "to": "充電站", "category": "utility"},
+  {"from": "急証室", "to": "急症室", "category": "utility"},
+  {"from": "急政室", "to": "急症室", "category": "utility"},
+  {"from": "起博器", "to": "起搏器", "category": "utility"},
+  {"from": "起膊器", "to": "起搏器", "category": "utility"},
+
+  {"from": "表位", "to": "錶位", "category": "command"},
+  {"from": "標位", "to": "錶位", "category": "command"},
+  {"from": "街表", "to": "街錶", "category": "command"},
+  {"from": "街標", "to": "街錶", "category": "command"},
+  {"from": "詳細的", "to": "詳細啲", "category": "command"},
+  {"from": "靜陰", "to": "靜音", "category": "command"},
+  {"from": "搵味", "to": "搵位", "category": "command"},
+  {"from": "搵為", "to": "搵位", "category": "command"},
+  {"from": "博車", "to": "泊車", "category": "command"},
+  {"from": "轉長", "to": "轉場", "category": "command"},
+  {"from": "開翻聲", "to": "開返聲", "category": "command"},
+  {"from": "開翻導航聲", "to": "開返導航聲", "category": "command"}
 ]

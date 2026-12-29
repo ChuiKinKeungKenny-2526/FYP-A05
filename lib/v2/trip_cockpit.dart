@@ -248,6 +248,7 @@ class _TripCockpitState extends State<TripCockpit> {
                     icon: Icons.local_parking_rounded,
                     emphasis: true,
                     badge: data.cards.length,
+                    statusRing: resolveParkStatusRing(data).ring,
                     onTap: () => unawaited(_onPark(data)),
                   ),
                   const SizedBox(height: 8),
@@ -337,6 +338,96 @@ class _TripCockpitState extends State<TripCockpit> {
       },
     );
   }
+}
+
+enum ParkRingKind {
+  retryingAmber,
+  offlineGreyBreathing,
+  idleGrey,
+  vacancyGreen,
+  vacancyYellow,
+  vacancyRed,
+}
+
+class ParkRingSpec {
+  const ParkRingSpec({required this.kind, required this.ring});
+
+  final ParkRingKind kind;
+  final RailButtonRing ring;
+}
+
+/// 主泊車 `P` 掣狀態外框優先順序：
+/// 1. 琥珀色呼吸框：`data.isRetrying == true`（自動重試或 429 等待中）。
+/// 2. 灰色框：`greyBreathing` 慢呼吸；未就緒／未設目的地為低調灰幼框。
+/// 3. 綠／黃／紅實心粗框：正常就緒且有有效新鮮空位評估時反映 `data.vacancyPip`。
+ParkRingSpec resolveParkStatusRing(TripSnapshot data) {
+  const ringKey = Key('park_status_ring');
+  if (data.isRetrying) {
+    return ParkRingSpec(
+      kind: ParkRingKind.retryingAmber,
+      ring: RailButtonRing(
+        ringKey: ringKey,
+        color: V2.notice,
+        width: 3.0,
+        breathing: true,
+        breathDuration: const Duration(milliseconds: 950),
+      ),
+    );
+  }
+  if (data.state == TripState.greyBreathing || data.capsuleLight == CapsuleLight.greyBreathing) {
+    return ParkRingSpec(
+      kind: ParkRingKind.offlineGreyBreathing,
+      ring: RailButtonRing(
+        ringKey: ringKey,
+        color: V2.textMuted,
+        width: 2.5,
+        breathing: true,
+        breathDuration: const Duration(milliseconds: 2000),
+      ),
+    );
+  }
+  final hasDestination =
+      (data.destinationName != null && data.destinationName!.trim().isNotEmpty) ||
+      (data.destLat != null && data.destLng != null);
+  final inactive =
+      data.state == TripState.preFgs ||
+      data.state == TripState.ended ||
+      data.state == TripState.parkedConfirmed ||
+      data.state == TripState.alertBreathing;
+  if (inactive || !hasDestination || data.onSitePendingFix || !data.vacancyFresh || data.vacancyPip == StatusPip.none) {
+    return ParkRingSpec(
+      kind: ParkRingKind.idleGrey,
+      ring: RailButtonRing(
+        ringKey: ringKey,
+        color: V2.textMuted.withValues(alpha: 0.7),
+        width: 1.8,
+        breathing: false,
+      ),
+    );
+  }
+  return switch (data.vacancyPip) {
+    StatusPip.green => ParkRingSpec(
+      kind: ParkRingKind.vacancyGreen,
+      ring: RailButtonRing(ringKey: ringKey, color: V2.vacancyGo, width: 3.0, breathing: false),
+    ),
+    StatusPip.yellow => ParkRingSpec(
+      kind: ParkRingKind.vacancyYellow,
+      ring: RailButtonRing(ringKey: ringKey, color: V2.vacancyTight, width: 3.0, breathing: false),
+    ),
+    StatusPip.red => ParkRingSpec(
+      kind: ParkRingKind.vacancyRed,
+      ring: RailButtonRing(ringKey: ringKey, color: V2.vacancyLow, width: 3.0, breathing: false),
+    ),
+    StatusPip.none => ParkRingSpec(
+      kind: ParkRingKind.idleGrey,
+      ring: RailButtonRing(
+        ringKey: ringKey,
+        color: V2.textMuted.withValues(alpha: 0.7),
+        width: 1.8,
+        breathing: false,
+      ),
+    ),
+  };
 }
 
 String routeFailedText(String title, String? status) {

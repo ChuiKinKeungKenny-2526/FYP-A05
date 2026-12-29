@@ -164,6 +164,90 @@ class _BreathingDotState extends State<BreathingDot> with SingleTickerProviderSt
   }
 }
 
+/// 圓形動作掣嘅狀態外框（目前只用於主泊車 `P` 掣，避免全部掣一齊閃）。
+class RailButtonRing {
+  const RailButtonRing({
+    required this.color,
+    required this.width,
+    this.breathing = false,
+    this.breathDuration = const Duration(milliseconds: 1150),
+    this.ringKey,
+  });
+
+  final Color color;
+  final double width;
+  final bool breathing;
+  final Duration breathDuration;
+  final Key? ringKey;
+}
+
+class _RailStatusRing extends StatefulWidget {
+  const _RailStatusRing({required this.ring});
+
+  final RailButtonRing ring;
+
+  @override
+  State<_RailStatusRing> createState() => _RailStatusRingState();
+}
+
+class _RailStatusRingState extends State<_RailStatusRing> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: widget.ring.breathDuration,
+  );
+  late final Animation<double> _opacity = Tween<double>(begin: 1.0, end: 0.28).animate(
+    CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+  );
+
+  void _syncAnimation() {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_controller.duration != widget.ring.breathDuration) {
+      _controller.duration = widget.ring.breathDuration;
+    }
+    if (widget.ring.breathing && !still) {
+      if (!_controller.isAnimating) _controller.repeat(reverse: true);
+    } else {
+      _controller.stop();
+      _controller.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RailStatusRing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ring.breathing != widget.ring.breathing ||
+        oldWidget.ring.breathDuration != widget.ring.breathDuration) {
+      _syncAnimation();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final circle = Container(
+      key: widget.ring.ringKey,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: V2.canvas.withValues(alpha: 0.85),
+        border: Border.all(color: widget.ring.color, width: widget.ring.width),
+      ),
+    );
+    if (!widget.ring.breathing) return circle;
+    return FadeTransition(opacity: _opacity, child: circle);
+  }
+}
+
 /// 行程中右側圓形動作掣（52dp、有 tooltip、撳落有 0.92 縮放回饋）。
 class RailButton extends StatefulWidget {
   const RailButton({
@@ -176,6 +260,7 @@ class RailButton extends StatefulWidget {
     this.caption,
     this.emphasis = false,
     this.foreground,
+    this.statusRing,
   });
 
   final Key buttonKey;
@@ -190,6 +275,9 @@ class RailButton extends StatefulWidget {
   /// 主要動作（泊車 P）用 signal 實心。
   final bool emphasis;
   final Color? foreground;
+
+  /// 選用嘅狀態外框（只加喺主泊車 P 掣，唔影響其他按鈕）。
+  final RailButtonRing? statusRing;
 
   @override
   State<RailButton> createState() => _RailButtonState();
@@ -206,6 +294,7 @@ class _RailButtonState extends State<RailButton> {
   Widget build(BuildContext context) {
     final bg = widget.emphasis ? V2.signal : V2.panel;
     final fg = widget.foreground ?? (widget.emphasis ? V2.onSignal : V2.text);
+    final ring = widget.statusRing;
     final button = SizedBox(
       width: 52,
       height: 52,
@@ -216,28 +305,43 @@ class _RailButtonState extends State<RailButton> {
             scale: _pressed ? 0.92 : 1,
             duration: const Duration(milliseconds: 90),
             curve: Curves.easeOut,
-            child: Material(
-              color: bg,
-              shape: CircleBorder(side: BorderSide(color: widget.emphasis ? Colors.transparent : V2.hairline, width: 1)),
-              clipBehavior: Clip.antiAlias,
-              child: Tooltip(
-                message: widget.tooltip,
-                child: Listener(
-                  onPointerDown: (_) => _setPressed(true),
-                  onPointerUp: (_) => _setPressed(false),
-                  onPointerCancel: (_) => _setPressed(false),
-                  child: InkWell(
-                    key: widget.buttonKey,
-                    customBorder: const CircleBorder(),
-                    onTap: widget.onTap,
-                    child: SizedBox(
-                      width: 52,
-                      height: 52,
-                      child: Icon(widget.icon, color: fg, size: 25),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                if (ring != null)
+                  Positioned(
+                    left: -3.5,
+                    right: -3.5,
+                    top: -3.5,
+                    bottom: -3.5,
+                    child: IgnorePointer(
+                      child: _RailStatusRing(ring: ring),
+                    ),
+                  ),
+                Material(
+                  color: bg,
+                  shape: CircleBorder(side: BorderSide(color: widget.emphasis ? Colors.transparent : V2.hairline, width: 1)),
+                  clipBehavior: Clip.antiAlias,
+                  child: Tooltip(
+                    message: widget.tooltip,
+                    child: Listener(
+                      onPointerDown: (_) => _setPressed(true),
+                      onPointerUp: (_) => _setPressed(false),
+                      onPointerCancel: (_) => _setPressed(false),
+                      child: InkWell(
+                        key: widget.buttonKey,
+                        customBorder: const CircleBorder(),
+                        onTap: widget.onTap,
+                        child: SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Icon(widget.icon, color: fg, size: 25),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
           if (widget.badge != null && widget.badge! > 0)

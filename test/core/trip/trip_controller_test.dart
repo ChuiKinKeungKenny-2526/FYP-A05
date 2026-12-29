@@ -2186,6 +2186,7 @@ void _phase3bReleaseAndVoiceTests() {
 
   _step5ClientScoringTests();
   _step0bVoiceBridgeAndMuteTests();
+  _step3aRetryAndAutoRecoverTests();
 }
 
 void _step5ClientScoringTests() {
@@ -2574,4 +2575,144 @@ class _SlowNav extends FakeNavEngine {
     gates.add(gate);
     return gate.future;
   }
+}
+
+void _step3aRetryAndAutoRecoverTests() {
+  group('Step 3A isRetrying lifecycle & onNetworkChanged auto-retry', () {
+    test('isRetrying flips true during graded retry and 429 wait, then resets immediately', () async {
+      final transport = HoldTransport();
+      final sleepGates = <Completer<void>>[];
+      final api = ApiClient(transport, sleeper: (_) {
+        final gate = Completer<void>();
+        sleepGates.add(gate);
+        return gate.future;
+      });
+      final store = TodayTripStore(MemoryPrefsPort(), hktDateOf: (_) => '2026-10-26', nowMs: () => 1_000);
+      final net = TripNetwork(true);
+      final controller = TripController(
+        platform: FakePlatform(),
+        api: api,
+        store: store,
+        sync: TodayTripSync(store, _NoSync(), net, nowMs: () => 1_000),
+        nowMs: () => 5_000,
+        delay: (_) async {},
+        network: net,
+        sessionIdFactory: () => 'sess_retry',
+      );
+      await controller.start(StartupEntry.a2);
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+
+      final states = <bool>[];
+      final sub = controller.changes.listen((s) => states.add(s.isRetrying));
+
+      // Graded retry: attempt 1 fails with timeout -> enters retry sleep -> attempt 2 succeeds
+      final pending = controller.requestRecommendation();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.snapshot.isRetrying, isFalse);
+
+      transport.waiting.removeAt(0).complete(const HttpResult(statusCode: 0, timedOut: true));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.snapshot.isRetrying, isTrue);
+      expect(states, contains(true));
+
+      sleepGates.removeAt(0).complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.snapshot.isRetrying, isTrue);
+
+      transport.waiting.removeAt(0).complete(ok([card('CP_OK', '甲場')]));
+      await pending;
+      expect(controller.snapshot.isRetrying, isFalse);
+      expect(states.last, isFalse);
+
+      // HTTP 429 backoff wait -> enters retrying -> final failure resets to false
+      final ratePending = controller.requestRecommendation();
+      await Future<void>.delayed(Duration.zero);
+      transport.waiting.removeAt(0).complete(const HttpResult(statusCode: 429, retryAfterSeconds: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.snapshot.isRetrying, isTrue);
+
+      sleepGates.removeAt(0).complete();
+      await Future<void>.delayed(Duration.zero);
+      transport.waiting.removeAt(0).complete(const HttpResult(statusCode: 429));
+      await ratePending;
+      expect(controller.snapshot.isRetrying, isFalse);
+      expect(controller.state, TripState.greyBreathing);
+
+      // Abort while retrying clears isRetrying immediately
+      final abortPending = controller.requestRecommendation();
+      await Future<void>.delayed(Duration.zero);
+      transport.waiting.removeAt(0).complete(const HttpResult(statusCode: 0, networkError: true));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.snapshot.isRetrying, isTrue);
+
+      await controller.abortTripByUser(allowParkedCandidate: false);
+      expect(controller.snapshot.isRetrying, isFalse);
+
+      var abortedDone = false;
+      abortPending.whenComplete(() => abortedDone = true);
+      while (!abortedDone) {
+        if (sleepGates.isNotEmpty) {
+          sleepGates.removeAt(0).complete();
+        } else if (transport.waiting.isNotEmpty) {
+          transport.waiting.removeAt(0).complete(const HttpResult(statusCode: 0, networkError: true));
+        }
+        await Future<void>.delayed(Duration.zero);
+      }
+      await abortPending;
+      await sub.cancel();
+    });
+
+    test('onNetworkChanged(true) auto-retries when greyBreathing and destinationLocked', () async {
+      final transport = HoldTransport()..next = const HttpResult(statusCode: 0, networkError: true, timedOut: true);
+      final net = TripNetwork(false);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay(), network: net);
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      await controller.requestRecommendation();
+      expect(controller.state, TripState.greyBreathing);
+      final callsBefore = _recommendCalls(transport);
+
+      // Going offline does not retry
+      await controller.onNetworkChanged(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(_recommendCalls(transport), callsBefore);
+
+      // Coming back online triggers retryFromGrey automatically and recovers
+      transport.next = ok([card('CP_BACK', '重連場')]);
+      await controller.onNetworkChanged(true);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(_recommendCalls(transport), greaterThan(callsBefore));
+      expect(controller.state, isNot(TripState.greyBreathing));
+      expect(controller.cards.single.carparkId, 'CP_BACK');
+    });
+
+    test('onNetworkChanged(true) does not retry without destination, when not grey, or when stopped', () async {
+      final transport = HoldTransport()..next = const HttpResult(statusCode: 0, networkError: true);
+      final net = TripNetwork(false);
+      final controller = await boot(transport, FakePlatform(), ScriptDelay(), network: net);
+
+      // No locked destination even in greyBreathing
+      controller.tsm.onNetworkFailure();
+      expect(controller.state, TripState.greyBreathing);
+      expect(controller.tsm.destinationLocked, isFalse);
+      await controller.onNetworkChanged(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(_recommendCalls(transport), 0);
+
+      // Recover to cruising with destination locked (not greyBreathing)
+      transport.next = ok([card('CP_1')]);
+      controller.lockDestinationAt('朗豪坊', destLat, destLng);
+      await controller.requestRecommendation();
+      expect(controller.state, TripState.nearbyReady);
+      final afterReady = _recommendCalls(transport);
+      await controller.onNetworkChanged(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(_recommendCalls(transport), afterReady);
+
+      // Stopped trip does not retry
+      await controller.abortTripByUser(allowParkedCandidate: false);
+      await controller.onNetworkChanged(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(_recommendCalls(transport), afterReady);
+    });
+  });
 }

@@ -33,6 +33,7 @@ import 'package:copilot/v2/theme_controller.dart';
 import 'package:copilot/v2/trip_cockpit.dart';
 import 'package:copilot/v2/trips_page.dart';
 import 'package:copilot/v2/tutorial_page.dart';
+import 'package:copilot/v2/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -243,12 +244,17 @@ TodayTripStore _store() => TodayTripStore(MemoryPrefsPort(), hktDateOf: (_) => '
 
 Future<void> _attach(WidgetTester tester) => tester.runAsync(() => TripRuntime.instance.attach());
 
-Future<void> _tapAsync(WidgetTester tester, Finder finder, {int settle = 20}) async {
+Future<void> _tapAsync(WidgetTester tester, Finder finder, {int settle = 20, bool settleAnimation = true}) async {
   await tester.runAsync(() async {
     await tester.tap(finder);
     await Future<void>.delayed(Duration(milliseconds: settle));
   });
-  await tester.pumpAndSettle();
+  if (settleAnimation) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
 }
 
 void main() {
@@ -445,6 +451,96 @@ void main() {
       expect(find.text('後備'), findsOneWidget);
       expect(find.text('空位未知'), findsOneWidget);
       expect(find.text('空位 0'), findsNothing);
+    });
+
+    test('selectDisplayTags enforces Tier 1 > Tier 3 > Tier 2 priority and max 3 budget', () {
+      const tags = [
+        DemoTag(tier: 2, code: 'Y1', label: '黃一', severity: 'WARNING', detail: 'd_y1'),
+        DemoTag(tier: 2, code: 'Y2', label: '黃二', severity: 'WARNING', detail: 'd_y2'),
+        DemoTag(tier: 3, code: 'G1', label: '綠一', severity: 'POSITIVE', detail: 'd_g1'),
+        DemoTag(tier: 3, code: 'G2', label: '綠二', severity: 'POSITIVE', detail: 'd_g2'),
+        DemoTag(tier: 1, code: 'R1', label: '紅一', severity: 'CRITICAL', detail: 'd_r1'),
+        DemoTag(tier: 1, code: 'R2', label: '紅二', severity: 'CRITICAL', detail: 'd_r2'),
+      ];
+      final full = selectDisplayTags(tags);
+      expect(full.visible.map((t) => t.code), ['R1', 'G1', 'Y1']);
+      expect(full.overflowCount, 3);
+      expect(full.overflow.map((t) => t.code), ['R2', 'G2', 'Y2']);
+
+      // When Tier 2 is empty, Tier 1 backfills the 3rd slot before Tier 3
+      const noYellow = [
+        DemoTag(tier: 3, code: 'G1', label: '綠一', severity: 'POSITIVE', detail: 'd_g1'),
+        DemoTag(tier: 3, code: 'G2', label: '綠二', severity: 'POSITIVE', detail: 'd_g2'),
+        DemoTag(tier: 1, code: 'R1', label: '紅一', severity: 'CRITICAL', detail: 'd_r1'),
+        DemoTag(tier: 1, code: 'R2', label: '紅二', severity: 'CRITICAL', detail: 'd_r2'),
+      ];
+      final backfill = selectDisplayTags(noYellow);
+      expect(backfill.visible.map((t) => t.code), ['R1', 'R2', 'G1']);
+      expect(backfill.overflow.map((t) => t.code), ['G2']);
+    });
+
+    testWidgets('shows max 3 high-contrast white 12px bold chips with dot and +N sheet when >3 tags', (tester) async {
+      const scenario = DemoScenario(
+        scenarioId: 'overflow_test',
+        source: 'local',
+        carparkTags: {
+          'CP_MANY': [
+            DemoTag(tier: 2, code: 'TIGHT', label: '柱位窄', severity: 'WARNING', detail: '轉角較窄'),
+            DemoTag(tier: 2, code: 'LOW_H', label: '限高1.9米', severity: 'WARNING', detail: '高車注意'),
+            DemoTag(tier: 3, code: 'FREE_2H', label: '免費2小時', severity: 'POSITIVE', detail: '消費滿額優惠'),
+            DemoTag(tier: 3, code: 'EV', label: 'EV充電', severity: 'POSITIVE', detail: '快充充足'),
+            DemoTag(tier: 1, code: 'QUEUE', label: '入口排長龍', severity: 'CRITICAL', detail: '排隊約15分鐘'),
+          ],
+        },
+        slotTags: {},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildV2Theme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 360,
+                child: ParkingDeck(
+                  cards: [_card(id: 'CP_MANY', name: '多標籤場')],
+                  tagDemoEnabled: true,
+                  demoScenario: scenario,
+                  onConfirm: (_) {},
+                  onDismiss: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Visible: Tier 1 QUEUE, Tier 3 FREE_2H, Tier 2 TIGHT
+      expect(find.byKey(const Key('demo_tag_0_1_QUEUE')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_3_FREE_2H')), findsOneWidget);
+      expect(find.byKey(const Key('demo_tag_0_2_TIGHT')), findsOneWidget);
+      // Overflow hidden from surface row
+      expect(find.byKey(const Key('demo_tag_0_3_EV')), findsNothing);
+      expect(find.byKey(const Key('demo_tag_0_2_LOW_H')), findsNothing);
+      // +N badge present
+      expect(find.byKey(const Key('demo_tags_more_0')), findsOneWidget);
+      expect(find.text('+2'), findsOneWidget);
+
+      // White 12px bold text and colored 7x7 dot
+      final labelWidget = tester.widget<Text>(find.text('入口排長龍'));
+      expect(labelWidget.style?.color, const Color(0xFFFFFFFF));
+      expect(labelWidget.style?.fontSize, 12);
+      expect(labelWidget.style?.fontWeight, FontWeight.w700);
+      final dot = tester.widget<Container>(find.byKey(const Key('demo_tag_dot_0_1_QUEUE')));
+      final dotDeco = dot.decoration! as BoxDecoration;
+      expect(dotDeco.color, V2Palette.dark.vacancyLow);
+
+      // Tapping +2 opens full detail sheet containing hidden tags
+      await tester.tap(find.byKey(const Key('demo_tags_more_0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('demo_tags_detail_sheet')), findsOneWidget);
+      expect(find.text('EV充電'), findsOneWidget);
+      expect(find.text('限高1.9米'), findsOneWidget);
+      expect(find.text('轉角較窄'), findsOneWidget);
     });
   });
 
@@ -698,10 +794,105 @@ void main() {
       expect(find.text('伺服器繁忙，請稍後再試'), findsOneWidget);
       expect(find.text('附近暫時搵唔到符合條件嘅停車場'), findsNothing);
 
-      // Case C: networkError
+      // Case C: networkError (enters greyBreathing slow-breathing ring -> do not pumpAndSettle)
       transport.next = const HttpResult(statusCode: 0, networkError: true, timedOut: true);
-      await _tapAsync(tester, find.byKey(const Key('chrome_park')));
+      await _tapAsync(tester, find.byKey(const Key('chrome_park')), settleAnimation: false);
       expect(find.text('網絡唔順，暫時未能查詢停車場，請稍後再試'), findsOneWidget);
+
+      await tester.runAsync(() => controller.abortTripByUser());
+    });
+
+    testWidgets('P button status ring prioritizes retrying amber > grey > vacancy colors and only chrome_park has it', (tester) async {
+      // Unit verification of exact priority mapping
+      const retryingSnap = TripSnapshot(
+        state: TripState.greyBreathing,
+        capsuleLight: CapsuleLight.greyBreathing,
+        sessionId: 's',
+        destinationName: '朗豪坊',
+        vacancyFresh: true,
+        vacancyPip: StatusPip.green,
+        isRetrying: true,
+      );
+      final retryingSpec = resolveParkStatusRing(retryingSnap);
+      expect(retryingSpec.kind, ParkRingKind.retryingAmber);
+      expect(retryingSpec.ring.color, V2.notice);
+      expect(retryingSpec.ring.breathing, isTrue);
+
+      const offlineSnap = TripSnapshot(
+        state: TripState.greyBreathing,
+        capsuleLight: CapsuleLight.greyBreathing,
+        sessionId: 's',
+        destinationName: '朗豪坊',
+        vacancyFresh: false,
+        vacancyPip: StatusPip.green,
+        isRetrying: false,
+      );
+      final offlineSpec = resolveParkStatusRing(offlineSnap);
+      expect(offlineSpec.kind, ParkRingKind.offlineGreyBreathing);
+      expect(offlineSpec.ring.color, V2.textMuted);
+      expect(offlineSpec.ring.breathing, isTrue);
+
+      const idleNoDest = TripSnapshot(
+        state: TripState.cruising,
+        capsuleLight: CapsuleLight.greySteady,
+        sessionId: 's',
+        vacancyFresh: false,
+        vacancyPip: StatusPip.none,
+      );
+      final idleSpec = resolveParkStatusRing(idleNoDest);
+      expect(idleSpec.kind, ParkRingKind.idleGrey);
+      expect(idleSpec.ring.breathing, isFalse);
+
+      for (final entry in <(StatusPip, ParkRingKind, Color)>[
+        (StatusPip.green, ParkRingKind.vacancyGreen, V2.vacancyGo),
+        (StatusPip.yellow, ParkRingKind.vacancyYellow, V2.vacancyTight),
+        (StatusPip.red, ParkRingKind.vacancyRed, V2.vacancyLow),
+      ]) {
+        final spec = resolveParkStatusRing(
+          TripSnapshot(
+            state: TripState.nearbyReady,
+            capsuleLight: CapsuleLight.greySteady,
+            sessionId: 's',
+            destinationName: '朗豪坊',
+            vacancyFresh: true,
+            vacancyPip: entry.$1,
+          ),
+        );
+        expect(spec.kind, entry.$2);
+        expect(spec.ring.color, entry.$3);
+        expect(spec.ring.width, 3.0);
+        expect(spec.ring.breathing, isFalse);
+      }
+
+      // Widget verification: ONLY chrome_park receives a statusRing
+      final transport = _ScriptTransport();
+      final controller = _realController(transport);
+      await tester.runAsync(() => controller.start(StartupEntry.a2));
+      await tester.pumpWidget(MaterialApp(theme: buildV2Theme(), home: Scaffold(body: TripCockpit(controller: controller, navEngine: FakeNavEngine()))));
+
+      final railButtons = tester.widgetList<RailButton>(find.byType(RailButton)).toList();
+      expect(railButtons, hasLength(4));
+      for (final btn in railButtons) {
+        if (btn.buttonKey == const Key('chrome_park')) {
+          expect(btn.statusRing, isNotNull);
+        } else {
+          expect(btn.statusRing, isNull, reason: '${btn.buttonKey} must not have a status ring');
+        }
+      }
+      expect(find.byKey(const Key('park_status_ring')), findsOneWidget);
+
+      // Ready with green vacancy renders solid green ring
+      controller.lockDestinationAt('朗豪坊', 22.31, 114.16);
+      transport.next = HttpResult(
+        statusCode: 200,
+        recommendResponse: RecommendResponse(status: 'SUCCESS', cards: [_card()]),
+      );
+      await tester.runAsync(() => controller.requestRecommendation());
+      await tester.pump();
+      final ringContainer = tester.widget<Container>(find.byKey(const Key('park_status_ring')));
+      final ringBorder = (ringContainer.decoration! as BoxDecoration).border! as Border;
+      expect(ringBorder.top.color, V2.vacancyGo);
+      expect(ringBorder.top.width, 3.0);
 
       await tester.runAsync(() => controller.abortTripByUser());
     });

@@ -118,6 +118,7 @@ extension QueryTriggerModeWire on QueryTriggerMode {
 }
 
 typedef NetworkEffects = void Function({required bool grey, required bool ready});
+typedef RetryStateChanged = void Function(bool retrying);
 
 class RecommendRequest {
   const RecommendRequest({
@@ -205,12 +206,22 @@ class CallOutcome {
 }
 
 class ApiClient {
-  ApiClient(this.transport, {Future<void> Function(int ms)? sleeper, this.onNetworkEffects})
-      : sleeper = sleeper ?? _defaultSleep;
+  ApiClient(
+    this.transport, {
+    Future<void> Function(int ms)? sleeper,
+    this.onNetworkEffects,
+    this.onRetryStateChanged,
+  }) : sleeper = sleeper ?? _defaultSleep;
 
   final ApiTransport transport;
   final Future<void> Function(int ms) sleeper;
   final NetworkEffects? onNetworkEffects;
+  final RetryStateChanged? onRetryStateChanged;
+
+  int _activeRetryingCount = 0;
+
+  /// True while any request is awaiting a graded retry (attempts 2–3) or HTTP 429 Retry-After backoff.
+  bool get isRetrying => _activeRetryingCount > 0;
 
   static const String HEADER_API_KEY = 'X-Internal-API-Key';
   static const String INTERNAL_API_KEY = '<INTERNAL_API_KEY>';
@@ -242,7 +253,11 @@ class ApiClient {
         HEADER_CONTENT_TYPE: JSON_CONTENT_TYPE,
       };
 
-  Future<CallOutcome> recommendAndRoute(RecommendRequest request, [QueryTriggerMode mode = QueryTriggerMode.backgroundPrefetch]) {
+  Future<CallOutcome> recommendAndRoute(
+    RecommendRequest request, [
+    QueryTriggerMode mode = QueryTriggerMode.backgroundPrefetch,
+    RetryStateChanged? onRetryStateChanged,
+  ]) {
     return _dispatch(
       RECOMMEND,
       {
@@ -261,10 +276,17 @@ class ApiClient {
       mode,
       graded: true,
       ready: true,
+      onRetryStateChanged: onRetryStateChanged,
     );
   }
 
-  Future<CallOutcome> commitSession(String sessionId, String targetCarparkId, {int? destinationEpoch, String? idempotencyKey}) {
+  Future<CallOutcome> commitSession(
+    String sessionId,
+    String targetCarparkId, {
+    int? destinationEpoch,
+    String? idempotencyKey,
+    RetryStateChanged? onRetryStateChanged,
+  }) {
     return _dispatch(
       COMMIT,
       {
@@ -277,6 +299,7 @@ class ApiClient {
       graded: true,
       ready: false,
       conflictCue: true,
+      onRetryStateChanged: onRetryStateChanged,
     );
   }
 
@@ -411,64 +434,80 @@ class ApiClient {
     required bool ready,
     bool conflictCue = false,
     bool silentConflict = false,
+    RetryStateChanged? onRetryStateChanged,
   }) async {
     final cues = <String>[];
     final waits = <int>[];
     var turnedGrey = false;
     var turnedReady = false;
+    var retrying = false;
+    void setRetrying(bool value) {
+      if (retrying == value) return;
+      retrying = value;
+      _activeRetryingCount += value ? 1 : -1;
+      onRetryStateChanged?.call(value);
+      this.onRetryStateChanged?.call(value);
+    }
+
     final body = jsonEncode(payload);
     var attempts = 0;
-    while (true) {
-      attempts += 1;
-      final result = await transport.post(endpoint, body);
-      if (endpoint == RECOMMEND) _logRecommend(mode, result);
-      if (result.statusCode == _httpTooMany) {
-        return _finishRateLimit(
-          endpoint,
-          body,
-          mode,
-          ready,
-          conflictCue,
-          silentConflict,
-          cues,
-          waits,
-          attempts,
-          result,
-          turnedGrey,
-          turnedReady,
-        );
+    try {
+      while (true) {
+        attempts += 1;
+        final result = await transport.post(endpoint, body);
+        if (endpoint == RECOMMEND) _logRecommend(mode, result);
+        if (result.statusCode == _httpTooMany) {
+          return await _finishRateLimit(
+            endpoint,
+            body,
+            mode,
+            ready,
+            conflictCue,
+            silentConflict,
+            cues,
+            waits,
+            attempts,
+            result,
+            turnedGrey,
+            turnedReady,
+            setRetrying,
+          );
+        }
+        if (_isConflict(result, conflictCue, silentConflict)) {
+          return _conflictOutcome(result, conflictCue, cues, waits, attempts, turnedGrey, turnedReady);
+        }
+        if (_isOk(result)) {
+          if (ready) turnedReady = true;
+          return _success(result, cues, waits, attempts, turnedGrey, turnedReady);
+        }
+        // typed 合約回應：唔當網絡失敗（唔變灰、唔講網絡斷）；只有 CONTENTION 喺 graded 上限內用同一 body 重試。
+        final issue = ServerIssue.from(result.statusCode, result.bodyJson);
+        if (issue != null && !(issue.retryable && graded && attempts < NativeConfig.API_MAX_ATTEMPTS)) {
+          return _outcome(
+            succeeded: false,
+            httpStatus: result.statusCode,
+            cues: cues,
+            waits: waits,
+            attempts: attempts,
+            response: null,
+            shouldTurnGrey: turnedGrey,
+            shouldTurnReady: false,
+            bodyJson: result.bodyJson,
+          );
+        }
+        if (attempts == 1 && (result.timedOut || result.networkError)) {
+          turnedGrey = true;
+          if (mode == QueryTriggerMode.driverActive) cues.add(ZhHkTemplates.NETWORK_SLOW);
+        }
+        if (!(graded && attempts < NativeConfig.API_MAX_ATTEMPTS && _isGradedFailure(result))) {
+          return _fail(result, mode, cues, waits, attempts, turnedGrey);
+        }
+        setRetrying(true);
+        await sleeper(NativeConfig.API_RETRY_INTERVAL_MS);
+        waits.add(NativeConfig.API_RETRY_INTERVAL_MS);
       }
-      if (_isConflict(result, conflictCue, silentConflict)) {
-        return _conflictOutcome(result, conflictCue, cues, waits, attempts, turnedGrey, turnedReady);
-      }
-      if (_isOk(result)) {
-        if (ready) turnedReady = true;
-        return _success(result, cues, waits, attempts, turnedGrey, turnedReady);
-      }
-      // typed 合約回應：唔當網絡失敗（唔變灰、唔講網絡斷）；只有 CONTENTION 喺 graded 上限內用同一 body 重試。
-      final issue = ServerIssue.from(result.statusCode, result.bodyJson);
-      if (issue != null && !(issue.retryable && graded && attempts < NativeConfig.API_MAX_ATTEMPTS)) {
-        return _outcome(
-          succeeded: false,
-          httpStatus: result.statusCode,
-          cues: cues,
-          waits: waits,
-          attempts: attempts,
-          response: null,
-          shouldTurnGrey: turnedGrey,
-          shouldTurnReady: false,
-          bodyJson: result.bodyJson,
-        );
-      }
-      if (attempts == 1 && (result.timedOut || result.networkError)) {
-        turnedGrey = true;
-        if (mode == QueryTriggerMode.driverActive) cues.add(ZhHkTemplates.NETWORK_SLOW);
-      }
-      if (!(graded && attempts < NativeConfig.API_MAX_ATTEMPTS && _isGradedFailure(result))) {
-        return _fail(result, mode, cues, waits, attempts, turnedGrey);
-      }
-      await sleeper(NativeConfig.API_RETRY_INTERVAL_MS);
-      waits.add(NativeConfig.API_RETRY_INTERVAL_MS);
+    } finally {
+      setRetrying(false);
     }
   }
 
@@ -485,8 +524,10 @@ class ApiClient {
     HttpResult limited,
     bool turnedGrey,
     bool turnedReady,
+    void Function(bool) setRetrying,
   ) async {
     final waitMs = _rateLimitWaitMs(limited.resolvedRetryAfterSeconds);
+    setRetrying(true);
     await sleeper(waitMs);
     waits.add(waitMs);
     final total = attempts + 1;

@@ -41,25 +41,70 @@ void main() {
     expect(typo.entries.length, greaterThanOrEqualTo(40));
   });
 
-  test('all corpus entries are valid, unique, and resolve to Hit POIs', () {
+  test('all corpus entries are valid, unique, and resolve appropriately by category', () {
     final decoded = jsonDecode(corpusText);
     expect(decoded, isA<List>());
     final list = decoded as List;
-    expect(list.length, inInclusiveRange(40, 55));
+    expect(list.length, inInclusiveRange(60, 120));
 
     final seenFrom = <String>{};
     for (final item in list) {
       final map = item as Map<String, Object?>;
       final from = map['from'] as String;
       final to = map['to'] as String;
+      final category = map['category'] as String?;
       final normFrom = LocalPoiTrie.normalize(from);
+      final normTo = LocalPoiTrie.normalize(to);
+      expect(normFrom, isNotEmpty, reason: 'empty from');
+      expect(normTo, isNotEmpty, reason: 'empty to');
       expect(seenFrom.add(normFrom), isTrue, reason: 'duplicate from: $from');
 
-      final targetResult = resolver.resolve(to);
-      expect(targetResult, isA<Hit>(), reason: 'to=$to');
-      final fromResult = resolver.resolve(from);
-      expect(fromResult, isA<Hit>(), reason: 'from=$from -> to=$to');
-      expect((fromResult as Hit).poi.id, (targetResult as Hit).poi.id, reason: '$from vs $to');
+      if (category == null || category == 'poi') {
+        final targetResult = resolver.resolve(to);
+        expect(targetResult, isA<Hit>(), reason: 'to=$to');
+        final fromResult = resolver.resolve(from);
+        expect(fromResult, isA<Hit>(), reason: 'from=$from -> to=$to');
+        expect((fromResult as Hit).poi.id, (targetResult as Hit).poi.id, reason: '$from vs $to');
+      } else {
+        expect(category, anyOf('utility', 'command'), reason: 'unexpected category: $category');
+        expect(normFrom, isNot(equals(normTo)), reason: 'no-op mapping: $from -> $to');
+        expect(typo.apply(normFrom), normTo, reason: '$from -> $to');
+      }
+    }
+  });
+
+  test('utility and command Cantonese STT homophones normalize cleanly', () {
+    const expected = {
+      '公次': '公廁',
+      '工廁': '公廁',
+      '郵站': '油站',
+      '遊站': '油站',
+      '加郵站': '加油站',
+      '沖電': '充電',
+      '沖電站': '充電站',
+      '急証室': '急症室',
+      '急政室': '急症室',
+      '起博器': '起搏器',
+      '起膊器': '起搏器',
+      '表位': '錶位',
+      '標位': '錶位',
+      '街表': '街錶',
+      '街標': '街錶',
+      '詳細的': '詳細啲',
+      '靜陰': '靜音',
+      '搵味': '搵位',
+      '搵為': '搵位',
+      '博車': '泊車',
+      '轉長': '轉場',
+      '開翻聲': '開返聲',
+      '開翻導航聲': '開返導航聲',
+    };
+    for (final entry in expected.entries) {
+      expect(
+        typo.apply(LocalPoiTrie.normalize(entry.key)),
+        LocalPoiTrie.normalize(entry.value),
+        reason: '${entry.key} -> ${entry.value}',
+      );
     }
   });
 

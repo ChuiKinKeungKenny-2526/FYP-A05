@@ -296,6 +296,38 @@ class VoiceAndTtsTest {
   }
 
   @Test
+  fun step3aPolitePhraseDoesNotTriggerCancel() {
+    val destinationCases = listOf(
+      "唔好意思，去銅鑼灣" to "銅鑼灣",
+      "唔好意思去銅鑼灣" to "銅鑼灣",
+      "泊車助手，唔好意思，去銅鑼灣" to "銅鑼灣",
+      "唔好意思，幫我去朗豪坊" to "朗豪坊",
+    )
+    for ((utterance, expected) in destinationCases) {
+      val parsed = CommandCodes.parse(utterance)
+      assertNotEquals("utterance=$utterance must not be CANCEL", CommandCode.CANCEL, parsed.code)
+      assertEquals("utterance=$utterance", CommandCode.SET_DESTINATION, parsed.code)
+      assertEquals("utterance=$utterance", expected, parsed.destinationName)
+      assertTrue("utterance=$utterance", parsed.accepted)
+    }
+
+    // Polite filler alone should not cancel
+    val bare = CommandCodes.parse("唔好意思")
+    assertNotEquals(CommandCode.CANCEL, bare.code)
+    assertEquals(CommandCode.UNKNOWN, bare.code)
+
+    // Polite prefix followed by explicit cancel still cancels
+    assertEquals(CommandCode.CANCEL, CommandCodes.parse("唔好意思，取消").code)
+
+    // Existing colloquial CANCEL phrases remain intact
+    listOf("唔好", "唔好啦", "唔好再講", "唔好去朗豪坊").forEach { utterance ->
+      val parsed = CommandCodes.parse(utterance)
+      assertEquals("utterance=$utterance", CommandCode.CANCEL, parsed.code)
+      assertTrue("utterance=$utterance", parsed.accepted)
+    }
+  }
+
+  @Test
   fun step0bRelaxedCancelAndDualMuteCommandsAndPriorities() {
     listOf(
       "唔使",
