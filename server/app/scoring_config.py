@@ -119,6 +119,14 @@ def serialized_param_bounds() -> dict[str, dict[str, float]]:
     }
 
 
+def serialized_overlay_delta_bounds() -> dict[str, dict[str, float]]:
+    """Return JSON-serializable min/max delta bounds for context overlay rules."""
+    return {
+        name: {"min": lo, "max": hi}
+        for name, (lo, hi) in OVERLAY_DELTA_BOUNDS.items()
+    }
+
+
 def _parse_time_window(value: str) -> tuple[int, int]:
     match = _TIME_WINDOW_RE.fullmatch(value.strip())
     if not match:
