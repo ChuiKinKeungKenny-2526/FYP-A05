@@ -172,10 +172,23 @@ def create_app(
         # /health only — Cloud Run GFE intercepts paths ending in "z" (e.g. /healthz).
         # /admin/scoring-dashboard serves a static HTML shell with zero secrets or config.
         normalized_path = request.url.path.rstrip("/")
-        if normalized_path == "/health" or (
-            normalized_path == "/admin/scoring-dashboard"
-            and request.method in ("GET", "HEAD")
+        if normalized_path in ("/health", "/admin/scoring-dashboard") and request.method in (
+            "GET",
+            "HEAD",
         ):
+            return await call_next(request)
+        if normalized_path == "/v1/admin" or normalized_path.startswith("/v1/admin/"):
+            if not config.admin_api_key:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": "Admin API key not configured"},
+                )
+            supplied_admin = request.headers.get("X-Admin-API-Key", "")
+            if not secrets.compare_digest(supplied_admin, config.admin_api_key):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Invalid admin API key"},
+                )
             return await call_next(request)
         if not config.internal_api_key:
             return JSONResponse(

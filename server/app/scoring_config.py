@@ -647,6 +647,8 @@ class ScoringConfigStore:
                 new_doc = current.model_copy(
                     update={
                         "canary_rollout_pct": 0,
+                        "canary_version": None,
+                        "canary_weights": None,
                         "updated_at": now,
                         "updated_by": request.updated_by,
                         "change_reason": request.change_reason,
@@ -680,6 +682,8 @@ class ScoringConfigStore:
                         "active_weights": target.weights,
                         "overlays": target.overlays,
                         "canary_rollout_pct": 0,
+                        "canary_version": None,
+                        "canary_weights": None,
                         "updated_at": now,
                         "updated_by": request.updated_by,
                         "change_reason": request.change_reason,
@@ -703,6 +707,8 @@ class ScoringConfigStore:
                         "active_weights": target.weights,
                         "overlays": target.overlays,
                         "canary_rollout_pct": 0,
+                        "canary_version": None,
+                        "canary_weights": None,
                         "updated_at": now,
                         "updated_by": request.updated_by,
                         "change_reason": request.change_reason,
@@ -713,6 +719,8 @@ class ScoringConfigStore:
                 new_doc = current.model_copy(
                     update={
                         "canary_rollout_pct": 0,
+                        "canary_version": None,
+                        "canary_weights": None,
                         "updated_at": now,
                         "updated_by": request.updated_by,
                         "change_reason": request.change_reason,

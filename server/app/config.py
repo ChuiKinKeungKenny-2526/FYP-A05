@@ -9,6 +9,7 @@ class Settings(BaseSettings):
 
     project_id: str | None = None
     internal_api_key: str = ""
+    admin_api_key: str = ""
     gcs_state_bucket: str = ""
     poi_catalog_path: str = "assets/hk_poi_master.json"
     search_radius_meters: int = Field(default=1500, gt=0)
