@@ -1,0 +1,2092 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>泊車副駕｜雲端參數治理儀表盤</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1120;
+      --bg-elevated: #111a2e;
+      --bg-card: #152038;
+      --bg-input: #0d1628;
+      --border: #243352;
+      --border-strong: #354a75;
+      --text: #e6edf7;
+      --text-muted: #93a4c3;
+      --text-dim: #6f82a3;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --accent: #06b6d4;
+      --success: #10b981;
+      --success-bg: rgba(16, 185, 129, 0.14);
+      --success-border: rgba(16, 185, 129, 0.4);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.14);
+      --warn-border: rgba(245, 158, 11, 0.42);
+      --danger: #ef4444;
+      --danger-hover: #dc2626;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --danger-border: rgba(239, 68, 68, 0.45);
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f1f5f9;
+      --bg-elevated: #ffffff;
+      --bg-card: #f8fafc;
+      --bg-input: #ffffff;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-dim: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --accent: #0891b2;
+      --success: #059669;
+      --success-bg: rgba(5, 150, 105, 0.12);
+      --success-border: rgba(5, 150, 105, 0.4);
+      --warn: #d97706;
+      --warn-bg: rgba(217, 119, 6, 0.12);
+      --warn-border: rgba(217, 119, 6, 0.4);
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --danger-bg: rgba(220, 38, 38, 0.1);
+      --danger-border: rgba(220, 38, 38, 0.38);
+      --shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 16px 20px 48px;
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+
+    .topbar-inner {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .topbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+      color: #fff;
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .auth-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .badge code {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .badge-success {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+      color: var(--success);
+    }
+
+    .badge-warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn);
+    }
+
+    .badge-danger {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+
+    .badge-info {
+      background: rgba(59, 130, 246, 0.14);
+      border-color: rgba(59, 130, 246, 0.4);
+      color: #60a5fa;
+    }
+
+    html[data-theme="light"] .badge-info {
+      color: #1d4ed8;
+    }
+
+    .meta-note {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Inputs & Buttons */
+    input, select, textarea {
+      background: var(--bg-input);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      font-family: var(--sans);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--primary);
+    }
+
+    input.invalid {
+      border-color: var(--danger);
+      background: var(--danger-bg);
+    }
+
+    .input-key {
+      width: 220px;
+      font-family: var(--mono);
+    }
+
+    .input-operator {
+      width: 145px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      background: var(--bg-elevated);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-danger {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #fff;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger-hover);
+      border-color: var(--danger-hover);
+    }
+
+    .btn-warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn);
+    }
+
+    .btn-sm {
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+
+    /* Banners */
+    #toast-area {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 440px;
+    }
+
+    .toast {
+      padding: 11px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      box-shadow: var(--shadow);
+      font-size: 13px;
+    }
+
+    .toast-success { border-color: var(--success-border); color: var(--success); }
+    .toast-warn { border-color: var(--warn-border); color: var(--warn); }
+    .toast-danger { border-color: var(--danger-border); color: var(--danger); }
+
+    .banner {
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+
+    .banner-success { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+    .banner-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+    .banner-danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+    .banner-info { background: rgba(59, 130, 246, 0.12); border-color: rgba(59, 130, 246, 0.4); color: var(--text); }
+
+    /* Sections */
+    .panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-top: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .panel-desc {
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Weights Grid */
+    .layer-group {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+
+    .layer-title {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .weights-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px;
+    }
+
+    .weight-item {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-elevated);
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .weight-item.out-of-bounds {
+      border-color: var(--danger);
+      background: var(--danger-bg);
+    }
+
+    .weight-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .weight-label {
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .weight-key {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    .weight-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .weight-input-row input {
+      width: 100%;
+      font-family: var(--mono);
+      font-weight: 600;
+    }
+
+    .weight-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--mono);
+    }
+
+    .weight-error {
+      font-size: 11.5px;
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .diff-pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .diff-pos { background: var(--success-bg); color: var(--success); }
+    .diff-neg { background: var(--danger-bg); color: var(--danger); }
+    .diff-neutral { background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border); }
+
+    /* Subsections */
+    .subsection {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      padding: 14px;
+      margin-top: 14px;
+    }
+
+    .subsection h3 {
+      margin: 0 0 10px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .overlay-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .field-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field-stack label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .delta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .delta-row select { min-width: 220px; font-family: var(--mono); }
+    .delta-row input { width: 120px; font-family: var(--mono); }
+
+    /* Submit bar */
+    .submit-box {
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      padding: 14px;
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .radio-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .radio-card {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-elevated);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .radio-card input { margin: 0; }
+
+    .submit-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 10px;
+    }
+
+    .grow { flex: 1 1 280px; }
+
+    /* Segmented mode switcher */
+    .seg-group {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      background: var(--bg-input);
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 7px 12px;
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border-right: 1px solid var(--border);
+    }
+
+    .seg-btn:last-child { border-right: none; }
+
+    .seg-btn.active {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    /* Scorecard comparison */
+    .scorecard-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .metric-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      padding: 14px;
+    }
+
+    .metric-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .metric-card-title {
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .metric-layer-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent);
+      margin: 10px 0 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .metric-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 0;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.2);
+      font-size: 13px;
+    }
+
+    .metric-row:last-child { border-bottom: none; }
+
+    .metric-val-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-weight: 700;
+    }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .tag-chip {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-muted);
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      padding: 9px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 700;
+      background: var(--bg-card);
+      white-space: nowrap;
+    }
+
+    .mono { font-family: var(--mono); }
+    .hidden { display: none !important; }
+    .empty-state {
+      color: var(--text-muted);
+      font-size: 13px;
+      padding: 12px 0;
+    }
+
+    .advisor-summary {
+      font-size: 14px;
+      line-height: 1.6;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+
+    .violation-list {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      font-size: 13px;
+    }
+
+    .violation-list li {
+      margin-bottom: 4px;
+    }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .kv-box {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <!-- 區塊 1：連線與頂部狀態列 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-row">
+        <div class="brand">
+          <div class="brand-mark">P</div>
+          <div>
+            <h1>泊車副駕｜雲端參數治理儀表盤</h1>
+            <div class="brand-sub">4 層權重治理・Canary 護欄演練・Vertex AI 人工審核調參・一鍵回滾（零外部依賴單頁介面）</div>
+          </div>
+        </div>
+        <div class="auth-controls">
+          <input
+            id="api-key-input"
+            class="input-key"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="輸入 X-Internal-API-Key"
+            aria-label="X-Internal-API-Key"
+          />
+          <input
+            id="operator-input"
+            class="input-operator"
+            type="text"
+            value="admin-dashboard"
+            maxlength="128"
+            placeholder="操作員名稱"
+            aria-label="操作員名稱"
+          />
+          <button id="connect-btn" class="btn btn-primary" type="button">連線載入</button>
+          <button id="theme-toggle-btn" class="btn" type="button" title="切換深淺色主題">淺色版面</button>
+        </div>
+      </div>
+
+      <div class="status-strip">
+        <div class="badges">
+          <span id="conn-badge" class="badge badge-warn">未連線</span>
+          <span class="badge">Active：<code id="status-active-ver">—</code></span>
+          <span class="badge">Canary：<code id="status-canary-ver">—</code></span>
+          <span id="status-canary-pct-badge" class="badge">Canary 流量：<code id="status-canary-pct">0%</code></span>
+          <span class="meta-note" id="status-updated-meta">金鑰僅存於目前分頁記憶體變數，重新整理即清空，絕不寫入瀏覽器本機儲存或 Cookie。</span>
+        </div>
+        <button id="quick-rollback-btn" class="btn btn-danger" type="button" disabled>
+          一鍵關閉 Canary／回滾
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="global-banner" class="banner hidden"></div>
+
+    <!-- 區塊 2：4 層參數治理與局部疊加面板 -->
+    <section class="panel" id="panel-governance">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title"><span class="panel-num">2</span>4 層參數治理與局部疊加面板</h2>
+          <p class="panel-desc">微調全部 ScoringWeights（即時檢查 PARAM_BOUNDS 上下限與 stale_tier 順序），管理情境疊加規則（Overlays），選擇套用至 Canary 試點或 Active 正式版。</p>
+        </div>
+        <div class="toolbar">
+          <button id="reset-to-active-btn" class="btn btn-sm" type="button" disabled>還原為 Active 數值</button>
+          <button id="load-canary-weights-btn" class="btn btn-sm" type="button" disabled>載入目前 Canary 數值</button>
+        </div>
+      </div>
+
+      <div id="draft-banner" class="banner banner-warn hidden"></div>
+      <div id="weights-container">
+        <div class="empty-state">請先喺頂部輸入 X-Internal-API-Key 並撳「連線載入」讀取現行參數設定。</div>
+      </div>
+
+      <div class="subsection">
+        <h3>局部情境疊加規則（Context Overlays）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>規則 ID / 狀態</th>
+                <th>匹配條件</th>
+                <th>參數調整（Deltas）</th>
+                <th>說明</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="overlays-tbody">
+              <tr><td colspan="5" class="empty-state">尚未載入或目前沒有疊加規則。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin-top: 14px;">新增疊加規則草稿</h3>
+        <div class="overlay-form-grid">
+          <div class="field-stack">
+            <label for="ov-rule-id">Rule ID（必填，英數_-.:）</label>
+            <input id="ov-rule-id" type="text" maxlength="64" placeholder="例如 peak_mk_guard" />
+          </div>
+          <div class="field-stack">
+            <label for="ov-district">District（區域，選填）</label>
+            <input id="ov-district" type="text" maxlength="64" placeholder="例如 Mong Kok" />
+          </div>
+          <div class="field-stack">
+            <label for="ov-grid-id">Grid ID（網格，選填）</label>
+            <input id="ov-grid-id" type="text" maxlength="128" placeholder="例如 GRID_MK_01" />
+          </div>
+          <div class="field-stack">
+            <label for="ov-time-window">Time Window（HKT HH:MM-HH:MM）</label>
+            <input id="ov-time-window" type="text" placeholder="例如 17:30-20:00" />
+          </div>
+          <div class="field-stack">
+            <label for="ov-weather-tag">Weather Tag（天氣標籤，選填）</label>
+            <input id="ov-weather-tag" type="text" maxlength="64" placeholder="例如 RAINY" />
+          </div>
+          <div class="field-stack">
+            <label for="ov-perk-mode">Perk Mode（優惠模式，選填）</label>
+            <input id="ov-perk-mode" type="text" maxlength="64" placeholder="例如 FREE_PARKING" />
+          </div>
+        </div>
+        <div class="field-stack" style="margin-bottom: 10px;">
+          <label for="ov-description">規則說明（選填）</label>
+          <input id="ov-description" type="text" maxlength="200" placeholder="例如 旺角繁忙時間加重空位權重" />
+        </div>
+        <div id="ov-deltas-list"></div>
+        <div class="toolbar">
+          <button id="ov-add-delta-btn" class="btn btn-sm" type="button">+ 新增 Delta 欄位</button>
+          <button id="ov-add-rule-btn" class="btn btn-primary btn-sm" type="button" disabled>加入規則草稿</button>
+        </div>
+        <div id="ov-error" class="weight-error" style="margin-top: 6px;"></div>
+      </div>
+
+      <div class="submit-box">
+        <div class="radio-group">
+          <label class="radio-card">
+            <input type="radio" name="apply-target" value="canary" checked />
+            套用至 Canary 試點（預設 10%，上限 50%）
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="apply-target" value="active" />
+            更新 Active 正式版
+          </label>
+        </div>
+
+        <div id="canary-target-fields" class="submit-row">
+          <div class="field-stack">
+            <label for="canary-version-input">Canary 版本名稱</label>
+            <input id="canary-version-input" type="text" maxlength="64" placeholder="v2-canary" class="mono" />
+          </div>
+          <div class="field-stack">
+            <label for="canary-pct-input">Canary 流量比例（1% – 50%）</label>
+            <input id="canary-pct-input" type="number" min="1" max="50" step="1" value="10" class="mono" style="width: 120px;" />
+          </div>
+        </div>
+
+        <div class="submit-row">
+          <div class="field-stack grow">
+            <label for="change-reason-input">變更原因（必填 change_reason）</label>
+            <input id="change-reason-input" type="text" maxlength="300" placeholder="例如：提高傍晚繁忙時間空位權重，先開 10% Canary 測試" />
+          </div>
+          <button id="submit-config-btn" class="btn btn-primary" type="button" disabled>提交參數更新</button>
+        </div>
+        <div id="submit-validation-error" class="weight-error"></div>
+      </div>
+    </section>
+
+    <!-- 區塊 3：三層評分卡與 Canary 試運行演練區 -->
+    <section class="panel" id="panel-scorecard">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title"><span class="panel-num">3</span>三層評分卡與 Canary 試運行演練區</h2>
+          <p class="panel-desc">並排比較 Active vs Canary 三層指標，並支援即時切換 Live BigQuery 或 Dry-Run（好／壞參數模擬），一鍵驗證自動回滾護欄。</p>
+        </div>
+        <div class="toolbar">
+          <div class="seg-group" role="tablist" aria-label="評分卡資料模式">
+            <button type="button" class="seg-btn active" data-mode="live">Live BigQuery</button>
+            <button type="button" class="seg-btn" data-mode="good">Dry-Run：好參數模擬</button>
+            <button type="button" class="seg-btn" data-mode="bad">Dry-Run：壞參數模擬</button>
+          </div>
+          <div class="toolbar">
+            <label for="lookback-days-input" class="meta-note">回溯天數</label>
+            <input id="lookback-days-input" type="number" min="1" max="90" value="14" class="mono" style="width: 72px;" />
+          </div>
+          <button id="load-scorecard-btn" class="btn" type="button" disabled>載入評分卡</button>
+          <button id="evaluate-guard-btn" class="btn btn-danger" type="button" disabled>執行護欄評估（含自動回滾）</button>
+        </div>
+      </div>
+
+      <div id="guard-result-banner" class="banner hidden"></div>
+      <div id="scorecard-status-row" class="badges" style="margin-bottom: 10px;">
+        <span class="badge">尚未載入評分卡</span>
+      </div>
+      <div id="scorecard-violations"></div>
+      <div id="scorecard-grid" class="scorecard-grid">
+        <div class="empty-state">連線後可檢視 Active 與 Canary 三層指標對比。</div>
+      </div>
+      <div id="scorecard-notes" class="meta-note" style="margin-top: 10px;"></div>
+    </section>
+
+    <!-- 區塊 4：Vertex AI 調參建議報告面板（Human-in-the-Loop） -->
+    <section class="panel" id="panel-advisor">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title"><span class="panel-num">4</span>Vertex AI 調參建議報告面板（Human-in-the-Loop）</h2>
+          <p class="panel-desc">跟隨區塊 3 目前選擇嘅 Live／Dry-Run 模式呼叫 AI 建議（只產出報告、絕不自動套用，須由操作員覆核後手動提交）。</p>
+        </div>
+        <div class="toolbar">
+          <button id="propose-advisor-btn" class="btn btn-primary" type="button" disabled>生成 AI 調參建議</button>
+          <button id="load-proposal-draft-btn" class="btn btn-warn" type="button" disabled>載入建議至 Canary 10% 草稿</button>
+        </div>
+      </div>
+
+      <div id="advisor-container">
+        <div class="empty-state">按下「生成 AI 調參建議」取得經邊界驗證嘅繁體中文建議報告。</div>
+      </div>
+    </section>
+
+    <!-- 區塊 5：版本歷史與一鍵回滾面板 -->
+    <section class="panel" id="panel-history">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title"><span class="panel-num">5</span>版本歷史與一鍵回滾面板</h2>
+          <p class="panel-desc">檢視過往 Active 版本快照，每筆紀錄支援直接還原並自動將 Canary 流量歸零。</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>版本號</th>
+              <th>更新時間（HKT）</th>
+              <th>操作人</th>
+              <th>變更原因</th>
+              <th>關鍵權重摘要</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody">
+            <tr><td colspan="6" class="empty-state">尚未載入版本歷史。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast-area" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // API Key lives strictly inside this closure memory variable (never persisted).
+      let apiKey = "";
+      let configState = null;
+      let draftWeights = {};
+      let draftOverlays = [];
+      let currentMode = "live"; // "live" | "good" | "bad"
+      let lastProposal = null;
+      let pendingOverlayDeltas = [{ param: "w_vac", delta: "5" }];
+
+      const WEIGHT_LAYERS = [
+        {
+          title: "第 1 層：距離與空位基礎評分",
+          fields: [
+            { key: "w_dist", label: "距離權重" },
+            { key: "d_max_meters", label: "最大有效距離（米）" },
+            { key: "w_vac", label: "空位權重" },
+            { key: "vacancy_score_denominator", label: "空位滿分分母（個）" }
+          ]
+        },
+        {
+          title: "第 2 層：優惠、痛點與眾包修正",
+          fields: [
+            { key: "perk_bonus_points", label: "優惠加分" },
+            { key: "perks_verified_threshold", label: "優惠可信門檻" },
+            { key: "pain_general_penalty_points", label: "一般痛點扣分" },
+            { key: "chronic_blocked_penalty_points", label: "長期爆滿／阻塞扣分" },
+            { key: "crowd_report_single_penalty", label: "單次眾包異常扣分" }
+          ]
+        },
+        {
+          title: "第 3 層：稀缺加成、擾動與過時門檻",
+          fields: [
+            { key: "scarcity_bonus_points", label: "稀缺位加分" },
+            { key: "random_jitter_max_points", label: "隨機擾動上限" },
+            { key: "stale_tier1_minutes", label: "資料過時 Tier 1（分鐘）" },
+            { key: "stale_tier2_minutes", label: "資料過時 Tier 2（分鐘）" }
+          ]
+        },
+        {
+          title: "第 4 層：手機端同步繞路與未知空位門檻",
+          fields: [
+            { key: "detour_threshold_seconds", label: "繞路觸發門檻（秒）" },
+            { key: "detour_penalty_per_minute", label: "每分鐘繞路扣分" },
+            { key: "vacancy_unknown_threshold_seconds", label: "未知空位逾時門檻（秒）" }
+          ]
+        }
+      ];
+
+      const ALL_WEIGHT_KEYS = WEIGHT_LAYERS.flatMap((g) => g.fields.map((f) => f.key));
+      const RULE_ID_RE = /^[A-Za-z0-9_.:-]+$/;
+      const TIME_WINDOW_RE = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/;
+
+      const el = (id) => document.getElementById(id);
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function showToast(message, level) {
+        const area = el("toast-area");
+        const node = document.createElement("div");
+        node.className = "toast toast-" + (level || "success");
+        node.textContent = message;
+        area.appendChild(node);
+        window.setTimeout(() => {
+          if (node.parentNode) node.parentNode.removeChild(node);
+        }, 4800);
+      }
+
+      function setBanner(id, message, level) {
+        const node = el(id);
+        if (!message) {
+          node.className = "banner hidden";
+          node.textContent = "";
+          return;
+        }
+        node.className = "banner banner-" + (level || "info");
+        node.textContent = message;
+      }
+
+      function formatPct(value) {
+        if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+        return (value * 100).toFixed(1) + "%";
+      }
+
+      function formatDeltaPct(delta, goodWhenPositive) {
+        if (typeof delta !== "number" || !Number.isFinite(delta)) return "";
+        const pct = (delta * 100).toFixed(1);
+        const sign = delta > 0 ? "+" : "";
+        let cls = "diff-neutral";
+        if (Math.abs(delta) >= 0.0005) {
+          const isGood = goodWhenPositive ? delta > 0 : delta < 0;
+          cls = isGood ? "diff-pos" : "diff-neg";
+        }
+        return '<span class="diff-pill ' + cls + '">' + escapeHtml(sign + pct + "%") + "</span>";
+      }
+
+      function formatHkt(isoString) {
+        if (!isoString) return "—";
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return String(isoString);
+        try {
+          return d.toLocaleString("zh-HK", {
+            timeZone: "Asia/Hong_Kong",
+            hour12: false,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          });
+        } catch (_err) {
+          return d.toISOString();
+        }
+      }
+
+      function getOperator() {
+        const val = el("operator-input").value.trim();
+        return val || "admin-dashboard";
+      }
+
+      function getLookbackDays() {
+        const raw = Number(el("lookback-days-input").value);
+        if (!Number.isInteger(raw) || raw < 1) return 14;
+        return Math.min(90, raw);
+      }
+
+      function getNextCanaryVersion() {
+        if (!configState) return "v2-canary";
+        let maxNum = 0;
+        const versions = [configState.active_version || "v1"];
+        (configState.history || []).forEach((h) => {
+          if (h && h.version) versions.push(h.version);
+        });
+        versions.forEach((v) => {
+          const m = /^v(\d+)$/.exec(String(v).trim());
+          if (m) maxNum = Math.max(maxNum, Number(m[1]));
+        });
+        return "v" + (maxNum + 1) + "-canary";
+      }
+
+      async function apiFetch(path, options) {
+        if (!apiKey) {
+          throw new Error("請先輸入 X-Internal-API-Key");
+        }
+        const opts = Object.assign({ method: "GET" }, options || {});
+        const headers = Object.assign(
+          { "X-Internal-API-Key": apiKey },
+          opts.body ? { "Content-Type": "application/json" } : {},
+          opts.headers || {}
+        );
+        const resp = await fetch(path, {
+          method: opts.method,
+          headers: headers,
+          body: opts.body
+        });
+        let data = null;
+        const text = await resp.text();
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch (_err) {
+            data = { detail: text };
+          }
+        }
+        if (!resp.ok) {
+          const detail = data && (data.detail || data.message || data.status)
+            ? JSON.stringify(data.detail || data.message || data.status)
+            : ("HTTP " + resp.status);
+          throw new Error("API 錯誤 (" + resp.status + "): " + detail);
+        }
+        return data;
+      }
+
+      function setConnectedUi(connected) {
+        const ids = [
+          "quick-rollback-btn",
+          "reset-to-active-btn",
+          "ov-add-rule-btn",
+          "submit-config-btn",
+          "load-scorecard-btn",
+          "evaluate-guard-btn",
+          "propose-advisor-btn"
+        ];
+        ids.forEach((id) => {
+          el(id).disabled = !connected;
+        });
+        el("load-canary-weights-btn").disabled = !(connected && configState && configState.canary_weights);
+        el("load-proposal-draft-btn").disabled = !(connected && lastProposal);
+        const badge = el("conn-badge");
+        if (connected) {
+          badge.className = "badge badge-success";
+          badge.textContent = "已連線";
+        } else {
+          badge.className = "badge badge-warn";
+          badge.textContent = "未連線";
+        }
+      }
+
+      function deepCopy(obj) {
+        return JSON.parse(JSON.stringify(obj));
+      }
+
+      function applyConfigState(cfg, preserveDraft) {
+        configState = cfg;
+        el("status-active-ver").textContent = cfg.active_version || "—";
+        el("status-canary-ver").textContent = cfg.canary_version || "無";
+        const pct = Number(cfg.canary_rollout_pct || 0);
+        el("status-canary-pct").textContent = pct + "%";
+        const pctBadge = el("status-canary-pct-badge");
+        pctBadge.className = pct > 0 ? "badge badge-info" : "badge";
+
+        const updatedMeta =
+          "最後更新：" +
+          formatHkt(cfg.updated_at) +
+          "｜操作人：" +
+          (cfg.updated_by || "—") +
+          "｜原因：" +
+          (cfg.change_reason || "—");
+        el("status-updated-meta").textContent = updatedMeta;
+
+        const qBtn = el("quick-rollback-btn");
+        if (pct > 0) {
+          qBtn.textContent = "一鍵關閉 Canary（" + pct + "% → 0%）";
+        } else {
+          qBtn.textContent = "一鍵關閉 Canary／回滾";
+        }
+
+        if (!preserveDraft) {
+          draftWeights = deepCopy(cfg.active_weights || {});
+          draftOverlays = deepCopy(cfg.overlays || []);
+          el("canary-version-input").value = cfg.canary_version && pct > 0
+            ? cfg.canary_version
+            : getNextCanaryVersion();
+          setBanner("draft-banner", "", "");
+        }
+
+        renderWeights();
+        renderOverlays();
+        renderOverlayDeltaInputs();
+        renderHistory();
+        setConnectedUi(true);
+      }
+
+      function validateWeightBounds(weights) {
+        const bounds = (configState && configState.bounds) || {};
+        const errors = {};
+        ALL_WEIGHT_KEYS.forEach((key) => {
+          const val = Number(weights[key]);
+          if (!Number.isFinite(val)) {
+            errors[key] = "請輸入有效數值";
+            return;
+          }
+          const b = bounds[key];
+          if (b && (val < b.min || val > b.max)) {
+            errors[key] = "超出允許範圍 [" + b.min + ", " + b.max + "]";
+          }
+        });
+        const t1 = Number(weights.stale_tier1_minutes);
+        const t2 = Number(weights.stale_tier2_minutes);
+        if (Number.isFinite(t1) && Number.isFinite(t2) && t2 < t1) {
+          errors.stale_tier2_minutes = "必須大於或等於 stale_tier1_minutes (" + t1 + ")";
+        }
+        return errors;
+      }
+
+      function renderWeights() {
+        const container = el("weights-container");
+        if (!configState) {
+          container.innerHTML = '<div class="empty-state">請先喺頂部輸入 X-Internal-API-Key 並撳「連線載入」讀取現行參數設定。</div>';
+          return;
+        }
+        const bounds = configState.bounds || {};
+        const active = configState.active_weights || {};
+        const errors = validateWeightBounds(draftWeights);
+
+        let html = "";
+        WEIGHT_LAYERS.forEach((group) => {
+          html += '<div class="layer-group">';
+          html += '<div class="layer-title"><span>' + escapeHtml(group.title) + "</span></div>";
+          html += '<div class="weights-grid">';
+          group.fields.forEach((field) => {
+            const key = field.key;
+            const b = bounds[key] || { min: 0, max: 100 };
+            const activeVal = Number(active[key]);
+            const curVal = draftWeights[key] !== undefined ? Number(draftWeights[key]) : activeVal;
+            const diff = Number((curVal - activeVal).toFixed(4));
+            const errMsg = errors[key] || "";
+            const step = (b.max - b.min) <= 2 ? "0.05" : "0.5";
+
+            let diffBadge = "";
+            if (Number.isFinite(diff) && Math.abs(diff) > 0) {
+              const cls = diff > 0 ? "diff-pos" : "diff-neg";
+              diffBadge = '<span class="diff-pill ' + cls + '">' + (diff > 0 ? "+" : "") + diff + "</span>";
+            }
+
+            html += '<div class="weight-item' + (errMsg ? " out-of-bounds" : "") + '" data-weight-card="' + escapeHtml(key) + '">';
+            html += '  <div class="weight-top">';
+            html += '    <div><div class="weight-label">' + escapeHtml(field.label) + '</div><div class="weight-key">' + escapeHtml(key) + "</div></div>";
+            html += '    <div data-diff-for="' + escapeHtml(key) + '">' + diffBadge + "</div>";
+            html += "  </div>";
+            html += '  <div class="weight-input-row">';
+            html += '    <input type="number" step="' + step + '" data-weight-key="' + escapeHtml(key) + '" value="' + escapeHtml(String(draftWeights[key] ?? activeVal)) + '" class="' + (errMsg ? "invalid" : "") + '" />';
+            html += "  </div>";
+            html += '  <div class="weight-meta"><span>Active: ' + escapeHtml(activeVal) + "</span><span>[" + escapeHtml(b.min) + " .. " + escapeHtml(b.max) + "]</span></div>";
+            html += '  <div class="weight-error" data-err-for="' + escapeHtml(key) + '">' + escapeHtml(errMsg) + "</div>";
+            html += "</div>";
+          });
+          html += "</div></div>";
+        });
+        container.innerHTML = html;
+
+        container.querySelectorAll("input[data-weight-key]").forEach((input) => {
+          input.addEventListener("input", () => {
+            const k = input.getAttribute("data-weight-key");
+            draftWeights[k] = input.value === "" ? NaN : Number(input.value);
+            refreshWeightValidationUi();
+          });
+        });
+
+        refreshWeightValidationUi();
+      }
+
+      function refreshWeightValidationUi() {
+        if (!configState) return;
+        const errors = validateWeightBounds(draftWeights);
+        const active = configState.active_weights || {};
+        ALL_WEIGHT_KEYS.forEach((key) => {
+          const card = document.querySelector('[data-weight-card="' + key + '"]');
+          const input = document.querySelector('input[data-weight-key="' + key + '"]');
+          const errEl = document.querySelector('[data-err-for="' + key + '"]');
+          const diffEl = document.querySelector('[data-diff-for="' + key + '"]');
+          const errMsg = errors[key] || "";
+          if (card) card.classList.toggle("out-of-bounds", Boolean(errMsg));
+          if (input) input.classList.toggle("invalid", Boolean(errMsg));
+          if (errEl) errEl.textContent = errMsg;
+          if (diffEl) {
+            const diff = Number((Number(draftWeights[key]) - Number(active[key])).toFixed(4));
+            if (Number.isFinite(diff) && Math.abs(diff) > 0) {
+              const cls = diff > 0 ? "diff-pos" : "diff-neg";
+              diffEl.innerHTML = '<span class="diff-pill ' + cls + '">' + (diff > 0 ? "+" : "") + diff + "</span>";
+            } else {
+              diffEl.innerHTML = "";
+            }
+          }
+        });
+        const errorCount = Object.keys(errors).length;
+        el("submit-validation-error").textContent = errorCount > 0
+          ? ("目前有 " + errorCount + " 個參數超出允許範圍或違反順序限制，請修正後再提交。")
+          : "";
+      }
+
+      function renderOverlays() {
+        const tbody = el("overlays-tbody");
+        if (!configState) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty-state">尚未載入或目前沒有疊加規則。</td></tr>';
+          return;
+        }
+        if (!draftOverlays.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="empty-state">目前沒有局部疊加規則，可在下方新增。</td></tr>';
+          return;
+        }
+        tbody.innerHTML = draftOverlays.map((rule, idx) => {
+          const matchers = [];
+          ["district", "grid_id", "time_window", "weather_tag", "perk_mode"].forEach((k) => {
+            if (rule[k]) matchers.push(k + "=" + rule[k]);
+          });
+          const deltas = Object.entries(rule.deltas || {})
+            .map(([k, v]) => k + ": " + (Number(v) > 0 ? "+" : "") + v)
+            .join(", ");
+          const statusCls = rule.enabled !== false ? "badge-success" : "badge-warn";
+          const statusText = rule.enabled !== false ? "啟用" : "停用";
+          return (
+            "<tr>" +
+            '  <td><div class="mono" style="font-weight:700">' + escapeHtml(rule.rule_id) + '</div>' +
+            '      <span class="badge ' + statusCls + '" style="margin-top:4px">' + statusText + "</span></td>" +
+            '  <td class="mono">' + escapeHtml(matchers.join(" · ")) + "</td>" +
+            '  <td class="mono">' + escapeHtml(deltas) + "</td>" +
+            "  <td>" + escapeHtml(rule.description || "—") + "</td>" +
+            '  <td><div class="toolbar">' +
+            '    <button type="button" class="btn btn-sm" data-toggle-ov="' + idx + '">' + (rule.enabled !== false ? "停用" : "啟用") + "</button>" +
+            '    <button type="button" class="btn btn-danger btn-sm" data-del-ov="' + idx + '">刪除</button>' +
+            "  </div></td>" +
+            "</tr>"
+          );
+        }).join("");
+
+        tbody.querySelectorAll("button[data-toggle-ov]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const idx = Number(btn.getAttribute("data-toggle-ov"));
+            draftOverlays[idx].enabled = draftOverlays[idx].enabled === false;
+            renderOverlays();
+          });
+        });
+        tbody.querySelectorAll("button[data-del-ov]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const idx = Number(btn.getAttribute("data-del-ov"));
+            draftOverlays.splice(idx, 1);
+            renderOverlays();
+          });
+        });
+      }
+
+      function renderOverlayDeltaInputs() {
+        const container = el("ov-deltas-list");
+        const oBounds = (configState && configState.overlay_bounds) || {};
+        container.innerHTML = pendingOverlayDeltas.map((row, idx) => {
+          const b = oBounds[row.param];
+          const rangeText = b ? ("Delta 範圍 [" + b.min + ", " + b.max + "]") : "";
+          const options = ALL_WEIGHT_KEYS.map((k) => (
+            '<option value="' + escapeHtml(k) + '"' + (k === row.param ? " selected" : "") + ">" + escapeHtml(k) + "</option>"
+          )).join("");
+          return (
+            '<div class="delta-row">' +
+            '  <select data-ov-delta-param="' + idx + '">' + options + "</select>" +
+            '  <input type="number" step="0.5" data-ov-delta-val="' + idx + '" value="' + escapeHtml(row.delta) + '" placeholder="Delta" />' +
+            '  <span class="meta-note mono">' + escapeHtml(rangeText) + "</span>" +
+            (pendingOverlayDeltas.length > 1
+              ? '<button type="button" class="btn btn-sm" data-ov-delta-del="' + idx + '">移除</button>'
+              : "") +
+            "</div>"
+          );
+        }).join("");
+
+        container.querySelectorAll("select[data-ov-delta-param]").forEach((sel) => {
+          sel.addEventListener("change", () => {
+            const idx = Number(sel.getAttribute("data-ov-delta-param"));
+            pendingOverlayDeltas[idx].param = sel.value;
+            renderOverlayDeltaInputs();
+          });
+        });
+        container.querySelectorAll("input[data-ov-delta-val]").forEach((inp) => {
+          inp.addEventListener("input", () => {
+            const idx = Number(inp.getAttribute("data-ov-delta-val"));
+            pendingOverlayDeltas[idx].delta = inp.value;
+          });
+        });
+        container.querySelectorAll("button[data-ov-delta-del]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const idx = Number(btn.getAttribute("data-ov-delta-del"));
+            pendingOverlayDeltas.splice(idx, 1);
+            renderOverlayDeltaInputs();
+          });
+        });
+      }
+
+      function sanitizeOverlayForPayload(rule) {
+        const clean = {
+          rule_id: String(rule.rule_id || "").trim(),
+          description: String(rule.description || "").trim(),
+          enabled: rule.enabled !== false,
+          deltas: {}
+        };
+        ["district", "grid_id", "time_window", "weather_tag", "perk_mode"].forEach((k) => {
+          const val = rule[k];
+          if (typeof val === "string" && val.trim()) {
+            clean[k] = val.trim();
+          }
+        });
+        Object.entries(rule.deltas || {}).forEach(([k, v]) => {
+          clean.deltas[k] = Number(v);
+        });
+        return clean;
+      }
+
+      function isValidTimeWindow(val) {
+        const m = TIME_WINDOW_RE.exec(val);
+        if (!m) return false;
+        const sh = Number(m[1]), sm = Number(m[2]), eh = Number(m[3]), em = Number(m[4]);
+        return sh >= 0 && sh <= 23 && sm >= 0 && sm <= 59 && eh >= 0 && eh <= 23 && em >= 0 && em <= 59;
+      }
+
+      function handleAddOverlayRule() {
+        const errEl = el("ov-error");
+        errEl.textContent = "";
+        const ruleId = el("ov-rule-id").value.trim();
+        if (!ruleId || !RULE_ID_RE.test(ruleId)) {
+          errEl.textContent = "Rule ID 必須為非空英數或 _ . : - 字元。";
+          return;
+        }
+        if (draftOverlays.some((r) => r.rule_id === ruleId)) {
+          errEl.textContent = "Rule ID「" + ruleId + "」已存在，請改用其他名稱。";
+          return;
+        }
+        const rule = {
+          rule_id: ruleId,
+          description: el("ov-description").value.trim(),
+          enabled: true,
+          deltas: {}
+        };
+        let hasMatcher = false;
+        [
+          ["ov-district", "district"],
+          ["ov-grid-id", "grid_id"],
+          ["ov-time-window", "time_window"],
+          ["ov-weather-tag", "weather_tag"],
+          ["ov-perk-mode", "perk_mode"]
+        ].forEach(([inputId, key]) => {
+          const val = el(inputId).value.trim();
+          if (val) {
+            rule[key] = val;
+            hasMatcher = true;
+          }
+        });
+        if (!hasMatcher) {
+          errEl.textContent = "請至少填寫一個匹配條件（district / grid_id / time_window / weather_tag / perk_mode）。";
+          return;
+        }
+        if (rule.time_window && !isValidTimeWindow(rule.time_window)) {
+          errEl.textContent = "time_window 格式必須為有效的 HKT HH:MM-HH:MM。";
+          return;
+        }
+        const oBounds = (configState && configState.overlay_bounds) || {};
+        for (const item of pendingOverlayDeltas) {
+          const num = Number(item.delta);
+          if (!item.param || !Number.isFinite(num)) {
+            errEl.textContent = "Delta 數值無效。";
+            return;
+          }
+          const b = oBounds[item.param];
+          if (b && (num < b.min || num > b.max)) {
+            errEl.textContent = "Delta " + item.param + "=" + num + " 超出允許範圍 [" + b.min + ", " + b.max + "]。";
+            return;
+          }
+          rule.deltas[item.param] = num;
+        }
+        if (!Object.keys(rule.deltas).length) {
+          errEl.textContent = "請至少加入一個 Delta 欄位。";
+          return;
+        }
+
+        draftOverlays.push(rule);
+        ["ov-rule-id", "ov-district", "ov-grid-id", "ov-time-window", "ov-weather-tag", "ov-perk-mode", "ov-description"].forEach((id) => {
+          el(id).value = "";
+        });
+        pendingOverlayDeltas = [{ param: "w_vac", delta: "5" }];
+        renderOverlays();
+        renderOverlayDeltaInputs();
+        showToast("已將規則「" + ruleId + "」加入草稿，請記得點擊「提交參數更新」生效。", "warn");
+      }
+
+      function getSelectedTarget() {
+        const checked = document.querySelector('input[name="apply-target"]:checked');
+        return checked ? checked.value : "canary";
+      }
+
+      function updateTargetFieldsVisibility() {
+        el("canary-target-fields").classList.toggle("hidden", getSelectedTarget() !== "canary");
+      }
+
+      async function handleSubmitConfig() {
+        if (!configState) return;
+        const errEl = el("submit-validation-error");
+        errEl.textContent = "";
+
+        const weightErrors = validateWeightBounds(draftWeights);
+        if (Object.keys(weightErrors).length > 0) {
+          errEl.textContent = "有參數超出允許範圍或違反順序限制，無法提交。";
+          return;
+        }
+        const reason = el("change-reason-input").value.trim();
+        if (!reason) {
+          errEl.textContent = "必須填寫變更原因（change_reason）先可以提交。";
+          return;
+        }
+
+        const cleanWeights = {};
+        ALL_WEIGHT_KEYS.forEach((k) => {
+          cleanWeights[k] = Number(draftWeights[k]);
+        });
+        const cleanOverlays = draftOverlays.map(sanitizeOverlayForPayload);
+        const target = getSelectedTarget();
+        const payload = {
+          overlays: cleanOverlays,
+          updated_by: getOperator(),
+          change_reason: reason
+        };
+
+        if (target === "canary") {
+          const canaryPct = Number(el("canary-pct-input").value);
+          if (!Number.isInteger(canaryPct) || canaryPct < 1 || canaryPct > 50) {
+            errEl.textContent = "Canary 流量比例必須為 1 至 50 之間的整數。";
+            return;
+          }
+          const canaryVer = el("canary-version-input").value.trim() || getNextCanaryVersion();
+          payload.canary_version = canaryVer;
+          payload.canary_weights = cleanWeights;
+          payload.canary_rollout_pct = canaryPct;
+        } else {
+          payload.active_weights = cleanWeights;
+        }
+
+        try {
+          el("submit-config-btn").disabled = true;
+          const updated = await apiFetch("/v1/admin/scoring/config", {
+            method: "PUT",
+            body: JSON.stringify(payload)
+          });
+          // Re-fetch to keep bounds and overlay_bounds fresh.
+          const refreshed = await apiFetch("/v1/admin/scoring/config");
+          applyConfigState(refreshed, false);
+          el("change-reason-input").value = "";
+          showToast(
+            target === "canary"
+              ? ("已套用至 Canary 試點：" + updated.canary_version + "（流量 " + updated.canary_rollout_pct + "%）")
+              : ("已更新 Active 正式版至 " + updated.active_version),
+            "success"
+          );
+        } catch (err) {
+          errEl.textContent = err.message;
+          showToast(err.message, "danger");
+        } finally {
+          el("submit-config-btn").disabled = !configState;
+        }
+      }
+
+      async function handleQuickRollback() {
+        if (!configState) return;
+        const pct = Number(configState.canary_rollout_pct || 0);
+        const hasHistory = Array.isArray(configState.history) && configState.history.length > 0;
+        let payload;
+        if (pct > 0) {
+          payload = {
+            disable_canary_only: true,
+            updated_by: getOperator(),
+            change_reason: "dashboard_quick_disable_canary"
+          };
+        } else if (hasHistory) {
+          const prev = configState.history[configState.history.length - 1];
+          const confirmed = window.confirm("目前 Canary 已關閉（0%）。是否立即回滾 Active 至上一個版本「" + prev.version + "」？");
+          if (!confirmed) return;
+          payload = {
+            disable_canary_only: false,
+            updated_by: getOperator(),
+            change_reason: "dashboard_quick_rollback"
+          };
+        } else {
+          showToast("目前 Canary 已為 0%，而且沒有可回滾的歷史版本。", "warn");
+          return;
+        }
+        try {
+          const restored = await apiFetch("/v1/admin/scoring/rollback", {
+            method: "POST",
+            body: JSON.stringify(payload)
+          });
+          const refreshed = await apiFetch("/v1/admin/scoring/config");
+          applyConfigState(refreshed, false);
+          showToast(
+            pct > 0
+              ? ("已緊急關閉 Canary（流量 0%），Active 維持 " + restored.active_version + "。")
+              : ("已回滾 Active 至版本 " + restored.active_version + "。"),
+            "success"
+          );
+        } catch (err) {
+          showToast(err.message, "danger");
+        }
+      }
+
+      function renderArmCard(title, metrics, isCanary, deltas) {
+        if (!metrics) {
+          return (
+            '<div class="metric-card">' +
+            '  <div class="metric-card-header"><span class="metric-card-title">' + escapeHtml(title) + '</span><span class="badge badge-warn">無數據</span></div>' +
+            '  <div class="empty-state">目前沒有此組別的評分卡樣本數據。</div>' +
+            "</div>"
+          );
+        }
+        const deltaHtml = (key, goodPos) => (isCanary && deltas ? formatDeltaPct(deltas[key], goodPos) : "");
+        const tags = (metrics.top_issue_tags || []).map((t) => (
+          '<span class="tag-chip">' + escapeHtml(t.tag) + " ×" + escapeHtml(t.count) + " (" + formatPct(t.rate) + ")</span>"
+        )).join("");
+
+        return (
+          '<div class="metric-card">' +
+          '  <div class="metric-card-header">' +
+          '    <span class="metric-card-title">' + escapeHtml(title) + "（" + escapeHtml(metrics.config_version) + "）</span>" +
+          '    <span class="badge">樣本 n=' + escapeHtml(metrics.sample_size) + "</span>" +
+          "  </div>" +
+          '  <div class="metric-layer-label">第 1 層：明確評分（Explicit Reports）</div>' +
+          '  <div class="metric-row"><span>BAD 負評率</span><span class="metric-val-group">' + formatPct(metrics.bad_rate) + deltaHtml("bad_rate_delta", false) + "</span></div>" +
+          '  <div class="metric-row"><span>GOOD 好評率</span><span class="metric-val-group">' + formatPct(metrics.good_rate) + deltaHtml("good_rate_delta", true) + "</span></div>" +
+          '  <div class="metric-row"><span>OK 普通率</span><span class="metric-val-group">' + formatPct(metrics.ok_rate) + deltaHtml("ok_rate_delta", true) + "</span></div>" +
+          '  <div class="metric-row"><span>優惠無效率</span><span class="metric-val-group">' + formatPct(metrics.perk_invalid_rate) + deltaHtml("perk_invalid_rate_delta", false) + "</span></div>" +
+          '  <div class="metric-row"><span>眾包滿位／阻塞率</span><span class="metric-val-group">' + formatPct(metrics.crowd_full_rate) + deltaHtml("crowd_full_rate_delta", false) + "</span></div>" +
+          (tags ? '<div class="tag-list">' + tags + "</div>" : "") +
+          '  <div class="metric-layer-label">第 2 層：隱性行為（Implicit Behavior）</div>' +
+          '  <div class="metric-row"><span>Rank-1 採納率</span><span class="metric-val-group">' + formatPct(metrics.rank1_acceptance_rate) + deltaHtml("rank1_acceptance_rate_delta", true) + "</span></div>" +
+          '  <div class="metric-row"><span>中途重搵率</span><span class="metric-val-group">' + formatPct(metrics.mid_trip_reroute_rate) + deltaHtml("mid_trip_reroute_rate_delta", false) + "</span></div>" +
+          '  <div class="metric-layer-label">第 3 層：客觀事後真相（Post-Hoc 10–15m）</div>' +
+          '  <div class="metric-row"><span>到達後 10–15 分鐘仍有空位比率</span><span class="metric-val-group">' + formatPct(metrics.post_hoc_vacancy_hit_rate) + deltaHtml("post_hoc_vacancy_hit_rate_delta", true) + "</span></div>" +
+          "</div>"
+        );
+      }
+
+      function renderScorecard(evaluation) {
+        const verdict = evaluation.verdict;
+        let vClass = "badge-warn";
+        if (verdict === "PASS") vClass = "badge-success";
+        if (verdict === "FAIL_AUTO_ROLLBACK") vClass = "badge-danger";
+
+        const sourceLabel = evaluation.data_source === "dry_run"
+          ? ("Dry-Run 模擬（" + evaluation.dry_run_scenario + "）")
+          : (evaluation.data_source === "bigquery" ? "Live BigQuery" : "BigQuery 暫不可用");
+
+        el("scorecard-status-row").innerHTML =
+          '<span class="badge ' + vClass + '">護欄判定：<code>' + escapeHtml(verdict) + "</code></span>" +
+          '<span class="badge">資料來源：' + escapeHtml(sourceLabel) + "</span>" +
+          '<span class="badge">建議動作：<code>' + escapeHtml(evaluation.recommended_action || "—") + "</code></span>" +
+          '<span class="badge">評估時間：' + escapeHtml(formatHkt(evaluation.evaluated_at)) + "</span>";
+
+        const violations = evaluation.triggered_guardrails || [];
+        if (violations.length > 0) {
+          el("scorecard-violations").innerHTML =
+            '<div class="banner banner-danger"><strong>觸發護欄清單（' + violations.length + " 項）</strong>" +
+            '<ul class="violation-list">' +
+            violations.map((v) => (
+              "<li><code>" + escapeHtml(v.code) + "</code>｜" + escapeHtml(v.message) + "</li>"
+            )).join("") +
+            "</ul></div>";
+        } else {
+          el("scorecard-violations").innerHTML = "";
+        }
+
+        el("scorecard-grid").innerHTML =
+          renderArmCard("Active 正式組", evaluation.active_metrics, false, null) +
+          renderArmCard("Canary 實驗組", evaluation.canary_metrics, true, evaluation.deltas);
+
+        el("scorecard-notes").textContent = (evaluation.notes || []).join(" ");
+      }
+
+      async function loadScorecard() {
+        const days = getLookbackDays();
+        let url = "/v1/admin/scoring/scorecard?lookback_days=" + encodeURIComponent(String(days));
+        if (currentMode === "good" || currentMode === "bad") {
+          url += "&dry_run=" + encodeURIComponent(currentMode);
+        }
+        try {
+          setBanner("guard-result-banner", "", "");
+          const data = await apiFetch(url);
+          renderScorecard(data);
+        } catch (err) {
+          showToast(err.message, "danger");
+        }
+      }
+
+      async function handleEvaluateAndGuard() {
+        const payload = {
+          lookback_days: getLookbackDays(),
+          dry_run: currentMode === "live" ? null : currentMode,
+          auto_rollback: true,
+          updated_by: getOperator()
+        };
+        try {
+          el("evaluate-guard-btn").disabled = true;
+          const res = await apiFetch("/v1/admin/scoring/canary/evaluate-and-guard", {
+            method: "POST",
+            body: JSON.stringify(payload)
+          });
+          renderScorecard(res.evaluation);
+          const refreshed = await apiFetch("/v1/admin/scoring/config");
+          applyConfigState(refreshed, false);
+
+          if (res.rollback_executed) {
+            setBanner(
+              "guard-result-banner",
+              "自動回滾已執行：護欄偵測到「" + res.evaluation.verdict +
+                "」，Canary 流量已即時歸零（0%），Active 版本 " +
+                res.scoring_config.active_version + " 完好無損！",
+              "danger"
+            );
+            showToast("壞參數觸發自動回滾，Canary 已歸零！", "danger");
+          } else if (res.evaluation.verdict === "PASS") {
+            setBanner(
+              "guard-result-banner",
+              "護欄評估通過（PASS）：未觸發回滾，目前 Canary 流量維持 " +
+                res.scoring_config.canary_rollout_pct + "%。",
+              "success"
+            );
+            showToast("護欄評估 PASS，無需回滾。", "success");
+          } else {
+            setBanner(
+              "guard-result-banner",
+              "護欄評估結果：" + res.evaluation.verdict + "（未執行回滾）。",
+              "warn"
+            );
+          }
+        } catch (err) {
+          showToast(err.message, "danger");
+        } finally {
+          el("evaluate-guard-btn").disabled = !configState;
+        }
+      }
+
+      function renderProposal(report) {
+        const riskCls = report.risk_level === "HIGH"
+          ? "badge-danger"
+          : (report.risk_level === "MEDIUM" ? "badge-warn" : "badge-success");
+        const sourceText = report.source === "vertex_ai"
+          ? "Vertex AI"
+          : ("規則降級（" + (report.fallback_reason || "fallback") + "）");
+
+        const deltaEntries = Object.entries(report.proposed_weight_deltas || {});
+        const deltasHtml = deltaEntries.length
+          ? '<div class="kv-grid">' + deltaEntries.map(([k, v]) => {
+              const cls = Number(v) >= 0 ? "diff-pos" : "diff-neg";
+              return '<div class="kv-box"><span>' + escapeHtml(k) + '</span><span class="diff-pill ' + cls + '">' + (Number(v) >= 0 ? "+" : "") + escapeHtml(v) + "</span></div>";
+            }).join("") + "</div>"
+          : '<div class="meta-note">無建議權重調整（deltas 為空）。</div>';
+
+        const overlays = report.proposed_overlays || [];
+        const overlaysHtml = overlays.length
+          ? '<ul class="violation-list">' + overlays.map((r) => {
+              const m = ["district", "grid_id", "time_window", "weather_tag", "perk_mode"]
+                .filter((k) => r[k]).map((k) => k + "=" + r[k]).join(" · ");
+              const d = Object.entries(r.deltas || {}).map(([k, v]) => k + ":" + (Number(v) >= 0 ? "+" : "") + v).join(", ");
+              return "<li><code>" + escapeHtml(r.rule_id) + "</code>（" + escapeHtml(m) + "）→ <code>" + escapeHtml(d) + "</code> " + escapeHtml(r.description || "") + "</li>";
+            }).join("") + "</ul>"
+          : '<div class="meta-note">無建議新增 Overlay 規則。</div>';
+
+        const adj = report.bounds_adjustments || [];
+        const adjHtml = adj.length
+          ? '<div class="banner banner-warn" style="margin-top:10px"><strong>邊界安全修正紀錄</strong><ul class="violation-list">' +
+            adj.map((item) => "<li>" + escapeHtml(item) + "</li>").join("") +
+            "</ul></div>"
+          : "";
+
+        el("advisor-container").innerHTML =
+          '<div class="badges" style="margin-bottom:10px">' +
+          '  <span class="badge badge-info">Proposal ID：<code>' + escapeHtml(report.proposal_id) + "</code></span>" +
+          '  <span class="badge">來源：' + escapeHtml(sourceText) + "</span>" +
+          '  <span class="badge ' + riskCls + '">風險級別：' + escapeHtml(report.risk_level) + "</span>" +
+          '  <span class="badge">依據判定：<code>' + escapeHtml(report.based_on_verdict) + "</code></span>" +
+          '  <span class="badge badge-success">auto_applied: false（純人工覆核）</span>' +
+          "</div>" +
+          '<div class="advisor-summary">' + escapeHtml(report.summary_zh_hk) + "</div>" +
+          '<div class="meta-note" style="margin-bottom:10px"><strong>預期影響：</strong>' + escapeHtml(report.expected_impact) + "</div>" +
+          '<h3 style="font-size:13.5px;margin:8px 0 4px">建議權重 Delta</h3>' +
+          deltasHtml +
+          '<h3 style="font-size:13.5px;margin:12px 0 4px">建議 Overlay 規則</h3>' +
+          overlaysHtml +
+          adjHtml;
+      }
+
+      async function handleProposeAdvisor() {
+        const payload = {
+          lookback_days: getLookbackDays(),
+          dry_run: currentMode === "live" ? null : currentMode
+        };
+        try {
+          el("propose-advisor-btn").disabled = true;
+          const report = await apiFetch("/v1/admin/scoring/advisor/propose", {
+            method: "POST",
+            body: JSON.stringify(payload)
+          });
+          lastProposal = report;
+          renderProposal(report);
+          el("load-proposal-draft-btn").disabled = false;
+          showToast("已生成 AI 調參建議報告（不會自動套用）。", "success");
+        } catch (err) {
+          showToast(err.message, "danger");
+        } finally {
+          el("propose-advisor-btn").disabled = !configState;
+        }
+      }
+
+      function handleLoadProposalToDraft() {
+        if (!configState || !lastProposal) return;
+        const bounds = configState.bounds || {};
+        const nextWeights = deepCopy(configState.active_weights || {});
+        const proposedDeltas = lastProposal.proposed_weight_deltas || {};
+
+        Object.entries(proposedDeltas).forEach(([key, rawDelta]) => {
+          if (!(key in nextWeights)) return;
+          const b = bounds[key];
+          let nextVal = Number(nextWeights[key]) + Number(rawDelta);
+          if (b) {
+            nextVal = Math.max(b.min, Math.min(b.max, nextVal));
+          }
+          nextWeights[key] = Number(nextVal.toFixed(4));
+        });
+
+        // Enforce stale_tier2_minutes >= stale_tier1_minutes.
+        if (nextWeights.stale_tier2_minutes < nextWeights.stale_tier1_minutes) {
+          const b2 = bounds.stale_tier2_minutes || { min: 10, max: 120 };
+          nextWeights.stale_tier2_minutes = Math.max(b2.min, Math.min(b2.max, nextWeights.stale_tier1_minutes));
+          if (nextWeights.stale_tier1_minutes > nextWeights.stale_tier2_minutes) {
+            nextWeights.stale_tier1_minutes = nextWeights.stale_tier2_minutes;
+          }
+        }
+        draftWeights = nextWeights;
+
+        // Merge proposed overlays by rule_id (deduplicating).
+        const merged = deepCopy(configState.overlays || []);
+        (lastProposal.proposed_overlays || []).forEach((rule) => {
+          const idx = merged.findIndex((existing) => existing.rule_id === rule.rule_id);
+          const clean = sanitizeOverlayForPayload(rule);
+          if (idx >= 0) {
+            merged[idx] = clean;
+          } else {
+            merged.push(clean);
+          }
+        });
+        draftOverlays = merged;
+
+        // Pre-select Canary 10% without ever auto-submitting.
+        const canaryRadio = document.querySelector('input[name="apply-target"][value="canary"]');
+        if (canaryRadio) canaryRadio.checked = true;
+        updateTargetFieldsVisibility();
+        el("canary-version-input").value = getNextCanaryVersion();
+        el("canary-pct-input").value = "10";
+        el("change-reason-input").value = "ai_draft:" + lastProposal.proposal_id + " (待人工覆核)";
+
+        renderWeights();
+        renderOverlays();
+        setBanner(
+          "draft-banner",
+          "已載入 AI 建議（" + lastProposal.proposal_id + "）至 Canary 10% 草稿！尚未提交至伺服器——請仔細覆核所有數值同 Overlay 後，手動點擊「提交參數更新」。",
+          "warn"
+        );
+        el("panel-governance").scrollIntoView({ behavior: "smooth", block: "start" });
+        showToast("已預填 Canary 10% 草稿（未自動提交）。", "warn");
+      }
+
+      function renderHistory() {
+        const tbody = el("history-tbody");
+        if (!configState) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty-state">尚未載入版本歷史。</td></tr>';
+          return;
+        }
+        const history = Array.isArray(configState.history) ? configState.history.slice().reverse() : [];
+        if (!history.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty-state">暫無歷史版本快照（更新參數後會自動保留）。</td></tr>';
+          return;
+        }
+        tbody.innerHTML = history.map((entry) => {
+          const w = entry.weights || {};
+          const summary =
+            "w_dist=" + w.w_dist +
+            " · w_vac=" + w.w_vac +
+            " · perk=" + w.perk_bonus_points +
+            " · stale=" + w.stale_tier1_minutes + "/" + w.stale_tier2_minutes + "m";
+          return (
+            "<tr>" +
+            '  <td class="mono" style="font-weight:700">' + escapeHtml(entry.version) + "</td>" +
+            '  <td class="mono">' + escapeHtml(formatHkt(entry.updated_at)) + "</td>" +
+            "  <td>" + escapeHtml(entry.updated_by || "—") + "</td>" +
+            "  <td>" + escapeHtml(entry.change_reason || "—") + "</td>" +
+            '  <td class="mono" style="font-size:12px">' + escapeHtml(summary) + "</td>" +
+            '  <td><button type="button" class="btn btn-warn btn-sm" data-restore-ver="' + escapeHtml(entry.version) + '">還原此版本</button></td>' +
+            "</tr>"
+          );
+        }).join("");
+
+        tbody.querySelectorAll("button[data-restore-ver]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const targetVersion = btn.getAttribute("data-restore-ver");
+            if (!targetVersion) return;
+            const confirmed = window.confirm("確定還原至歷史版本「" + targetVersion + "」並同時將 Canary 流量歸零嗎？");
+            if (!confirmed) return;
+            try {
+              await apiFetch("/v1/admin/scoring/rollback", {
+                method: "POST",
+                body: JSON.stringify({
+                  target_version: targetVersion,
+                  disable_canary_only: false,
+                  updated_by: getOperator(),
+                  change_reason: "dashboard_restore:" + targetVersion
+                })
+              });
+              const refreshed = await apiFetch("/v1/admin/scoring/config");
+              applyConfigState(refreshed, false);
+              showToast("已還原至版本 " + targetVersion + " 並將 Canary 流量歸零。", "success");
+            } catch (err) {
+              showToast(err.message, "danger");
+            }
+          });
+        });
+      }
+
+      async function handleConnect() {
+        const supplied = el("api-key-input").value.trim();
+        if (!supplied) {
+          setBanner("global-banner", "請先輸入 X-Internal-API-Key。", "warn");
+          return;
+        }
+        apiKey = supplied;
+        setBanner("global-banner", "", "");
+        try {
+          el("connect-btn").disabled = true;
+          const cfg = await apiFetch("/v1/admin/scoring/config");
+          applyConfigState(cfg, false);
+          showToast("已連線並載入設定（Active: " + cfg.active_version + "）。", "success");
+          await loadScorecard();
+        } catch (err) {
+          apiKey = "";
+          setConnectedUi(false);
+          setBanner("global-banner", err.message, "danger");
+          showToast(err.message, "danger");
+        } finally {
+          el("connect-btn").disabled = false;
+        }
+      }
+
+      // Event bindings
+      el("connect-btn").addEventListener("click", handleConnect);
+      el("api-key-input").addEventListener("keydown", (evt) => {
+        if (evt.key === "Enter") handleConnect();
+      });
+
+      el("theme-toggle-btn").addEventListener("click", () => {
+        const root = document.documentElement;
+        const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        el("theme-toggle-btn").textContent = next === "dark" ? "淺色版面" : "深色版面";
+      });
+
+      el("quick-rollback-btn").addEventListener("click", handleQuickRollback);
+
+      el("reset-to-active-btn").addEventListener("click", () => {
+        if (!configState) return;
+        draftWeights = deepCopy(configState.active_weights || {});
+        draftOverlays = deepCopy(configState.overlays || []);
+        renderWeights();
+        renderOverlays();
+        setBanner("draft-banner", "", "");
+        showToast("已還原表單為目前 Active 正式版數值。", "success");
+      });
+
+      el("load-canary-weights-btn").addEventListener("click", () => {
+        if (!configState || !configState.canary_weights) return;
+        draftWeights = deepCopy(configState.canary_weights);
+        renderWeights();
+        showToast("已載入目前 Canary 數值至編輯表單。", "success");
+      });
+
+      el("ov-add-delta-btn").addEventListener("click", () => {
+        pendingOverlayDeltas.push({ param: "w_dist", delta: "2" });
+        renderOverlayDeltaInputs();
+      });
+
+      el("ov-add-rule-btn").addEventListener("click", handleAddOverlayRule);
+      el("submit-config-btn").addEventListener("click", handleSubmitConfig);
+
+      document.querySelectorAll('input[name="apply-target"]').forEach((radio) => {
+        radio.addEventListener("change", updateTargetFieldsVisibility);
+      });
+
+      document.querySelectorAll(".seg-btn[data-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          currentMode = btn.getAttribute("data-mode") || "live";
+          document.querySelectorAll(".seg-btn[data-mode]").forEach((other) => {
+            other.classList.toggle("active", other === btn);
+          });
+          if (apiKey && configState) {
+            loadScorecard();
+          }
+        });
+      });
+
+      el("load-scorecard-btn").addEventListener("click", loadScorecard);
+      el("evaluate-guard-btn").addEventListener("click", handleEvaluateAndGuard);
+      el("propose-advisor-btn").addEventListener("click", handleProposeAdvisor);
+      el("load-proposal-draft-btn").addEventListener("click", handleLoadProposalToDraft);
+
+      // Initial empty overlay delta row
+      renderOverlayDeltaInputs();
+      updateTargetFieldsVisibility();
+    })();
+  </script>
+</body>
+</html>

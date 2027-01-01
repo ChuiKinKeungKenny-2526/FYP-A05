@@ -1,10 +1,11 @@
 import ipaddress
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings
@@ -32,6 +33,7 @@ from app.scoring_config import (
     ScoringConfigValidationError,
     ScoringConfigVersionNotFoundError,
     ScoringContext,
+    serialized_overlay_delta_bounds,
     serialized_param_bounds,
 )
 from app.snapshots import GcsSnapshotSource, SnapshotSource, SnapshotUnavailable
@@ -45,6 +47,16 @@ from app.tuning_scorecard import (
 from app.utility_lookup import UtilityLookupService
 from app.voice_intent_schema import VoiceIntentRequest, VoiceIntentResponse
 from app.voice_intent_service import VoiceIntentService, VoiceIntentValidationError
+
+_ADMIN_DASHBOARD_HTML_PATH = (
+    Path(__file__).resolve().parent / "app" / "static" / "admin_scoring_dashboard.html"
+)
+_ADMIN_DASHBOARD_SECURITY_HEADERS: dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
 
 
 class AdvisorProposeRequest(BaseModel):
@@ -158,7 +170,12 @@ def create_app(
     @app.middleware("http")
     async def authenticate_client(request: Request, call_next):
         # /health only — Cloud Run GFE intercepts paths ending in "z" (e.g. /healthz).
-        if request.url.path.rstrip("/") == "/health":
+        # /admin/scoring-dashboard serves a static HTML shell with zero secrets or config.
+        normalized_path = request.url.path.rstrip("/")
+        if normalized_path == "/health" or (
+            normalized_path == "/admin/scoring-dashboard"
+            and request.method in ("GET", "HEAD")
+        ):
             return await call_next(request)
         if not config.internal_api_key:
             return JSONResponse(
@@ -173,6 +190,20 @@ def create_app(
     @app.get("/health")
     async def health():
         return {"status": "ok"}
+
+    @app.api_route("/admin/scoring-dashboard", methods=["GET", "HEAD"], response_class=HTMLResponse)
+    async def admin_scoring_dashboard():
+        try:
+            html = _ADMIN_DASHBOARD_HTML_PATH.read_text(encoding="utf-8")
+        except OSError as error:
+            raise HTTPException(
+                status_code=503, detail="Admin scoring dashboard asset unavailable"
+            ) from error
+        return HTMLResponse(
+            content=html,
+            status_code=200,
+            headers=_ADMIN_DASHBOARD_SECURITY_HEADERS,
+        )
 
     def conflict(error: LockConflictError) -> JSONResponse:
         return JSONResponse(
@@ -339,6 +370,14 @@ def create_app(
             "applied_overlays": effective.applied_overlays,
             "bounds": serialized_param_bounds(),
         }
+
+    @app.get("/v1/admin/scoring/config")
+    async def get_admin_scoring_config(request: Request):
+        doc = await request.app.state.scoring_config.get_config(force_refresh=True)
+        payload = doc.model_dump(mode="json")
+        payload["bounds"] = serialized_param_bounds()
+        payload["overlay_bounds"] = serialized_overlay_delta_bounds()
+        return payload
 
     @app.put("/v1/admin/scoring/config")
     async def update_scoring_config(
