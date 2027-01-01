@@ -260,10 +260,9 @@ resource "google_cloud_run_v2_service" "backend" {
         name  = "GEMINI_FLASH_LITE_MODEL"
         value = var.gemini_flash_lite_model
       }
-      env {
-        name  = "GEMINI_DECISION_MODEL"
-        value = var.gemini_decision_model
-      }
+      # GEMINI_DECISION_MODEL is not on the live backend revision yet. Declaring it
+      # here would add a Cloud Run env var and fail the read-only plan gate.
+      # The app default remains gemini-decision-2 via Settings.gemini_decision_model.
     }
   }
 
