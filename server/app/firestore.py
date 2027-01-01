@@ -350,7 +350,11 @@ class FirestoreRepository:
         report_type: str,
         client_ip: str,
         client_timestamp: int,
+        config_version: str | None = None,
+        experiment_arm: str | None = None,
     ) -> dict[str, Any]:
+        if experiment_arm is not None and experiment_arm not in {"active", "canary"}:
+            raise ValueError("experiment_arm must be 'active' or 'canary'")
         secret = self._settings.crowd_ip_hash_secret
         if not secret:
             raise RuntimeError("CROWD_IP_HASH_SECRET must be configured")
@@ -364,18 +368,20 @@ class FirestoreRepository:
             .document(f"{session_id}_{bucket}")
         )
         await self.touch_session(session_id, create=False)
-        await report_ref.set(
-            {
-                "session_id": session_id,
-                "report_type": report_type,
-                "source_ip_hash": ip_digest,
-                "ip_bucket": bucket,
-                "created_at": now,
-                "expire_at": now + timedelta(days=7),
-                "client_timestamp": client_timestamp,
-            },
-            merge=True,
-        )
+        report_payload: dict[str, Any] = {
+            "session_id": session_id,
+            "report_type": report_type,
+            "source_ip_hash": ip_digest,
+            "ip_bucket": bucket,
+            "created_at": now,
+            "expire_at": now + timedelta(days=7),
+            "client_timestamp": client_timestamp,
+        }
+        if config_version is not None:
+            report_payload["config_version"] = config_version
+        if experiment_arm is not None:
+            report_payload["experiment_arm"] = experiment_arm
+        await report_ref.set(report_payload, merge=True)
         report_query = (
             self._client.collection("carpark_pain_points")
             .document(carpark_id)
@@ -437,7 +443,12 @@ class FirestoreRepository:
         session_id: str,
         trip_timestamp: int,
         feedback: dict[str, Any],
+        *,
+        config_version: str | None = None,
+        experiment_arm: str | None = None,
     ) -> None:
+        if experiment_arm is not None and experiment_arm not in {"active", "canary"}:
+            raise ValueError("experiment_arm must be 'active' or 'canary'")
         session = await self.get_session(session_id)
         if session is None:
             raise LookupError("Unknown or expired session")
@@ -487,19 +498,41 @@ class FirestoreRepository:
                     seen_tags.add(code.value)
                     deduped_tags.append(code.value)
             normalized["issue_tags"] = deduped_tags
+        trip_report_payload: dict[str, Any] = {
+            "trip_timestamp": trip_timestamp,
+            "feedback": normalized,
+            "submitted_at": datetime.now(UTC),
+        }
+        if config_version is not None:
+            trip_report_payload["config_version"] = config_version
+        if experiment_arm is not None:
+            trip_report_payload["experiment_arm"] = experiment_arm
         await (
             self._client.collection("active_sessions")
             .document(session_id)
             .set(
-                {
-                    "trip_report": {
-                        "trip_timestamp": trip_timestamp,
-                        "feedback": normalized,
-                        "submitted_at": datetime.now(UTC),
-                    }
-                },
+                {"trip_report": trip_report_payload},
                 merge=True,
             )
+        )
+
+    async def get_scoring_config(self) -> dict[str, Any] | None:
+        """Read ``system_config/scoring_config`` document; return ``None`` if absent."""
+        snapshot = await (
+            self._client.collection("system_config")
+            .document("scoring_config")
+            .get()
+        )
+        if not snapshot.exists:
+            return None
+        return snapshot.to_dict() or None
+
+    async def set_scoring_config(self, data: dict[str, Any]) -> None:
+        """Persist ``system_config/scoring_config`` governance document."""
+        await (
+            self._client.collection("system_config")
+            .document("scoring_config")
+            .set(data)
         )
 
     async def get_demo_scenario(

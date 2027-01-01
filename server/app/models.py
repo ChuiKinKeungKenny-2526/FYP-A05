@@ -40,6 +40,9 @@ class RecommendRequest(StrictModel):
     preference: Preference = Preference.SMART_HYBRID
     expand_scarcity: bool = False
     speech_locale: str = Field(default="zh-HK", max_length=35)
+    district: str | None = Field(default=None, min_length=1, max_length=64)
+    grid_id: str | None = Field(default=None, min_length=1, max_length=128)
+    weather_tag: str | None = Field(default=None, min_length=1, max_length=64)
     destination_epoch: int | None = Epoch
     # Unix seconds when the client started this session id; required to CREATE a session.
     session_started_at: int | None = Field(default=None, ge=1_500_000_000, le=4_102_444_800)
@@ -113,6 +116,8 @@ class CrowdReportRequest(StrictModel):
     carpark_id: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
     report_type: str = Field(min_length=1, max_length=64)
     client_timestamp: int
+    config_version: str | None = Field(default=None, min_length=1, max_length=64)
+    experiment_arm: Literal["active", "canary"] | None = None
 
 
 class TripReportFeedback(StrictModel):
@@ -134,6 +139,8 @@ class TripReportRequest(StrictModel):
     session_id: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
     trip_timestamp: int = Field(ge=1_500_000_000, le=4_102_444_800)
     feedback: TripReportFeedback
+    config_version: str | None = Field(default=None, min_length=1, max_length=64)
+    experiment_arm: Literal["active", "canary"] | None = None
 
 
 class DemoReportRequest(StrictModel):

@@ -22,6 +22,17 @@ from app.models import (
 from app.osrm_client import OsrmClient
 from app.poi import PoiCatalog, PoiCatalogUnavailable
 from app.recommend import RecommendationService
+from app.scoring_config import (
+    InMemoryScoringConfigBackend,
+    RepositoryScoringConfigBackend,
+    ScoringConfigRollbackRequest,
+    ScoringConfigStore,
+    ScoringConfigUpdateRequest,
+    ScoringConfigValidationError,
+    ScoringConfigVersionNotFoundError,
+    ScoringContext,
+    serialized_param_bounds,
+)
 from app.snapshots import GcsSnapshotSource, SnapshotSource, SnapshotUnavailable
 from app.utility_lookup import UtilityLookupService
 from app.voice_intent_schema import VoiceIntentRequest, VoiceIntentResponse
@@ -37,6 +48,7 @@ def create_app(
     utility_lookup: UtilityLookupService | None = None,
     voice_intent_service: VoiceIntentService | None = None,
     osrm_client: OsrmClient | None = None,
+    scoring_config_store: ScoringConfigStore | None = None,
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
     catalog = (
@@ -61,12 +73,28 @@ def create_app(
         app.state.osrm_client = shared_osrm
         app.state.repository = firestore_repository
         app.state.snapshots = snapshot_source
+        if scoring_config_store is not None:
+            resolved_scoring_store = scoring_config_store
+        elif hasattr(firestore_repository, "get_scoring_config") and hasattr(
+            firestore_repository, "set_scoring_config"
+        ):
+            resolved_scoring_store = ScoringConfigStore(
+                config,
+                backend=RepositoryScoringConfigBackend(firestore_repository),
+            )
+        else:
+            resolved_scoring_store = ScoringConfigStore(
+                config,
+                backend=InMemoryScoringConfigBackend(),
+            )
+        app.state.scoring_config = resolved_scoring_store
         app.state.recommendations = RecommendationService(
             config,
             catalog,
             snapshot_source,
             firestore_repository,
             osrm_client=shared_osrm,
+            scoring_config_store=resolved_scoring_store,
         )
         lookup_service = (
             utility_lookup
@@ -210,12 +238,18 @@ def create_app(
     async def crowd_report(body: CrowdReportRequest, request: Request):
         try:
             client_ip = client_ip_from_request(request)
+            extra: dict[str, Any] = {}
+            if body.config_version is not None:
+                extra["config_version"] = body.config_version
+            if body.experiment_arm is not None:
+                extra["experiment_arm"] = body.experiment_arm
             result = await request.app.state.repository.add_crowd_report(
                 session_id=body.session_id,
                 carpark_id=body.carpark_id,
                 report_type=body.report_type,
                 client_ip=client_ip,
                 client_timestamp=body.client_timestamp,
+                **extra,
             )
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
@@ -226,16 +260,74 @@ def create_app(
     @app.post("/v1/feedback/trip-report")
     async def trip_report(body: TripReportRequest, request: Request):
         try:
+            extra: dict[str, Any] = {}
+            if body.config_version is not None:
+                extra["config_version"] = body.config_version
+            if body.experiment_arm is not None:
+                extra["experiment_arm"] = body.experiment_arm
             await request.app.state.repository.submit_trip_report(
                 body.session_id,
                 body.trip_timestamp,
                 body.feedback.model_dump(),
+                **extra,
             )
         except LookupError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except PermissionError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         return {"status": "ACCEPTED", "session_id": body.session_id}
+
+    @app.get("/v1/scoring/config")
+    async def get_scoring_config(
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+        district: str | None = Query(default=None, min_length=1, max_length=64),
+        grid_id: str | None = Query(default=None, min_length=1, max_length=128),
+        weather_tag: str | None = Query(default=None, min_length=1, max_length=64),
+        perk_mode: str | None = Query(default=None, min_length=1, max_length=64),
+    ):
+        context = ScoringContext(
+            district=district,
+            grid_id=grid_id,
+            weather_tag=weather_tag,
+            perk_mode=perk_mode,
+        )
+        effective = await request.app.state.scoring_config.resolve_effective_config(
+            session_id,
+            context=context,
+        )
+        return {
+            "config_version": effective.config_version,
+            "experiment_arm": effective.experiment_arm,
+            "weights": effective.weights.model_dump(),
+            "applied_overlays": effective.applied_overlays,
+            "bounds": serialized_param_bounds(),
+        }
+
+    @app.put("/v1/admin/scoring/config")
+    async def update_scoring_config(
+        body: ScoringConfigUpdateRequest,
+        request: Request,
+    ):
+        try:
+            updated = await request.app.state.scoring_config.update_config(body)
+        except ScoringConfigValidationError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return updated.model_dump(mode="json")
+
+    @app.post("/v1/admin/scoring/rollback")
+    async def rollback_scoring_config(
+        request: Request,
+        body: ScoringConfigRollbackRequest | None = None,
+    ):
+        rollback_req = body if body is not None else ScoringConfigRollbackRequest()
+        try:
+            restored = await request.app.state.scoring_config.rollback(rollback_req)
+        except ScoringConfigVersionNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ScoringConfigValidationError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return restored.model_dump(mode="json")
 
     @app.get("/v1/demo/scenarios")
     async def demo_scenarios(
