@@ -223,16 +223,6 @@ resource "google_cloud_run_v2_service" "backend" {
         }
       }
       env {
-        name = "ADMIN_API_KEY"
-
-        value_source {
-          secret_key_ref {
-            secret  = data.google_secret_manager_secret.admin_api_key.secret_id
-            version = "latest"
-          }
-        }
-      }
-      env {
         name = "CROWD_IP_HASH_SECRET"
 
         value_source {
@@ -277,6 +267,16 @@ resource "google_cloud_run_v2_service" "backend" {
       env {
         name  = "GEMINI_FLASH_LITE_MODEL"
         value = var.gemini_flash_lite_model
+      }
+      env {
+        name = "ADMIN_API_KEY"
+
+        value_source {
+          secret_key_ref {
+            secret  = data.google_secret_manager_secret.admin_api_key.secret_id
+            version = "latest"
+          }
+        }
       }
       # GEMINI_DECISION_MODEL is not on the live backend revision yet. Declaring it
       # here would add a Cloud Run env var and fail the read-only plan gate.
