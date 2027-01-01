@@ -673,26 +673,22 @@ def test_vertex_ai_client_global_and_regional_urls_and_schemas():
         payload = json.loads(request.data.decode("utf-8"))
         headers = {k.lower(): v for k, v in request.header_items()}
         captured.append((request.full_url, headers, payload, timeout))
-        schema_props = payload["generationConfig"]["responseSchema"]["properties"]
-        if "choice" in schema_props:
+        if request.full_url.endswith("/decisions"):
             return _FakeHttpResponse(
                 {
-                    "candidates": [
-                        {
-                            "content": {
-                                "parts": [
-                                    {
-                                        "text": json.dumps(
-                                            {
-                                                "choice": "CONFIRM_YES",
-                                                "confidence": 0.91,
-                                            }
-                                        )
-                                    }
-                                ]
-                            }
+                    "answers": {
+                        "confirmation": {
+                            "type": "choice",
+                            "choice": "CONFIRM_YES",
+                            "confidence": 0.91,
+                            "probabilities": {
+                                "CONFIRM_YES": 0.91,
+                                "CONFIRM_NO": 0.05,
+                                "UNRELATED": 0.04,
+                            },
                         }
-                    ]
+                    },
+                    "usage": {"total_output_tokens": 0},
                 }
             )
         return _FakeHttpResponse(
@@ -768,25 +764,28 @@ def test_vertex_ai_client_global_and_regional_urls_and_schemas():
 
     url1, hdr1, pay1, _ = captured[1]
     assert url1 == (
-        "https://aiplatform.googleapis.com/v1/projects/demo-proj"
-        "/locations/global/publishers/google/models/gemini-3.1-flash-lite:generateContent"
+        "https://aiplatform.googleapis.com/v1beta1/projects/demo-proj"
+        "/locations/global/decisions"
     )
-    assert not url1.endswith("/decisions")
     assert hdr1["authorization"] == "Bearer mock-oauth-token"
     assert "x-goog-api-key" not in hdr1
-    confirm_schema = pay1["generationConfig"]["responseSchema"]
-    assert confirm_schema["required"] == ["choice"]
-    assert confirm_schema["properties"]["choice"]["enum"] == [
-        "CONFIRM_YES",
-        "CONFIRM_NO",
-        "NEXT_OPTION",
-        "CANCEL",
-        "UNRELATED",
-    ]
-    assert "confidence" in confirm_schema["properties"]
-    assert any(p.get("inlineData", {}).get("mimeType") == "audio/ogg" for p in pay1["contents"][0]["parts"])
+    assert pay1["model"] == "gemini-decision-2"
+    assert "options" not in pay1["questions"]["confirmation"]
+    assert pay1["questions"]["confirmation"]["criteria"] == {
+        "CONFIRM_YES": "Driver agrees or confirms to divert to the suggested target",
+        "CONFIRM_NO": "Driver explicitly declines, refuses to divert, or asks to stay on the original route",
+        "UNRELATED": (
+            "Cabin chitchat, remarks about weather/traffic/traffic lights, background speech, "
+            "or anything unrelated to the pending confirmation"
+        ),
+    }
+    assert isinstance(pay1["input"], list)
+    assert any(
+        block.get("type") == "audio" and block.get("mime_type") == "audio/ogg"
+        for block in pay1["input"]
+    )
 
-    # Non-global location uses regional host prefix.
+    # Non-global generateContent location uses regional host prefix.
     regional_cfg = Settings(
         project_id="demo-proj",
         voice_cloud_enabled=True,
@@ -806,6 +805,21 @@ def test_vertex_ai_client_global_and_regional_urls_and_schemas():
         "/locations/us-central1/publishers/google/models/gemini-3.1-flash-lite:generateContent"
     )
     assert hdr2["authorization"] == "Bearer mock-regional-token"
+
+    # Decisions API has no single-region endpoint; asia-east2 / us-central1 route to global.
+    regional_client.classify_confirmation(
+        text="得呀轉過去",
+        audio_base64=None,
+        audio_mime_type="audio/webm",
+        pending=PendingConfirmContext(intent=VoiceIntent.FIND_TOILET, target_name="中環公廁"),
+    )
+    url3, _, pay3, _ = captured[3]
+    assert url3 == (
+        "https://aiplatform.googleapis.com/v1beta1/projects/demo-proj"
+        "/locations/global/decisions"
+    )
+    assert isinstance(pay3["input"], str)
+    assert "options" not in pay3["questions"]["confirmation"]
 
 
 def test_vertex_ai_metadata_token_cache_and_401_single_retry(caplog):
@@ -942,16 +956,16 @@ def test_voice_intent_service_vertex_ai_qualification_and_safe_fallback(monkeypa
         if request.full_url.startswith("http://metadata.google.internal/"):
             return _FakeHttpResponse({"access_token": "secret-token-xyz", "expires_in": 3600})
         payload = json.loads(request.data.decode("utf-8"))
-        if "choice" in payload["generationConfig"]["responseSchema"]["properties"]:
+        if request.full_url.endswith("/decisions"):
             return _FakeHttpResponse(
                 {
-                    "candidates": [
-                        {
-                            "content": {
-                                "parts": [{"text": json.dumps({"choice": "CONFIRM_YES", "confidence": 0.9})}]
-                            }
+                    "answers": {
+                        "confirmation": {
+                            "type": "choice",
+                            "choice": "CONFIRM_YES",
+                            "confidence": 0.9,
                         }
-                    ]
+                    }
                 }
             )
         return _FakeHttpResponse(
@@ -1388,19 +1402,13 @@ def test_vertex_ai_classify_confirmation_prompt_guides_unrelated_vs_confirm_no()
         captured_payloads.append(json.loads(request.data.decode("utf-8")))
         return _FakeHttpResponse(
             {
-                "candidates": [
-                    {
-                        "content": {
-                            "parts": [
-                                {
-                                    "text": json.dumps(
-                                        {"choice": "UNRELATED", "confidence": 0.94}
-                                    )
-                                }
-                            ]
-                        }
+                "answers": {
+                    "confirmation": {
+                        "type": "choice",
+                        "choice": "UNRELATED",
+                        "confidence": 0.94,
                     }
-                ]
+                }
             }
         )
 
@@ -1423,10 +1431,385 @@ def test_vertex_ai_classify_confirmation_prompt_guides_unrelated_vs_confirm_no()
         pending=PendingConfirmContext(intent=VoiceIntent.FIND_TOILET, target_name="中環公廁"),
     )
     assert result.choice == "UNRELATED"
+    assert result.confidence == pytest.approx(0.94)
     assert len(captured_payloads) == 1
-    prompt_text = captured_payloads[0]["contents"][0]["parts"][0]["text"]
+    payload = captured_payloads[0]
+    prompt_text = payload["questions"]["confirmation"]["instructions"]
     assert "CONFIRM_NO" in prompt_text
     assert "UNRELATED" in prompt_text
     assert "chitchat" in prompt_text.lower()
     assert "traffic" in prompt_text.lower()
-    assert "哇前面紅綠燈塞死晒" in prompt_text
+    assert "哇前面紅綠燈塞死晒" in payload["input"]
+    assert "options" not in payload["questions"]["confirmation"]
+    assert set(payload["questions"]["confirmation"]["criteria"]) == {
+        "CONFIRM_YES",
+        "CONFIRM_NO",
+        "UNRELATED",
+    }
+
+
+def _vertex_settings(**overrides: Any) -> Settings:
+    values = {
+        "project_id": "demo-proj",
+        "voice_cloud_enabled": True,
+        "voice_cloud_provider": "vertex_ai",
+        "vertex_ai_location": "global",
+        "gemini_api_key": "",
+        "internal_api_key": "test-key",
+        "gcs_state_bucket": "unused",
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def _pending_toilet() -> PendingConfirmContext:
+    return PendingConfirmContext(intent=VoiceIntent.FIND_TOILET, target_name="中環公廁")
+
+
+def _decisions_answer(choice: str, confidence: float = 0.9815) -> dict[str, Any]:
+    return {
+        "answers": {
+            "confirmation": {
+                "type": "choice",
+                "choice": choice,
+                "confidence": confidence,
+                "probabilities": {
+                    "CONFIRM_YES": 0.9815 if choice == "CONFIRM_YES" else 0.01,
+                    "CONFIRM_NO": 0.9815 if choice == "CONFIRM_NO" else 0.01,
+                    "UNRELATED": 0.9815 if choice == "UNRELATED" else 0.0085,
+                },
+            }
+        },
+        "usage": {"total_output_tokens": 0},
+    }
+
+
+def _generate_content_choice(choice: str, confidence: float = 0.88) -> dict[str, Any]:
+    return {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [{"text": json.dumps({"choice": choice, "confidence": confidence})}]
+                }
+            }
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("location", "expected_url"),
+    [
+        (
+            "global",
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo-proj/locations/global/decisions",
+        ),
+        (
+            "us",
+            "https://aiplatform.us.rep.googleapis.com/v1beta1/projects/demo-proj/locations/us/decisions",
+        ),
+        (
+            "eu",
+            "https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/demo-proj/locations/eu/decisions",
+        ),
+        (
+            "asia-east2",
+            "https://aiplatform.googleapis.com/v1beta1/projects/demo-proj/locations/global/decisions",
+        ),
+    ],
+)
+def test_vertex_ai_decisions_api_urls_for_global_us_eu_and_regional_fallback(location, expected_url):
+    captured: list[str] = []
+
+    def fake_opener(request, timeout):
+        captured.append(request.full_url)
+        return _FakeHttpResponse(_decisions_answer("CONFIRM_YES"))
+
+    client = GeminiRestClient(
+        _vertex_settings(vertex_ai_location=location),
+        opener=fake_opener,
+        token_provider=lambda: "mock-oauth-token",
+    )
+    result = client.classify_confirmation(
+        text="得呀轉過去",
+        audio_base64=None,
+        audio_mime_type="audio/webm",
+        pending=_pending_toilet(),
+    )
+    assert result.choice == "CONFIRM_YES"
+    assert captured == [expected_url]
+
+
+def test_vertex_ai_decisions_payload_uses_criteria_and_never_sends_options():
+    captured: list[dict[str, Any]] = []
+
+    def fake_opener(request, timeout):
+        payload = json.loads(request.data.decode("utf-8"))
+        captured.append(payload)
+        headers = {k.lower(): v for k, v in request.header_items()}
+        assert headers["authorization"] == "Bearer mock-oauth-token"
+        assert headers["content-type"] == "application/json"
+        return _FakeHttpResponse(_decisions_answer("CONFIRM_NO", 0.93))
+
+    client = GeminiRestClient(
+        _vertex_settings(),
+        opener=fake_opener,
+        token_provider=lambda: "mock-oauth-token",
+    )
+    result = client.classify_confirmation(
+        text="唔好轉過去",
+        audio_base64=None,
+        audio_mime_type="audio/webm",
+        pending=_pending_toilet(),
+    )
+    assert result.choice == "CONFIRM_NO"
+    assert result.confidence == pytest.approx(0.93)
+    payload = captured[0]
+    question = payload["questions"]["confirmation"]
+    assert payload["model"] == "gemini-decision-2"
+    assert isinstance(payload["input"], str)
+    assert "唔好轉過去" in payload["input"]
+    assert question["type"] == "choice"
+    assert "options" not in question
+    assert "options" not in payload
+    assert question["criteria"]["CONFIRM_YES"]
+    assert question["criteria"]["CONFIRM_NO"]
+    assert question["criteria"]["UNRELATED"]
+    assert set(question["criteria"]) == {"CONFIRM_YES", "CONFIRM_NO", "UNRELATED"}
+
+
+@pytest.mark.parametrize("choice", ["CONFIRM_YES", "CONFIRM_NO", "UNRELATED"])
+def test_vertex_ai_decisions_parses_choice_and_confidence(choice):
+    def fake_opener(request, timeout):
+        return _FakeHttpResponse(_decisions_answer(choice, 0.9815))
+
+    client = GeminiRestClient(
+        _vertex_settings(),
+        opener=fake_opener,
+        token_provider=lambda: "mock-oauth-token",
+    )
+    result = client.classify_confirmation(
+        text="得呀",
+        audio_base64=None,
+        audio_mime_type="audio/webm",
+        pending=_pending_toilet(),
+    )
+    assert result.choice == choice
+    assert result.confidence == pytest.approx(0.9815)
+
+
+def test_vertex_ai_decisions_audio_uses_multimodal_blocks_and_text_absent_path():
+    captured: list[dict[str, Any]] = []
+
+    def fake_opener(request, timeout):
+        captured.append(json.loads(request.data.decode("utf-8")))
+        return _FakeHttpResponse(_decisions_answer("CONFIRM_YES", 0.9))
+
+    client = GeminiRestClient(
+        _vertex_settings(),
+        opener=fake_opener,
+        token_provider=lambda: "mock-oauth-token",
+    )
+    audio_b64 = base64.b64encode(b"confirm-audio").decode("ascii")
+    result = client.classify_confirmation(
+        text=None,
+        audio_base64=audio_b64,
+        audio_mime_type="audio/webm",
+        pending=_pending_toilet(),
+    )
+    assert result.choice == "CONFIRM_YES"
+    payload = captured[0]
+    assert isinstance(payload["input"], list)
+    assert payload["input"][0]["type"] == "text"
+    audio_block = payload["input"][-1]
+    assert audio_block == {"type": "audio", "mime_type": "audio/webm", "data": audio_b64}
+    assert "options" not in payload["questions"]["confirmation"]
+
+
+def test_vertex_ai_unsupported_confirmation_audio_falls_back_to_generate_content():
+    captured_urls: list[str] = []
+
+    def fake_opener(request, timeout):
+        captured_urls.append(request.full_url)
+        payload = json.loads(request.data.decode("utf-8"))
+        assert "generationConfig" in payload
+        return _FakeHttpResponse(_generate_content_choice("CONFIRM_NO", 0.87))
+
+    client = GeminiRestClient(
+        _vertex_settings(),
+        opener=fake_opener,
+        token_provider=lambda: "mock-oauth-token",
+    )
+    audio_b64 = base64.b64encode(b"opus-audio").decode("ascii")
+    result = client.classify_confirmation(
+        text=None,
+        audio_base64=audio_b64,
+        audio_mime_type="audio/opus",
+        pending=_pending_toilet(),
+    )
+    assert result.choice == "CONFIRM_NO"
+    assert len(captured_urls) == 1
+    assert captured_urls[0].endswith("gemini-3.1-flash-lite:generateContent")
+    assert not captured_urls[0].endswith("/decisions")
+
+
+def test_vertex_ai_decisions_401_refreshes_token_once(caplog):
+    metadata_calls = 0
+    decisions_auths: list[str] = []
+    decisions_attempts = 0
+
+    def fake_opener(request, timeout):
+        nonlocal metadata_calls, decisions_attempts
+        headers = {k.lower(): v for k, v in request.header_items()}
+        if request.full_url.startswith("http://metadata.google.internal/"):
+            metadata_calls += 1
+            return _FakeHttpResponse(
+                {"access_token": f"secret-decision-tok-{metadata_calls}", "expires_in": 3600}
+            )
+        decisions_attempts += 1
+        decisions_auths.append(headers.get("authorization", ""))
+        if decisions_attempts == 1:
+            raise urllib.error.HTTPError(
+                request.full_url,
+                401,
+                "Unauthorized secret-decision-tok-1",
+                hdrs=None,
+                fp=io.BytesIO(b""),
+            )
+        return _FakeHttpResponse(_decisions_answer("CONFIRM_YES", 0.95))
+
+    client = GeminiRestClient(_vertex_settings(), opener=fake_opener)
+    with caplog.at_level("WARNING"):
+        result = client.classify_confirmation(
+            text="得呀轉過去",
+            audio_base64=None,
+            audio_mime_type="audio/webm",
+            pending=_pending_toilet(),
+        )
+    assert result.choice == "CONFIRM_YES"
+    assert metadata_calls == 2
+    assert decisions_auths == [
+        "Bearer secret-decision-tok-1",
+        "Bearer secret-decision-tok-2",
+    ]
+    assert "secret-decision-tok-1" not in caplog.text
+    assert "secret-decision-tok-2" not in caplog.text
+
+
+@pytest.mark.parametrize("failure_kind", ["http", "url", "timeout", "parse"])
+def test_vertex_ai_decisions_failure_falls_back_to_flash_lite(failure_kind, caplog):
+    captured_urls: list[str] = []
+
+    def fake_opener(request, timeout):
+        captured_urls.append(request.full_url)
+        if request.full_url.endswith("/decisions"):
+            if failure_kind == "http":
+                raise urllib.error.HTTPError(
+                    request.full_url,
+                    503,
+                    "unavailable secret-decision-token",
+                    hdrs=None,
+                    fp=io.BytesIO(b""),
+                )
+            if failure_kind == "url":
+                raise urllib.error.URLError("network down secret-decision-token")
+            if failure_kind == "timeout":
+                raise TimeoutError("decisions timeout secret-decision-token")
+            raise ValueError("not-json secret-decision-token")
+        payload = json.loads(request.data.decode("utf-8"))
+        assert payload["generationConfig"]["responseSchema"]["required"] == ["choice"]
+        return _FakeHttpResponse(_generate_content_choice("CONFIRM_YES", 0.86))
+
+    client = GeminiRestClient(
+        _vertex_settings(),
+        opener=fake_opener,
+        token_provider=lambda: "secret-decision-token",
+    )
+    with caplog.at_level("WARNING"):
+        result = client.classify_confirmation(
+            text="得呀轉過去",
+            audio_base64=None,
+            audio_mime_type="audio/webm",
+            pending=_pending_toilet(),
+        )
+    assert result.choice == "CONFIRM_YES"
+    assert result.confidence == pytest.approx(0.86)
+    assert captured_urls[0].endswith("/locations/global/decisions")
+    assert captured_urls[1].endswith("gemini-3.1-flash-lite:generateContent")
+    assert "falling back to generateContent" in caplog.text
+    assert "secret-decision-token" not in caplog.text
+    assert "network down" not in caplog.text
+    assert "decisions timeout" not in caplog.text
+
+
+def test_vertex_ai_confirmation_success_reports_gemini_decision_2_source_layer():
+    def fake_opener(request, timeout):
+        if request.full_url.endswith("/decisions"):
+            return _FakeHttpResponse(_decisions_answer("CONFIRM_YES", 0.9815))
+        raise AssertionError(f"unexpected URL {request.full_url}")
+
+    cfg = _vertex_settings()
+    lookup = UtilityLookupService(cfg)
+    cloud = GeminiRestClient(
+        cfg,
+        opener=fake_opener,
+        token_provider=lambda: "secret-layer-token",
+    )
+    service = VoiceIntentService(cfg, lookup, cloud_client=cloud)
+    app = create_app(
+        cfg,
+        repository=FakeRepository(),
+        snapshots=FakeSnapshots(),
+        utility_lookup=lookup,
+        voice_intent_service=service,
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/v1/voice/intent",
+            headers={"X-Internal-API-Key": "test-key"},
+            json={
+                "text": "好呀順路兜去啦",
+                "pending_confirm": {"intent": "FIND_TOILET", "age_seconds": 3.0},
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["intent"] == VoiceIntent.CONFIRM_YES.value
+        assert body["source_layer"] == SourceLayer.GEMINI_DECISION_2.value
+        assert body["confidence"] == pytest.approx(0.9815)
+
+
+def test_ai_studio_confirmation_path_still_uses_options_payload():
+    captured: list[dict[str, Any]] = []
+
+    def fake_opener(request, timeout):
+        captured.append(
+            {
+                "url": request.full_url,
+                "payload": json.loads(request.data.decode("utf-8")),
+            }
+        )
+        return _FakeHttpResponse(_decisions_answer("CONFIRM_YES", 0.9))
+
+    cfg = Settings(
+        gemini_api_key="unit-test-key",
+        voice_cloud_enabled=True,
+        voice_cloud_provider="ai_studio",
+    )
+    client = GeminiRestClient(cfg, opener=fake_opener)
+    result = client.classify_confirmation(
+        text="得呀",
+        audio_base64=None,
+        audio_mime_type="audio/webm",
+        pending=_pending_toilet(),
+    )
+    assert result.choice == "CONFIRM_YES"
+    assert captured[0]["url"].endswith("/decisions")
+    question = captured[0]["payload"]["questions"]["confirmation"]
+    assert question["options"] == [
+        "CONFIRM_YES",
+        "CONFIRM_NO",
+        "NEXT_OPTION",
+        "CANCEL",
+        "UNRELATED",
+    ]
+    assert "criteria" not in question

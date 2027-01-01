@@ -133,3 +133,21 @@ variable "backend_traffic_tag" {
   description = "Traffic tag that exists live on the same revision."
   default     = "cand"
 }
+
+variable "vertex_ai_location" {
+  type        = string
+  description = "Vertex AI location for backend voice intent classification (use \"global\" for Gemini 3.1 Flash-Lite and Decisions API from asia-east2)."
+  default     = "global"
+}
+
+variable "gemini_flash_lite_model" {
+  type        = string
+  description = "Vertex AI / Gemini Flash-Lite model ID used by POST /v1/voice/intent general utterance classification."
+  default     = "gemini-3.1-flash-lite"
+}
+
+variable "gemini_decision_model" {
+  type        = string
+  description = "Vertex AI Decisions API model ID used by POST /v1/voice/intent secondary confirmation."
+  default     = "gemini-decision-2"
+}

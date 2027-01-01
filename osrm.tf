@@ -8,9 +8,8 @@
 #      bringing osrm-hk-service under Terraform management so roles/run.invoker
 #      is granted strictly to backend-ai-service's runtime service account
 #      (serverless-app-sa).
-#   3. Wire OSRM_BASE_URL (from output.osrm_service_url) and OSRM_ENABLED=true
-#      on backend-ai-service only after verifying live routes with:
-#        python3 tools/osrm/verify_hk_routes.py --url "$OSRM_URL" --use-gcloud-token
+#   3. backend-ai-service OSRM_BASE_URL / OSRM_ENABLED are managed in cloud_run.tf
+#      from var.osrm_enabled and google_cloud_run_v2_service.osrm_hk[0].uri.
 #
 # Security: osrm-hk-service MUST NOT grant roles/run.invoker to allUsers.
 
@@ -155,7 +154,7 @@ output "osrm_service_url" {
 output "osrm_backend_env_vars" {
   value = {
     OSRM_BASE_URL = var.osrm_enabled ? google_cloud_run_v2_service.osrm_hk[0].uri : ""
-    OSRM_ENABLED  = "false"
+    OSRM_ENABLED  = var.osrm_enabled ? "true" : "false"
   }
-  description = "Reference backend-ai-service env vars. Keep OSRM_ENABLED=false until live golden route verification succeeds."
+  description = "Reference backend-ai-service env vars synced with osrm_enabled."
 }
