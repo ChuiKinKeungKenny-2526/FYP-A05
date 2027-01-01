@@ -1,10 +1,11 @@
 import ipaddress
 import secrets
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings
 from app.demo import DEFAULT_DEMO_SCENARIO_ID, SCENARIO_ID_PATTERN, resolve_demo_scenario
@@ -34,9 +35,36 @@ from app.scoring_config import (
     serialized_param_bounds,
 )
 from app.snapshots import GcsSnapshotSource, SnapshotSource, SnapshotUnavailable
+from app.tuning_advisor import TuningAdvisor
+from app.tuning_scorecard import (
+    DEFAULT_LOOKBACK_DAYS,
+    MAX_LOOKBACK_DAYS,
+    MIN_LOOKBACK_DAYS,
+    ScorecardService,
+)
 from app.utility_lookup import UtilityLookupService
 from app.voice_intent_schema import VoiceIntentRequest, VoiceIntentResponse
 from app.voice_intent_service import VoiceIntentService, VoiceIntentValidationError
+
+
+class AdvisorProposeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lookback_days: int = Field(
+        default=DEFAULT_LOOKBACK_DAYS, ge=MIN_LOOKBACK_DAYS, le=MAX_LOOKBACK_DAYS
+    )
+    dry_run: Literal["good", "bad"] | None = None
+
+
+class CanaryEvaluateAndGuardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lookback_days: int = Field(
+        default=DEFAULT_LOOKBACK_DAYS, ge=MIN_LOOKBACK_DAYS, le=MAX_LOOKBACK_DAYS
+    )
+    dry_run: Literal["good", "bad"] | None = None
+    auto_rollback: bool = False
+    updated_by: str = Field(default="canary_guardrail", min_length=1, max_length=128)
 
 
 def create_app(
@@ -49,6 +77,8 @@ def create_app(
     voice_intent_service: VoiceIntentService | None = None,
     osrm_client: OsrmClient | None = None,
     scoring_config_store: ScoringConfigStore | None = None,
+    scorecard_service: ScorecardService | None = None,
+    tuning_advisor: TuningAdvisor | None = None,
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
     catalog = (
@@ -88,6 +118,12 @@ def create_app(
                 backend=InMemoryScoringConfigBackend(),
             )
         app.state.scoring_config = resolved_scoring_store
+        app.state.scorecard = (
+            scorecard_service if scorecard_service is not None else ScorecardService(config)
+        )
+        app.state.tuning_advisor = (
+            tuning_advisor if tuning_advisor is not None else TuningAdvisor(config)
+        )
         app.state.recommendations = RecommendationService(
             config,
             catalog,
@@ -328,6 +364,74 @@ def create_app(
         except ScoringConfigValidationError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         return restored.model_dump(mode="json")
+
+    @app.get("/v1/admin/scoring/scorecard")
+    async def get_scoring_scorecard(
+        request: Request,
+        lookback_days: int = Query(
+            default=DEFAULT_LOOKBACK_DAYS, ge=MIN_LOOKBACK_DAYS, le=MAX_LOOKBACK_DAYS
+        ),
+        dry_run: Literal["good", "bad"] | None = Query(default=None),
+    ):
+        config_doc = await request.app.state.scoring_config.get_config()
+        evaluation = await request.app.state.scorecard.get_scorecard(
+            config_doc=config_doc,
+            lookback_days=lookback_days,
+            dry_run=dry_run,
+        )
+        return evaluation.model_dump(mode="json")
+
+    @app.post("/v1/admin/scoring/advisor/propose")
+    async def propose_scoring_tuning(
+        request: Request,
+        body: AdvisorProposeRequest | None = None,
+    ):
+        req = body if body is not None else AdvisorProposeRequest()
+        config_doc = await request.app.state.scoring_config.get_config()
+        evaluation = await request.app.state.scorecard.get_scorecard(
+            config_doc=config_doc,
+            lookback_days=req.lookback_days,
+            dry_run=req.dry_run,
+        )
+        report = await request.app.state.tuning_advisor.propose(
+            config_doc=config_doc,
+            evaluation=evaluation,
+        )
+        return report.model_dump(mode="json")
+
+    @app.post("/v1/admin/scoring/canary/evaluate-and-guard")
+    async def evaluate_and_guard_canary(
+        request: Request,
+        body: CanaryEvaluateAndGuardRequest | None = None,
+    ):
+        req = body if body is not None else CanaryEvaluateAndGuardRequest()
+        config_doc = await request.app.state.scoring_config.get_config(force_refresh=True)
+        evaluation = await request.app.state.scorecard.get_scorecard(
+            config_doc=config_doc,
+            lookback_days=req.lookback_days,
+            dry_run=req.dry_run,
+        )
+        rollback_executed = False
+        post_action_config = config_doc
+
+        if evaluation.verdict == "FAIL_AUTO_ROLLBACK" and req.auto_rollback:
+            codes = ",".join(v.code for v in evaluation.triggered_guardrails) or "GUARDRAIL_TRIGGERED"
+            reason = f"auto_rollback_canary:{codes}"[:300]
+            post_action_config = await request.app.state.scoring_config.rollback(
+                ScoringConfigRollbackRequest(
+                    disable_canary_only=True,
+                    updated_by=req.updated_by,
+                    change_reason=reason,
+                )
+            )
+            rollback_executed = True
+
+        return {
+            "evaluation": evaluation.model_dump(mode="json"),
+            "auto_rollback_requested": req.auto_rollback,
+            "rollback_executed": rollback_executed,
+            "scoring_config": post_action_config.model_dump(mode="json"),
+        }
 
     @app.get("/v1/demo/scenarios")
     async def demo_scenarios(
