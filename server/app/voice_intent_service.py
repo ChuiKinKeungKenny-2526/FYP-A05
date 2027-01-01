@@ -86,6 +86,14 @@ _DECISIONS_SUPPORTED_AUDIO_MIME_TYPES = frozenset(
 _VERTEX_DECISIONS_CRITERIA: dict[str, str] = {
     "CONFIRM_YES": "Driver agrees or confirms to divert to the suggested target",
     "CONFIRM_NO": "Driver explicitly declines, refuses to divert, or asks to stay on the original route",
+    "NEXT_OPTION": (
+        "Driver wants another or the next recommendation, such as switching to a second "
+        "car park or looking at other choices"
+    ),
+    "CANCEL": (
+        "Driver wants to cancel the whole operation or request, such as cancelling "
+        "everything or saying they no longer need the search"
+    ),
     "UNRELATED": (
         "Cabin chitchat, remarks about weather/traffic/traffic lights, background speech, "
         "or anything unrelated to the pending confirmation"
@@ -309,6 +317,10 @@ class GeminiRestClient:
             "confirmation prompt. "
             "Only choose CONFIRM_NO when the driver explicitly declines, refuses to divert, "
             "or asks to stay on the original route (e.g., 唔去、唔要、繼續原路). "
+            "Choose NEXT_OPTION when the driver wants another or the next recommendation "
+            "(e.g., 換第二個場、睇吓其他選擇). "
+            "Choose CANCEL when the driver wants to cancel the whole operation or request "
+            "(e.g., 取消晒、唔使搵). "
             "If the utterance is cabin chitchat, remarks about weather/traffic/traffic lights "
             "(e.g., 哇前面紅綠燈塞死晒), background speech, or anything unrelated to the "
             "pending confirmation, you MUST choose UNRELATED."

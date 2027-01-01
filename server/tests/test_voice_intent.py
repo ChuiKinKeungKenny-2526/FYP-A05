@@ -17,6 +17,7 @@ from app.config import Settings
 from app.models import CarparkSnapshot, RegionSnapshot
 from app.utility_lookup import UtilityLookupService, haversine_meters
 from app.voice_intent_schema import (
+    DECISION_2_OPTIONS,
     DEFAULT_CONFIRM_TTL_SECONDS,
     DIVERSION_CONFIRM_INTENTS,
     INTENT_POLICY_TABLE,
@@ -774,11 +775,20 @@ def test_vertex_ai_client_global_and_regional_urls_and_schemas():
     assert pay1["questions"]["confirmation"]["criteria"] == {
         "CONFIRM_YES": "Driver agrees or confirms to divert to the suggested target",
         "CONFIRM_NO": "Driver explicitly declines, refuses to divert, or asks to stay on the original route",
+        "NEXT_OPTION": (
+            "Driver wants another or the next recommendation, such as switching to a second "
+            "car park or looking at other choices"
+        ),
+        "CANCEL": (
+            "Driver wants to cancel the whole operation or request, such as cancelling "
+            "everything or saying they no longer need the search"
+        ),
         "UNRELATED": (
             "Cabin chitchat, remarks about weather/traffic/traffic lights, background speech, "
             "or anything unrelated to the pending confirmation"
         ),
     }
+    assert set(pay1["questions"]["confirmation"]["criteria"]) == set(DECISION_2_OPTIONS)
     assert isinstance(pay1["input"], list)
     assert any(
         block.get("type") == "audio" and block.get("mime_type") == "audio/ogg"
@@ -1436,16 +1446,14 @@ def test_vertex_ai_classify_confirmation_prompt_guides_unrelated_vs_confirm_no()
     payload = captured_payloads[0]
     prompt_text = payload["questions"]["confirmation"]["instructions"]
     assert "CONFIRM_NO" in prompt_text
+    assert "NEXT_OPTION" in prompt_text
+    assert "CANCEL" in prompt_text
     assert "UNRELATED" in prompt_text
     assert "chitchat" in prompt_text.lower()
     assert "traffic" in prompt_text.lower()
     assert "哇前面紅綠燈塞死晒" in payload["input"]
     assert "options" not in payload["questions"]["confirmation"]
-    assert set(payload["questions"]["confirmation"]["criteria"]) == {
-        "CONFIRM_YES",
-        "CONFIRM_NO",
-        "UNRELATED",
-    }
+    assert set(payload["questions"]["confirmation"]["criteria"]) == set(DECISION_2_OPTIONS)
 
 
 def _vertex_settings(**overrides: Any) -> Settings:
@@ -1474,9 +1482,8 @@ def _decisions_answer(choice: str, confidence: float = 0.9815) -> dict[str, Any]
                 "choice": choice,
                 "confidence": confidence,
                 "probabilities": {
-                    "CONFIRM_YES": 0.9815 if choice == "CONFIRM_YES" else 0.01,
-                    "CONFIRM_NO": 0.9815 if choice == "CONFIRM_NO" else 0.01,
-                    "UNRELATED": 0.9815 if choice == "UNRELATED" else 0.0085,
+                    option: (0.9815 if choice == option else 0.004625)
+                    for option in DECISION_2_OPTIONS
                 },
             }
         },
@@ -1573,11 +1580,13 @@ def test_vertex_ai_decisions_payload_uses_criteria_and_never_sends_options():
     assert "options" not in payload
     assert question["criteria"]["CONFIRM_YES"]
     assert question["criteria"]["CONFIRM_NO"]
+    assert question["criteria"]["NEXT_OPTION"]
+    assert question["criteria"]["CANCEL"]
     assert question["criteria"]["UNRELATED"]
-    assert set(question["criteria"]) == {"CONFIRM_YES", "CONFIRM_NO", "UNRELATED"}
+    assert set(question["criteria"]) == set(DECISION_2_OPTIONS)
 
 
-@pytest.mark.parametrize("choice", ["CONFIRM_YES", "CONFIRM_NO", "UNRELATED"])
+@pytest.mark.parametrize("choice", list(DECISION_2_OPTIONS))
 def test_vertex_ai_decisions_parses_choice_and_confidence(choice):
     def fake_opener(request, timeout):
         return _FakeHttpResponse(_decisions_answer(choice, 0.9815))
@@ -1776,6 +1785,50 @@ def test_vertex_ai_confirmation_success_reports_gemini_decision_2_source_layer()
         assert body["intent"] == VoiceIntent.CONFIRM_YES.value
         assert body["source_layer"] == SourceLayer.GEMINI_DECISION_2.value
         assert body["confidence"] == pytest.approx(0.9815)
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected_intent"),
+    [
+        ("NEXT_OPTION", VoiceIntent.NEXT_OPTION),
+        ("CANCEL", VoiceIntent.CANCEL),
+    ],
+)
+def test_vertex_ai_pending_confirm_maps_next_option_and_cancel(choice, expected_intent):
+    def fake_opener(request, timeout):
+        if request.full_url.endswith("/decisions"):
+            return _FakeHttpResponse(_decisions_answer(choice, 0.94))
+        raise AssertionError(f"unexpected URL {request.full_url}")
+
+    cfg = _vertex_settings()
+    lookup = UtilityLookupService(cfg)
+    cloud = GeminiRestClient(
+        cfg,
+        opener=fake_opener,
+        token_provider=lambda: "secret-layer-token",
+    )
+    service = VoiceIntentService(cfg, lookup, cloud_client=cloud)
+    app = create_app(
+        cfg,
+        repository=FakeRepository(),
+        snapshots=FakeSnapshots(),
+        utility_lookup=lookup,
+        voice_intent_service=service,
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/v1/voice/intent",
+            headers={"X-Internal-API-Key": "test-key"},
+            json={
+                "text": "換第二個場" if choice == "NEXT_OPTION" else "取消晒唔使搵",
+                "pending_confirm": {"intent": "FIND_TOILET", "age_seconds": 3.0},
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["intent"] == expected_intent.value
+        assert body["source_layer"] == SourceLayer.GEMINI_DECISION_2.value
+        assert body["confidence"] == pytest.approx(0.94)
 
 
 def test_ai_studio_confirmation_path_still_uses_options_payload():
