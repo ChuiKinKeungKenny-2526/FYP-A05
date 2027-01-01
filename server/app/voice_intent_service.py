@@ -1,7 +1,8 @@
 """Three-layer 'Python Sandwich' Cantonese voice intent router.
 
 Layer 1: Python pre-filter (input/audio validation + high-precision Cantonese rules, 0 AI cost).
-Layer 2: Cloud AI router (Gemini Decision 2 for active confirmations; Gemini 3.1 Flash-Lite for
+Layer 2: Cloud AI router (Gemini Decision 2 Decisions API for active confirmations in
+         vertex_ai mode, with generateContent fallback; Gemini 3.1 Flash-Lite for
          free-form utterances/audio). Disabled by default via Settings.voice_cloud_enabled.
 Layer 3: Python post-execution (utility dataset lookup + hardcoded risk policy + zh-HK TTS).
 """
@@ -61,6 +62,43 @@ _ALLOWED_AUDIO_MIME_TYPES = frozenset(
         "audio/x-wav",
     }
 )
+# Vertex AI Decisions API (Preview) accepts these audio MIME types on multimodal blocks.
+_DECISIONS_AUDIO_MIME_ALIASES = {
+    "audio/aac": "audio/x-aac",
+    "audio/x-wav": "audio/wav",
+    "audio/x-m4a": "audio/m4a",
+}
+_DECISIONS_SUPPORTED_AUDIO_MIME_TYPES = frozenset(
+    {
+        "audio/x-aac",
+        "audio/flac",
+        "audio/mp3",
+        "audio/m4a",
+        "audio/mpeg",
+        "audio/mpga",
+        "audio/mp4",
+        "audio/ogg",
+        "audio/pcm",
+        "audio/wav",
+        "audio/webm",
+    }
+)
+_VERTEX_DECISIONS_CRITERIA: dict[str, str] = {
+    "CONFIRM_YES": "Driver agrees or confirms to divert to the suggested target",
+    "CONFIRM_NO": "Driver explicitly declines, refuses to divert, or asks to stay on the original route",
+    "NEXT_OPTION": (
+        "Driver wants another or the next recommendation, such as switching to a second "
+        "car park or looking at other choices"
+    ),
+    "CANCEL": (
+        "Driver wants to cancel the whole operation or request, such as cancelling "
+        "everything or saying they no longer need the search"
+    ),
+    "UNRELATED": (
+        "Cabin chitchat, remarks about weather/traffic/traffic lights, background speech, "
+        "or anything unrelated to the pending confirmation"
+    ),
+}
 
 
 class VoiceIntentValidationError(ValueError):
@@ -178,12 +216,34 @@ class GeminiRestClient:
             self._token_expires_at = self._clock() + ttl
         return token
 
+    def _vertex_project_and_location(self) -> tuple[str, str]:
+        project_id = (self._settings.project_id or "").strip()
+        if not project_id:
+            raise ValueError("PROJECT_ID is required when voice_cloud_provider='vertex_ai'")
+        location = (self._settings.vertex_ai_location or "global").strip() or "global"
+        return project_id, location
+
+    def _vertex_decisions_url(self) -> str:
+        """Vertex AI Decisions API URL. Single-region locations route to global."""
+        project_id, location = self._vertex_project_and_location()
+        if location == "us":
+            return (
+                f"https://aiplatform.us.rep.googleapis.com/v1beta1/projects/{project_id}"
+                "/locations/us/decisions"
+            )
+        if location == "eu":
+            return (
+                f"https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/{project_id}"
+                "/locations/eu/decisions"
+            )
+        return (
+            f"https://aiplatform.googleapis.com/v1beta1/projects/{project_id}"
+            "/locations/global/decisions"
+        )
+
     def _generate_content_url(self, model: str) -> str:
         if self._is_vertex_ai:
-            project_id = (self._settings.project_id or "").strip()
-            if not project_id:
-                raise ValueError("PROJECT_ID is required when voice_cloud_provider='vertex_ai'")
-            location = (self._settings.vertex_ai_location or "global").strip() or "global"
+            project_id, location = self._vertex_project_and_location()
             if location == "global":
                 return (
                     f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
@@ -241,6 +301,152 @@ class GeminiRestClient:
             raise ValueError(f"{label} JSON output must be an object")
         return parsed
 
+    @staticmethod
+    def _parse_optional_confidence(raw_conf: Any) -> float | None:
+        if not isinstance(raw_conf, bool) and isinstance(raw_conf, (int, float)):
+            return float(raw_conf)
+        return None
+
+    @staticmethod
+    def _confirmation_context_note(pending: PendingConfirmContext) -> str:
+        return (
+            "You are a confirmation classifier for a Hong Kong Cantonese driving copilot. "
+            f"Pending confirmation intent={pending.intent.value}"
+            + (f", target={pending.target_name}" if pending.target_name else "")
+            + ". Choose the driver's response to the pending diversion/navigation "
+            "confirmation prompt. "
+            "Only choose CONFIRM_NO when the driver explicitly declines, refuses to divert, "
+            "or asks to stay on the original route (e.g., 唔去、唔要、繼續原路). "
+            "Choose NEXT_OPTION when the driver wants another or the next recommendation "
+            "(e.g., 換第二個場、睇吓其他選擇). "
+            "Choose CANCEL when the driver wants to cancel the whole operation or request "
+            "(e.g., 取消晒、唔使搵). "
+            "If the utterance is cabin chitchat, remarks about weather/traffic/traffic lights "
+            "(e.g., 哇前面紅綠燈塞死晒), background speech, or anything unrelated to the "
+            "pending confirmation, you MUST choose UNRELATED."
+        )
+
+    @staticmethod
+    def _decisions_audio_mime(audio_mime_type: str) -> str | None:
+        mime_base = audio_mime_type.split(";", 1)[0].strip().lower() or "audio/webm"
+        mapped = _DECISIONS_AUDIO_MIME_ALIASES.get(mime_base, mime_base)
+        if mapped in _DECISIONS_SUPPORTED_AUDIO_MIME_TYPES:
+            return mapped
+        return None
+
+    def _classify_confirmation_generate_content(
+        self,
+        *,
+        text: str | None,
+        audio_base64: str | None,
+        audio_mime_type: str,
+        pending: PendingConfirmContext,
+    ) -> Decision2Result:
+        url = self._generate_content_url(self._settings.gemini_flash_lite_model)
+        context_note = (
+            self._confirmation_context_note(pending) + " Only return the strict JSON schema."
+        )
+        parts: list[dict[str, Any]] = [{"text": context_note}]
+        if text:
+            parts.append({"text": f"Driver reply: {text}"})
+        if audio_base64:
+            parts.append(
+                {
+                    "inlineData": {
+                        "mimeType": audio_mime_type,
+                        "data": audio_base64,
+                    }
+                }
+            )
+        payload: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {
+                "temperature": 0.0,
+                "thinkingConfig": {"thinkingBudget": 0},
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "choice": {
+                            "type": "STRING",
+                            "enum": list(DECISION_2_OPTIONS),
+                        },
+                        "confidence": {
+                            "type": "NUMBER",
+                        },
+                    },
+                    "required": ["choice"],
+                },
+            },
+        }
+        data = self._post_json(url, payload)
+        parsed = self._extract_generate_content_json(data, label="Vertex AI confirmation")
+        raw_choice = str(parsed.get("choice") or "UNRELATED")
+        choice = raw_choice if raw_choice in DECISION_2_OPTIONS else "UNRELATED"
+        return Decision2Result(
+            choice=choice,
+            confidence=self._parse_optional_confidence(parsed.get("confidence")),
+        )
+
+    def _classify_confirmation_vertex_decisions(
+        self,
+        *,
+        text: str | None,
+        audio_base64: str | None,
+        audio_mime_type: str,
+        pending: PendingConfirmContext,
+    ) -> Decision2Result:
+        context_note = self._confirmation_context_note(pending)
+        decisions_mime: str | None = None
+        if audio_base64:
+            decisions_mime = self._decisions_audio_mime(audio_mime_type)
+            if decisions_mime is None:
+                raise ValueError("audio mime type is not supported by Vertex AI Decisions API")
+
+        # Text-only uses the verified string `input`. Audio uses the official
+        # multimodal content-block array (`type`/`text`/`mime_type`/`data`).
+        if audio_base64:
+            input_payload: str | list[dict[str, Any]] = [{"type": "text", "text": context_note}]
+            if text:
+                input_payload.append({"type": "text", "text": f"Driver reply: {text}"})
+            input_payload.append(
+                {
+                    "type": "audio",
+                    "mime_type": decisions_mime,
+                    "data": audio_base64,
+                }
+            )
+        else:
+            input_payload = context_note
+            if text:
+                input_payload = f"{context_note} Driver reply: {text}"
+
+        payload: dict[str, Any] = {
+            "model": self._settings.gemini_decision_model,
+            "input": input_payload,
+            "questions": {
+                "confirmation": {
+                    "type": "choice",
+                    "instructions": context_note,
+                    "criteria": dict(_VERTEX_DECISIONS_CRITERIA),
+                }
+            },
+        }
+        data = self._post_json(self._vertex_decisions_url(), payload)
+        answers = data.get("answers")
+        if not isinstance(answers, dict) or not answers:
+            raise ValueError("Vertex AI Decisions API returned empty answers")
+        answer = answers.get("confirmation")
+        if not isinstance(answer, dict):
+            raise ValueError("Vertex AI Decisions API returned no confirmation answer")
+        raw_choice = str(answer.get("choice") or "")
+        if raw_choice not in _VERTEX_DECISIONS_CRITERIA:
+            raise ValueError("Vertex AI Decisions API returned an unexpected confirmation choice")
+        return Decision2Result(
+            choice=raw_choice,
+            confidence=self._parse_optional_confidence(answer.get("confidence")),
+        )
+
     def classify_confirmation(
         self,
         *,
@@ -250,64 +456,39 @@ class GeminiRestClient:
         pending: PendingConfirmContext,
     ) -> Decision2Result:
         if self._is_vertex_ai:
-            url = self._generate_content_url(self._settings.gemini_flash_lite_model)
-            context_note = (
-                "You are a confirmation classifier for a Hong Kong Cantonese driving copilot. "
-                "Only return the strict JSON schema. "
-                f"Pending confirmation intent={pending.intent.value}"
-                + (f", target={pending.target_name}" if pending.target_name else "")
-                + ". Choose the driver's response to the pending diversion/navigation "
-                "confirmation prompt. "
-                "Only choose CONFIRM_NO when the driver explicitly declines, refuses to divert, "
-                "or asks to stay on the original route (e.g., 唔去、唔要、繼續原路). "
-                "If the utterance is cabin chitchat, remarks about weather/traffic/traffic lights "
-                "(e.g., 哇前面紅綠燈塞死晒), background speech, or anything unrelated to the "
-                "pending confirmation, you MUST choose UNRELATED."
-            )
-            parts: list[dict[str, Any]] = [{"text": context_note}]
-            if text:
-                parts.append({"text": f"Driver reply: {text}"})
-            if audio_base64:
-                parts.append(
-                    {
-                        "inlineData": {
-                            "mimeType": audio_mime_type,
-                            "data": audio_base64,
-                        }
-                    }
+            can_use_decisions = True
+            if audio_base64 and self._decisions_audio_mime(audio_mime_type) is None:
+                can_use_decisions = False
+                logger.warning(
+                    "Vertex AI Decisions API does not support this confirmation audio type; "
+                    "falling back to generateContent"
                 )
-            payload: dict[str, Any] = {
-                "contents": [{"role": "user", "parts": parts}],
-                "generationConfig": {
-                    "temperature": 0.0,
-                    "thinkingConfig": {"thinkingBudget": 0},
-                    "responseMimeType": "application/json",
-                    "responseSchema": {
-                        "type": "OBJECT",
-                        "properties": {
-                            "choice": {
-                                "type": "STRING",
-                                "enum": list(DECISION_2_OPTIONS),
-                            },
-                            "confidence": {
-                                "type": "NUMBER",
-                            },
-                        },
-                        "required": ["choice"],
-                    },
-                },
-            }
-            data = self._post_json(url, payload)
-            parsed = self._extract_generate_content_json(data, label="Vertex AI confirmation")
-            raw_choice = str(parsed.get("choice") or "UNRELATED")
-            choice = raw_choice if raw_choice in DECISION_2_OPTIONS else "UNRELATED"
-            raw_conf = parsed.get("confidence")
-            confidence = (
-                float(raw_conf)
-                if not isinstance(raw_conf, bool) and isinstance(raw_conf, (int, float))
-                else None
+            if can_use_decisions:
+                try:
+                    return self._classify_confirmation_vertex_decisions(
+                        text=text,
+                        audio_base64=audio_base64,
+                        audio_mime_type=audio_mime_type,
+                        pending=pending,
+                    )
+                except urllib.error.HTTPError as error:
+                    logger.warning(
+                        "Vertex AI Decisions API confirmation HTTP error: status=%s; "
+                        "falling back to generateContent",
+                        error.code,
+                    )
+                except Exception as error:
+                    logger.warning(
+                        "Vertex AI Decisions API confirmation failed (%s); "
+                        "falling back to generateContent",
+                        type(error).__name__,
+                    )
+            return self._classify_confirmation_generate_content(
+                text=text,
+                audio_base64=audio_base64,
+                audio_mime_type=audio_mime_type,
+                pending=pending,
             )
-            return Decision2Result(choice=choice, confidence=confidence)
 
         base_url = self._settings.gemini_api_base_url.rstrip("/")
         url = f"{base_url}/decisions"
