@@ -418,6 +418,7 @@ class ScoringConfigApiTests(unittest.TestCase):
         )
         self.settings = Settings(
             internal_api_key="test-key",
+            admin_api_key="test-admin-key",
             gcs_state_bucket="unused",
             crowd_ip_hash_secret="test-secret",
         )
@@ -431,17 +432,70 @@ class ScoringConfigApiTests(unittest.TestCase):
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.headers = {"X-Internal-API-Key": "test-key"}
+        self.admin_headers = {"X-Admin-API-Key": "test-admin-key"}
 
     def tearDown(self) -> None:
         self.client.__exit__(None, None, None)
 
     def test_auth_required_on_new_endpoints(self) -> None:
+        # Mobile/client endpoint requires X-Internal-API-Key and rejects X-Admin-API-Key.
         self.assertEqual(self.client.get("/v1/scoring/config").status_code, 401)
         self.assertEqual(
-            self.client.put("/v1/admin/scoring/config", json={"updated_by": "x"}).status_code,
+            self.client.get("/v1/scoring/config", headers=self.admin_headers).status_code,
             401,
         )
-        self.assertEqual(self.client.post("/v1/admin/scoring/rollback", json={}).status_code, 401)
+        self.assertEqual(
+            self.client.get("/v1/scoring/config", headers=self.headers).status_code,
+            200,
+        )
+
+        # Admin endpoints reject missing key, wrong X-Admin-API-Key, and mobile X-Internal-API-Key.
+        wrong_admin = {"X-Admin-API-Key": "wrong-admin-key"}
+        for bad_headers in ({}, wrong_admin, self.headers):
+            get_resp = self.client.get("/v1/admin/scoring/config", headers=bad_headers)
+            self.assertEqual(get_resp.status_code, 401)
+            self.assertEqual(get_resp.json(), {"detail": "Invalid admin API key"})
+
+            put_resp = self.client.put(
+                "/v1/admin/scoring/config",
+                headers=bad_headers,
+                json={"updated_by": "x"},
+            )
+            self.assertEqual(put_resp.status_code, 401)
+            self.assertEqual(put_resp.json(), {"detail": "Invalid admin API key"})
+
+            rb_resp = self.client.post(
+                "/v1/admin/scoring/rollback",
+                headers=bad_headers,
+                json={},
+            )
+            self.assertEqual(rb_resp.status_code, 401)
+            self.assertEqual(rb_resp.json(), {"detail": "Invalid admin API key"})
+
+    def test_admin_endpoints_fail_closed_503_when_admin_key_unconfigured(self) -> None:
+        settings = Settings(
+            internal_api_key="test-key",
+            admin_api_key="",
+            gcs_state_bucket="unused",
+            crowd_ip_hash_secret="test-secret",
+        )
+        app = create_app(
+            settings,
+            repository=_MemoryFirestoreRepo(settings, _FakeFirestoreClient({})),
+            snapshots=self.snapshots,
+        )
+        with TestClient(app) as client:
+            for hdrs in (
+                {},
+                {"X-Internal-API-Key": "test-key"},
+                {"X-Admin-API-Key": "test-key"},
+            ):
+                resp = client.get("/v1/admin/scoring/config", headers=hdrs)
+                self.assertEqual(resp.status_code, 503)
+                self.assertEqual(resp.json(), {"detail": "Admin API key not configured"})
+            # Mobile endpoint stays unaffected.
+            mobile = client.get("/v1/scoring/config", headers={"X-Internal-API-Key": "test-key"})
+            self.assertEqual(mobile.status_code, 200)
 
     def test_get_update_canary_and_rollback_endpoints(self) -> None:
         # Initial default config.
@@ -456,7 +510,7 @@ class ScoringConfigApiTests(unittest.TestCase):
         # Out-of-bounds update must be rejected with 422.
         bad_resp = self.client.put(
             "/v1/admin/scoring/config",
-            headers=self.headers,
+            headers=self.admin_headers,
             json={
                 "active_weights": {"w_dist": 999.0},
                 "updated_by": "tester",
@@ -468,7 +522,7 @@ class ScoringConfigApiTests(unittest.TestCase):
         # Valid update bumps version, stores v1 in history, adds MK overlay and canary.
         update_resp = self.client.put(
             "/v1/admin/scoring/config",
-            headers=self.headers,
+            headers=self.admin_headers,
             json={
                 "active_weights": {"w_dist": 70.0, "w_vac": 25.0},
                 "overlays": [
@@ -561,29 +615,77 @@ class ScoringConfigApiTests(unittest.TestCase):
         self.assertEqual(self.settings.w_dist, 50)
         self.assertEqual(self.settings.w_vac, 40)
 
-        # Disable canary only.
+        # Disable canary only and verify residual canary fields are cleared.
         stop_canary = self.client.post(
             "/v1/admin/scoring/rollback",
-            headers=self.headers,
+            headers=self.admin_headers,
             json={"disable_canary_only": True, "updated_by": "oncall"},
         )
         self.assertEqual(stop_canary.status_code, 200)
-        self.assertEqual(stop_canary.json()["canary_rollout_pct"], 0)
-        self.assertEqual(stop_canary.json()["active_version"], "v2")
+        stop_data = stop_canary.json()
+        self.assertEqual(stop_data["canary_rollout_pct"], 0)
+        self.assertIsNone(stop_data["canary_version"])
+        self.assertIsNone(stop_data["canary_weights"])
+        self.assertEqual(stop_data["active_version"], "v2")
+        stored_after_stop = self.firestore_client.collections["system_config"]["scoring_config"]
+        self.assertEqual(stored_after_stop["canary_rollout_pct"], 0)
+        self.assertIsNone(stored_after_stop["canary_version"])
+        self.assertIsNone(stored_after_stop["canary_weights"])
 
         # Unknown target_version returns 404.
         missing_ver = self.client.post(
             "/v1/admin/scoring/rollback",
-            headers=self.headers,
+            headers=self.admin_headers,
             json={"target_version": "v999"},
         )
         self.assertEqual(missing_ver.status_code, 404)
 
-        # Default rollback restores previous active version (v1).
+        # Re-enable canary before testing full rollback to previous active version (v1).
+        re_canary = self.client.put(
+            "/v1/admin/scoring/config",
+            headers=self.admin_headers,
+            json={
+                "canary_version": "v3-canary",
+                "canary_weights": {"w_dist": 20.0, "w_vac": 80.0},
+                "canary_rollout_pct": 15,
+                "updated_by": "kenny",
+                "change_reason": "canary before full rollback",
+            },
+        )
+        self.assertEqual(re_canary.status_code, 200)
+        self.assertEqual(re_canary.json()["canary_rollout_pct"], 15)
+
+        # Default rollback restores previous active version (v2) and clears canary fields.
+        rb_prev = self.client.post(
+            "/v1/admin/scoring/rollback",
+            headers=self.admin_headers,
+            json={"updated_by": "oncall", "change_reason": "restore previous"},
+        )
+        self.assertEqual(rb_prev.status_code, 200)
+        rb_prev_data = rb_prev.json()
+        self.assertEqual(rb_prev_data["active_version"], "v2")
+        self.assertEqual(rb_prev_data["canary_rollout_pct"], 0)
+        self.assertIsNone(rb_prev_data["canary_version"])
+        self.assertIsNone(rb_prev_data["canary_weights"])
+
+        # Re-enable canary and test target_version rollback to v1 clears canary fields too.
+        re_canary_2 = self.client.put(
+            "/v1/admin/scoring/config",
+            headers=self.admin_headers,
+            json={
+                "canary_version": "v4-canary",
+                "canary_weights": {"w_dist": 25.0, "w_vac": 75.0},
+                "canary_rollout_pct": 10,
+                "updated_by": "kenny",
+                "change_reason": "canary before target rollback",
+            },
+        )
+        self.assertEqual(re_canary_2.status_code, 200)
+
         rb_resp = self.client.post(
             "/v1/admin/scoring/rollback",
-            headers=self.headers,
-            json={"updated_by": "oncall", "change_reason": "restore v1"},
+            headers=self.admin_headers,
+            json={"target_version": "v1", "updated_by": "oncall", "change_reason": "restore v1"},
         )
         self.assertEqual(rb_resp.status_code, 200)
         rb_data = rb_resp.json()
@@ -591,6 +693,8 @@ class ScoringConfigApiTests(unittest.TestCase):
         self.assertEqual(rb_data["active_weights"]["w_dist"], 50.0)
         self.assertEqual(rb_data["overlays"], [])
         self.assertEqual(rb_data["canary_rollout_pct"], 0)
+        self.assertIsNone(rb_data["canary_version"])
+        self.assertIsNone(rb_data["canary_weights"])
 
     def test_backward_compat_and_experiment_label_persistence(self) -> None:
         # Legacy /v1/recommend-and-route without context fields still works.

@@ -778,13 +778,13 @@
         </div>
         <div class="auth-controls">
           <input
-            id="api-key-input"
+            id="admin-api-key-input"
             class="input-key"
             type="password"
             autocomplete="off"
             spellcheck="false"
-            placeholder="輸入 X-Internal-API-Key"
-            aria-label="X-Internal-API-Key"
+            placeholder="輸入 X-Admin-API-Key"
+            aria-label="X-Admin-API-Key"
           />
           <input
             id="operator-input"
@@ -833,7 +833,7 @@
 
       <div id="draft-banner" class="banner banner-warn hidden"></div>
       <div id="weights-container">
-        <div class="empty-state">請先喺頂部輸入 X-Internal-API-Key 並撳「連線載入」讀取現行參數設定。</div>
+        <div class="empty-state">請先喺頂部輸入 X-Admin-API-Key 並撳「連線載入」讀取現行參數設定。</div>
       </div>
 
       <div class="subsection">
@@ -1013,8 +1013,8 @@
     (function () {
       "use strict";
 
-      // API Key lives strictly inside this closure memory variable (never persisted).
-      let apiKey = "";
+      // Admin API Key lives strictly inside this closure memory variable (never persisted).
+      let adminApiKey = "";
       let configState = null;
       let draftWeights = {};
       let draftOverlays = [];
@@ -1161,12 +1161,12 @@
       }
 
       async function apiFetch(path, options) {
-        if (!apiKey) {
-          throw new Error("請先輸入 X-Internal-API-Key");
+        if (!adminApiKey) {
+          throw new Error("請先輸入 X-Admin-API-Key");
         }
         const opts = Object.assign({ method: "GET" }, options || {});
         const headers = Object.assign(
-          { "X-Internal-API-Key": apiKey },
+          { "X-Admin-API-Key": adminApiKey },
           opts.body ? { "Content-Type": "application/json" } : {},
           opts.headers || {}
         );
@@ -1288,7 +1288,7 @@
       function renderWeights() {
         const container = el("weights-container");
         if (!configState) {
-          container.innerHTML = '<div class="empty-state">請先喺頂部輸入 X-Internal-API-Key 並撳「連線載入」讀取現行參數設定。</div>';
+          container.innerHTML = '<div class="empty-state">請先喺頂部輸入 X-Admin-API-Key 並撳「連線載入」讀取現行參數設定。</div>';
           return;
         }
         const bounds = configState.bounds || {};
@@ -1999,12 +1999,12 @@
       }
 
       async function handleConnect() {
-        const supplied = el("api-key-input").value.trim();
+        const supplied = el("admin-api-key-input").value.trim();
         if (!supplied) {
-          setBanner("global-banner", "請先輸入 X-Internal-API-Key。", "warn");
+          setBanner("global-banner", "請先輸入 X-Admin-API-Key。", "warn");
           return;
         }
-        apiKey = supplied;
+        adminApiKey = supplied;
         setBanner("global-banner", "", "");
         try {
           el("connect-btn").disabled = true;
@@ -2013,7 +2013,7 @@
           showToast("已連線並載入設定（Active: " + cfg.active_version + "）。", "success");
           await loadScorecard();
         } catch (err) {
-          apiKey = "";
+          adminApiKey = "";
           setConnectedUi(false);
           setBanner("global-banner", err.message, "danger");
           showToast(err.message, "danger");
@@ -2024,7 +2024,7 @@
 
       // Event bindings
       el("connect-btn").addEventListener("click", handleConnect);
-      el("api-key-input").addEventListener("keydown", (evt) => {
+      el("admin-api-key-input").addEventListener("keydown", (evt) => {
         if (evt.key === "Enter") handleConnect();
       });
 
@@ -2072,7 +2072,7 @@
           document.querySelectorAll(".seg-btn[data-mode]").forEach((other) => {
             other.classList.toggle("active", other === btn);
           });
-          if (apiKey && configState) {
+          if (adminApiKey && configState) {
             loadScorecard();
           }
         });

@@ -32,11 +32,13 @@ class _DummySnapshots:
 
 def _build_client(
     *,
-    api_key: str = "super-secret-dashboard-key",
+    internal_api_key: str = "mobile-internal-key",
+    admin_api_key: str = "super-secret-dashboard-admin-key",
     store: ScoringConfigStore | None = None,
 ) -> tuple[TestClient, ScoringConfigStore, dict[str, str]]:
     cfg = Settings(
-        internal_api_key=api_key,
+        internal_api_key=internal_api_key,
+        admin_api_key=admin_api_key,
         gcs_state_bucket="unused-bucket",
         voice_cloud_enabled=False,
     )
@@ -47,13 +49,17 @@ def _build_client(
         snapshots=_DummySnapshots(),  # type: ignore[arg-type]
         scoring_config_store=resolved_store,
     )
-    headers = {"X-Internal-API-Key": api_key}
+    headers = {"X-Admin-API-Key": admin_api_key}
     return TestClient(app), resolved_store, headers
 
 
 def test_dashboard_html_public_shell_security_headers_and_no_storage() -> None:
-    secret_key = "super-secret-dashboard-key"
-    raw_client, _store, _headers = _build_client(api_key=secret_key)
+    internal_key = "mobile-internal-key"
+    admin_key = "super-secret-dashboard-admin-key"
+    raw_client, _store, _headers = _build_client(
+        internal_api_key=internal_key,
+        admin_api_key=admin_key,
+    )
     with raw_client as client:
         resp = client.get("/admin/scoring-dashboard")
         assert resp.status_code == 200
@@ -63,7 +69,10 @@ def test_dashboard_html_public_shell_security_headers_and_no_storage() -> None:
         assert resp.headers.get("referrer-policy") == "no-referrer"
 
         html = resp.text
-        assert secret_key not in html
+        assert admin_key not in html
+        assert internal_key not in html
+        assert "X-Admin-API-Key" in html
+        assert "X-Internal-API-Key" not in html
         assert "localStorage" not in html
         assert "sessionStorage" not in html
         assert "document.cookie" not in html
@@ -78,28 +87,37 @@ def test_dashboard_html_public_shell_security_headers_and_no_storage() -> None:
         assert head_resp.headers.get("x-frame-options") == "DENY"
 
 
-def test_dashboard_html_available_even_when_internal_api_key_missing() -> None:
-    raw_client, _store, _headers = _build_client(api_key="")
+def test_dashboard_html_available_even_when_admin_api_key_missing() -> None:
+    raw_client, _store, _headers = _build_client(
+        internal_api_key="mobile-internal-key",
+        admin_api_key="",
+    )
     with raw_client as client:
         dash = client.get("/admin/scoring-dashboard")
         assert dash.status_code == 200
         assert "text/html" in dash.headers.get("content-type", "")
 
-        cfg_resp = client.get("/v1/admin/scoring/config")
-        assert cfg_resp.status_code == 503
+        for hdrs in (
+            {},
+            {"X-Internal-API-Key": "mobile-internal-key"},
+            {"X-Admin-API-Key": "mobile-internal-key"},
+        ):
+            cfg_resp = client.get("/v1/admin/scoring/config", headers=hdrs)
+            assert cfg_resp.status_code == 503
+            assert cfg_resp.json() == {"detail": "Admin API key not configured"}
 
 
 def test_admin_get_scoring_config_auth_and_payload_schema() -> None:
     raw_client, store, headers = _build_client()
     with raw_client as client:
-        assert client.get("/v1/admin/scoring/config").status_code == 401
-        assert (
-            client.get(
-                "/v1/admin/scoring/config",
-                headers={"X-Internal-API-Key": "wrong-key"},
-            ).status_code
-            == 401
-        )
+        for bad_headers in (
+            {},
+            {"X-Admin-API-Key": "wrong-key"},
+            {"X-Internal-API-Key": "mobile-internal-key"},
+        ):
+            bad_resp = client.get("/v1/admin/scoring/config", headers=bad_headers)
+            assert bad_resp.status_code == 401
+            assert bad_resp.json() == {"detail": "Invalid admin API key"}
 
         initial = client.get("/v1/admin/scoring/config", headers=headers)
         assert initial.status_code == 200
@@ -227,6 +245,8 @@ def test_end_to_end_canary_dry_run_bad_auto_rollback_preserves_active() -> None:
 
         cfg_after = client.get("/v1/admin/scoring/config", headers=headers).json()
         assert cfg_after["canary_rollout_pct"] == 0
+        assert cfg_after["canary_version"] is None
+        assert cfg_after["canary_weights"] is None
         assert ScoringWeights.model_validate(cfg_after["active_weights"]) == baseline_weights
         assert cfg_after["active_version"] == cfg_before["active_version"]
         assert cfg_after["updated_by"] == "dashboard-guard"
@@ -242,6 +262,9 @@ def test_advisor_propose_never_mutates_and_history_rollback_restores_version() -
             headers=headers,
             json={
                 "active_weights": v2_weights.model_dump(),
+                "canary_version": "v2-canary",
+                "canary_weights": ScoringWeights(w_dist=40.0, w_vac=50.0).model_dump(),
+                "canary_rollout_pct": 10,
                 "updated_by": "ops",
                 "change_reason": "bump_to_v2",
             },
@@ -278,4 +301,6 @@ def test_advisor_propose_never_mutates_and_history_rollback_restores_version() -
         restored = client.get("/v1/admin/scoring/config", headers=headers).json()
         assert restored["active_version"] == "v1"
         assert restored["canary_rollout_pct"] == 0
+        assert restored["canary_version"] is None
+        assert restored["canary_weights"] is None
         assert ScoringWeights.model_validate(restored["active_weights"]) == ScoringWeights()

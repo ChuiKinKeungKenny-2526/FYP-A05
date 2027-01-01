@@ -131,10 +131,12 @@ def _build_test_client(
     store: ScoringConfigStore | None = None,
     scorecard_service: ScorecardService | None = None,
     tuning_advisor: TuningAdvisor | None = None,
-    api_key: str = "test-admin-key",
+    internal_api_key: str = "test-internal-key",
+    admin_api_key: str = "test-admin-key",
 ) -> tuple[TestClient, ScoringConfigStore, dict[str, str]]:
     cfg = Settings(
-        internal_api_key=api_key,
+        internal_api_key=internal_api_key,
+        admin_api_key=admin_api_key,
         gcs_state_bucket="unused-bucket",
         voice_cloud_enabled=False,
     )
@@ -147,7 +149,7 @@ def _build_test_client(
         scorecard_service=scorecard_service,
         tuning_advisor=tuning_advisor,
     )
-    headers = {"X-Internal-API-Key": api_key}
+    headers = {"X-Admin-API-Key": admin_api_key}
     return TestClient(app), resolved_store, headers
 
 
@@ -555,12 +557,51 @@ def test_sanitize_proposal_payload_handles_non_dict_safely() -> None:
 # --------------------------------------------------------------------------- Admin API Endpoints
 
 
-def test_admin_endpoints_require_internal_api_key() -> None:
+def test_admin_endpoints_require_admin_api_key_and_fail_closed() -> None:
     raw_client, _store, _headers = _build_test_client()
     with raw_client as client:
-        assert client.get("/v1/admin/scoring/scorecard").status_code == 401
-        assert client.post("/v1/admin/scoring/advisor/propose").status_code == 401
-        assert client.post("/v1/admin/scoring/canary/evaluate-and-guard").status_code == 401
+        for bad_headers in (
+            {},
+            {"X-Internal-API-Key": "test-internal-key"},
+            {"X-Admin-API-Key": "wrong-admin-key"},
+        ):
+            sc = client.get("/v1/admin/scoring/scorecard", headers=bad_headers)
+            assert sc.status_code == 401
+            assert sc.json() == {"detail": "Invalid admin API key"}
+
+            adv = client.post("/v1/admin/scoring/advisor/propose", headers=bad_headers)
+            assert adv.status_code == 401
+            assert adv.json() == {"detail": "Invalid admin API key"}
+
+            grd = client.post(
+                "/v1/admin/scoring/canary/evaluate-and-guard",
+                headers=bad_headers,
+            )
+            assert grd.status_code == 401
+            assert grd.json() == {"detail": "Invalid admin API key"}
+
+    # Fail-closed 503 when admin_api_key is empty even if internal_api_key is configured.
+    unconfigured_client, _store2, _headers2 = _build_test_client(
+        internal_api_key="test-internal-key",
+        admin_api_key="",
+    )
+    with unconfigured_client as client:
+        for hdrs in (
+            {},
+            {"X-Internal-API-Key": "test-internal-key"},
+            {"X-Admin-API-Key": "test-internal-key"},
+        ):
+            sc = client.get("/v1/admin/scoring/scorecard", headers=hdrs)
+            assert sc.status_code == 503
+            assert sc.json() == {"detail": "Admin API key not configured"}
+
+            adv = client.post("/v1/admin/scoring/advisor/propose", headers=hdrs)
+            assert adv.status_code == 503
+            assert adv.json() == {"detail": "Admin API key not configured"}
+
+            grd = client.post("/v1/admin/scoring/canary/evaluate-and-guard", headers=hdrs)
+            assert grd.status_code == 503
+            assert grd.json() == {"detail": "Admin API key not configured"}
 
 
 def test_scorecard_endpoint_dry_run_and_unavailable_fallback() -> None:
@@ -680,11 +721,15 @@ def test_canary_evaluate_and_guard_rollback_semantics() -> None:
         assert body_bad_rb["evaluation"]["verdict"] == "FAIL_AUTO_ROLLBACK"
         assert body_bad_rb["rollback_executed"] is True
         assert body_bad_rb["scoring_config"]["canary_rollout_pct"] == 0
+        assert body_bad_rb["scoring_config"]["canary_version"] is None
+        assert body_bad_rb["scoring_config"]["canary_weights"] is None
         assert body_bad_rb["scoring_config"]["active_version"] == setup_doc.active_version
         assert ScoringWeights.model_validate(body_bad_rb["scoring_config"]["active_weights"]) == active_weights
 
     # Persisted state in store reflects disabled Canary and intact active weights.
     persisted = asyncio.run(store.get_config(force_refresh=True))
     assert persisted.canary_rollout_pct == 0
+    assert persisted.canary_version is None
+    assert persisted.canary_weights is None
     assert persisted.active_version == setup_doc.active_version
     assert persisted.active_weights == active_weights
