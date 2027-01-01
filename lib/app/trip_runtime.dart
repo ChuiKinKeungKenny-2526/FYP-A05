@@ -22,6 +22,7 @@ import '../core/preferences/preference_manager.dart';
 import '../core/poi/local_poi_trie.dart';
 import '../core/poi/poi_name_resolver.dart';
 import '../core/poi/stt_typo.dart';
+import '../core/scoring/scoring_config_sync_service.dart';
 import '../core/trip/api_client_sync_api.dart';
 import '../core/trip/today_trip_store.dart';
 import '../core/trip/today_trip_sync.dart';
@@ -70,6 +71,9 @@ class TripRuntime {
 
   /// 離線公共設施資料集快取（`assets/utility/` 7 類 JSON + `manifest.json`）。
   UtilityDatasetStore utilityStore = UtilityDatasetStore();
+
+  /// 非阻塞遠端評分權重同步服務（`GET /v1/scoring/config`＋本地快取）。
+  ScoringConfigSyncService scoringConfigSync = ScoringConfigSyncService();
 
   /// 測試用：覆寫已附著 runtime 嘅 baseUrl／apiKey，驗證 Tag Demo 雲端拉取與回報路由。
   @visibleForTesting
@@ -374,6 +378,7 @@ class TripRuntime {
     };
     _resolver = await loadPoiResolver();
     utilityStore.attachPrefs(prefs);
+    scoringConfigSync.attachPrefs(prefs);
     _prefs = prefs;
     platform = tripPlatform;
     store = tripStore;
@@ -381,8 +386,23 @@ class TripRuntime {
     unawaited(refreshWakeWordState());
     unawaited(utilityStore.loadManifest());
     unawaited(utilityStore.checkManifestUpdateInBackground());
+    unawaited(_syncScoringConfigInBackground());
     if (tagDemoEnabled) {
       unawaited(_refreshDemoScenario());
+    }
+  }
+
+  Future<void> _syncScoringConfigInBackground({String? sessionId}) async {
+    if (!modeInfo.liveApi) return;
+    final result = await scoringConfigSync.syncConfig(
+      baseUrl: _baseUrl,
+      apiKey: _apiKey,
+      sessionId: sessionId,
+      perkMode: _preferenceCode,
+      isOnline: controller?.network.isOnline() ?? true,
+    );
+    if (sessionId != null && result.updated && controller?.sessionId == sessionId) {
+      controller?.applySyncedScoringMetadata(result.config);
     }
   }
 
@@ -451,6 +471,8 @@ class TripRuntime {
       network: network,
       resolver: _resolver,
       navEngine: engine,
+      scoringConfigSync: scoringConfigSync,
+      onSessionStarted: (sessionId) => unawaited(_syncScoringConfigInBackground(sessionId: sessionId)),
       utilityStore: utilityStore,
       cloudOnlyVoiceTest: cloudOnlyVoiceTest,
     );

@@ -81,6 +81,8 @@ class _CountingSync implements SyncApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) async {
     tripPosts += 1;
     debugPrint('HKP_FEEDBACK_FIXTURE trip_report posts=$tripPosts session=$sessionId');

@@ -75,6 +75,8 @@ class _NoSync implements SyncApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) async => const CallOutcome(
     succeeded: false,
     httpStatus: 500,

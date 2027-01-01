@@ -103,6 +103,8 @@ class TodayTripSync {
               perkNotes: notes,
               tripTimestampSec: tripTs,
               issueTags: parsed.issueTags,
+              configVersion: parsed.configVersion ?? fresh.configVersion,
+              experimentArm: parsed.experimentArm ?? fresh.experimentArm,
             );
     } catch (_) {
       outcome = null;
@@ -214,6 +216,8 @@ class ParsedReport {
     required this.perkNotes,
     required this.tripTimestampSec,
     this.issueTags = const [],
+    this.configVersion,
+    this.experimentArm,
   });
 
   final String sessionId;
@@ -223,6 +227,8 @@ class ParsedReport {
   final String perkNotes;
   final int tripTimestampSec;
   final List<String> issueTags;
+  final String? configVersion;
+  final String? experimentArm;
 }
 
 ParsedReport? parseTripReportPayload(String payloadJson) {
@@ -236,6 +242,13 @@ ParsedReport? parseTripReportPayload(String payloadJson) {
     String str(String a, String b) {
       final value = decoded[a] ?? decoded[b];
       return value is String ? value : '';
+    }
+
+    String? optStr(String a, String b) {
+      final value = decoded[a] ?? decoded[b];
+      if (value is! String) return null;
+      final trimmed = value.trim();
+      return trimmed.isEmpty ? null : trimmed;
     }
 
     int readInt(String a, String b) {
@@ -263,6 +276,8 @@ ParsedReport? parseTripReportPayload(String payloadJson) {
       perkNotes: str('perk_notes', 'perkNotes'),
       tripTimestampSec: readInt('trip_timestamp', 'tripTimestamp'),
       issueTags: List<String>.unmodifiable(issueTags),
+      configVersion: optStr('config_version', 'configVersion'),
+      experimentArm: optStr('experiment_arm', 'experimentArm'),
     );
   } catch (_) {
     return null;

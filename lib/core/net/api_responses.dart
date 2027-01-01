@@ -82,6 +82,8 @@ class ApiResponses {
       cards: cards,
       awaitVoiceReply: root['await_voice_reply'] == true,
       spokenCue: topCue,
+      configVersion: _nonBlankString(root['config_version'])?.trim(),
+      experimentArm: _experimentArmOrNull(root['experiment_arm']),
     );
   }
 
@@ -168,6 +170,13 @@ class ApiResponses {
   static String? _nonBlankString(Object? value) {
     if (value is! String || value.trim().isEmpty) return null;
     return value;
+  }
+
+  static String? _experimentArmOrNull(Object? value) {
+    if (value is! String) return null;
+    final normalized = value.trim().toLowerCase();
+    if (normalized == 'active' || normalized == 'canary') return normalized;
+    return null;
   }
 
   static String _stringOr(Object? value, String fallback) =>
