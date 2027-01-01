@@ -37,6 +37,8 @@ class _RecordingSync implements SyncApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) async {
     reports.add({
       'session_id': sessionId,
@@ -90,6 +92,8 @@ class _FailingSync extends _RecordingSync {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) async {
     reports.add({'session_id': sessionId});
     return const CallOutcome(

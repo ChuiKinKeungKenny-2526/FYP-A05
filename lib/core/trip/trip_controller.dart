@@ -65,6 +65,8 @@ class TripSnapshot {
     this.pendingDiversion,
     this.previousTripContext,
     this.cloudOnlyVoiceTest = false,
+    this.configVersion,
+    this.experimentArm,
   });
 
   final TripState state;
@@ -146,6 +148,12 @@ class TripSnapshot {
 
   /// 設定頁「純雲端語音判斷（測試）」開關狀態。
   final bool cloudOnlyVoiceTest;
+
+  /// 當前 session 生效嘅評分設定版本（null＝未取得／預設）。
+  final String? configVersion;
+
+  /// 當前 session 生效嘅實驗分組（`'active'` / `'canary'`，null＝未取得／預設）。
+  final String? experimentArm;
 }
 
 /// 改目的地時舊車位鎖嘅釋放狀態（合約 v2 `DESTINATION_CHANGED`）。
@@ -194,6 +202,9 @@ class TripController {
     this.resolver,
     NavEngine? navEngine,
     ParkingScoringEngine? scoringEngine,
+    this.scoringConfigSync,
+    this.onInteractionSignal,
+    this.onSessionStarted,
     UtilityDatasetStore? utilityStore,
     this._cloudOnlyVoiceTest = false,
     String Function()? sessionIdFactory,
@@ -218,7 +229,27 @@ class TripController {
   final PoiNameResolver? resolver;
   final NavEngine navEngine;
   final ParkingScoringEngine scoringEngine;
+  final ScoringConfigSyncService? scoringConfigSync;
+  final void Function(ScoringInteractionSignal signal)? onInteractionSignal;
+  final void Function(String sessionId)? onSessionStarted;
   final UtilityDatasetStore utilityStore;
+
+  /// Bounded in-memory buffer of implicit card/re-route/abandon signals.
+  final ScoringInteractionSignalBuffer interactionSignalBuffer = ScoringInteractionSignalBuffer();
+
+  /// Active scoring config version captured for the current session.
+  String? activeConfigVersion;
+
+  /// Active experiment arm (`'active'` or `'canary'`) captured for the current session.
+  String? activeExperimentArm;
+
+  ScoringConfig get effectiveScoringConfig => scoringConfigSync?.currentConfig ?? scoringEngine.config;
+
+  String get effectiveConfigVersion => activeConfigVersion ?? effectiveScoringConfig.configVersion;
+
+  String get effectiveExperimentArm => activeExperimentArm ?? effectiveScoringConfig.experimentArm;
+
+  List<ScoringInteractionSignal> get interactionSignals => interactionSignalBuffer.entries;
 
   late final TripStateMachine tsm;
   late final DistanceTracker tracker;
@@ -322,6 +353,8 @@ class TripController {
         pendingDiversion: _pendingDiversion,
         previousTripContext: _previousTripContext,
         cloudOnlyVoiceTest: _cloudOnlyVoiceTest,
+        configVersion: activeConfigVersion,
+        experimentArm: activeExperimentArm,
       );
   HeldLock? heldLock;
   PendingLockRelease? pendingLockRelease;
@@ -370,6 +403,14 @@ class TripController {
     }
     tsm.onFgsStarted();
     platform.applySamplingTier(tracker.tier);
+    if (scoringConfigSync != null) {
+      activeConfigVersion = scoringConfigSync!.currentConfig.configVersion;
+      activeExperimentArm = scoringConfigSync!.currentConfig.experimentArm;
+    }
+    final startedSessionId = outcome.sessionId;
+    if (startedSessionId != null) {
+      onSessionStarted?.call(startedSessionId);
+    }
     // Android SpeechRecognizer 唔做長開熱詞：開程唔開咪，只喺 P 口播後 one-shot 聽追問。
     _emit();
     return outcome;
@@ -1490,6 +1531,13 @@ class TripController {
   }
 
   Future<void> requestRecommendation() {
+    if (cards.isNotEmpty || committedCarparkId != null) {
+      _recordInteractionSignal(
+        selectedRankIndex: null,
+        isRerouteOrAbandon: true,
+        eventType: 're_recommend',
+      );
+    }
     if (tsm.state == TripState.greyBreathing) return retryFromGrey();
     return _recommend(QueryTriggerMode.driverActive, driverAsked: true);
   }
@@ -1497,8 +1545,14 @@ class TripController {
   /// 司機主動確認後先擴大搜尋範圍（不靜默自動擴大）；跨海排除於擴大後依然生效。
   Future<void> expandSearchRadius() async {
     if (_disposed || shutdownInProgress) return;
+    _recordInteractionSignal(
+      selectedRankIndex: null,
+      isRerouteOrAbandon: true,
+      eventType: 'expand_search',
+    );
+    final activeConfig = effectiveScoringConfig;
     final nextRadius = _recommendedExpandedRadiusMeters ??
-        (scoringEngine.config.dMaxMeters * scoringEngine.config.scarcityExpandMultiplier);
+        (activeConfig.dMaxMeters * activeConfig.scarcityExpandMultiplier);
     _searchExpanded = true;
     _expandedSearchRadiusMeters = nextRadius;
     _needsExpansionPrompt = false;
@@ -1718,11 +1772,18 @@ class TripController {
       }
       if (outcome.succeeded) {
         serverIssue = null;
+        final wasSwitchFromCommitted = committedCarparkId != null && committedCarparkId != card.carparkId;
         committedCarparkId = card.carparkId;
         committedCarparkName = card.name;
         final revision = outcome.bodyFields['lock_revision'];
         heldLock = HeldLock(carparkId: card.carparkId, lockRevision: revision is num ? revision.toInt() : null, epoch: capturedEpoch);
         tsm.onCommitSucceeded();
+        _recordInteractionSignal(
+          selectedRankIndex: index,
+          isRerouteOrAbandon: wasSwitchFromCommitted,
+          carparkId: card.carparkId,
+          eventType: wasSwitchFromCommitted ? 'card_switch' : 'card_select',
+        );
         final label = card.name.trim().isEmpty ? card.carparkId : card.name;
         final gate = GateCoordResolver.resolve(
           card,
@@ -1796,6 +1857,8 @@ class TripController {
         nowMs(),
         lockRevision: lock?.lockRevision,
         destinationEpoch: destinationEpoch,
+        configVersion: activeConfigVersion,
+        experimentArm: activeExperimentArm,
       );
       unawaited(_terminalRelease(
         session,
@@ -1809,6 +1872,13 @@ class TripController {
       return;
     }
 
+    if (session != null && cards.isNotEmpty) {
+      _recordInteractionSignal(
+        selectedRankIndex: null,
+        isRerouteOrAbandon: true,
+        eventType: 'trip_abandon',
+      );
+    }
     _abortedSession = session;
     if (session != null && (lock != null || pending != null)) {
       unawaited(_terminalRelease(
@@ -1886,6 +1956,8 @@ class TripController {
         nowMs(),
         lockRevision: heldLock?.lockRevision,
         destinationEpoch: destinationEpoch,
+        configVersion: activeConfigVersion,
+        experimentArm: activeExperimentArm,
       );
       if (network.isOnline()) {
         unawaited(api.releaseSession(session, carparkId, isOnline: true, lockRevision: heldLock?.lockRevision));
@@ -1976,6 +2048,8 @@ class TripController {
     _pendingDiversion = null;
     _previousTripContext = null;
     _resetScoringState();
+    activeConfigVersion = null;
+    activeExperimentArm = null;
     tsm.clearSession();
     tracker.reset();
     detector.reset();
@@ -2094,6 +2168,14 @@ class TripController {
         return;
       }
       serverIssue = null;
+      final remoteConfigVersion = outcome.response?.configVersion;
+      if (remoteConfigVersion != null && remoteConfigVersion.trim().isNotEmpty) {
+        activeConfigVersion = remoteConfigVersion.trim();
+      }
+      final remoteExperimentArm = outcome.response?.experimentArm;
+      if (remoteExperimentArm != null && remoteExperimentArm.trim().isNotEmpty) {
+        activeExperimentArm = remoteExperimentArm.trim().toLowerCase();
+      }
       final rawCandidates = (outcome.response?.cards ?? const <RecommendationCard>[])
           .where((card) => !fullCarparkIds.contains(card.carparkId))
           .map(_forSupply)
@@ -2104,6 +2186,9 @@ class TripController {
       } on ArgumentError {
         pref = DriverPreference.defaultPreference;
       }
+      final activeEngine = scoringConfigSync != null
+          ? ParkingScoringEngine(config: scoringConfigSync!.currentConfig)
+          : scoringEngine;
       final adapted = RecommendationCardAdapter.score(
         cards: rawCandidates,
         response: outcome.response,
@@ -2116,7 +2201,7 @@ class TripController {
         now: DateTime.fromMillisecondsSinceEpoch(nowMs(), isUtc: true),
         searchRadiusMeters: _expandedSearchRadiusMeters,
         alreadyExpanded: _searchExpanded,
-        engine: scoringEngine,
+        engine: activeEngine,
       );
       lastScoringResult = adapted.result;
       _needsExpansionPrompt = adapted.result.needsExpansionPrompt;
@@ -2293,6 +2378,8 @@ class TripController {
     _previousTripContext = null;
     lastRecommendStatus = RecommendQueryStatus.none;
     _resetScoringState();
+    activeConfigVersion = null;
+    activeExperimentArm = null;
     shutdownInProgress = false;
     _emit();
   }
@@ -2337,11 +2424,63 @@ class TripController {
     _pendingDiversion = null;
     _previousTripContext = null;
     _resetScoringState();
+    activeConfigVersion = null;
+    activeExperimentArm = null;
     _lastFix = null;
     _loggedMissingOrigin = false;
     _spokeMissingOrigin = false;
     tracker.reset();
     detector.reset();
+  }
+
+  /// Submits a crowd report tagged with the active session's scoring config
+  /// version and experiment arm (omitted when null).
+  Future<CallOutcome?> submitCrowdReport(String carparkId, String reportType) {
+    final session = tsm.sessionId;
+    if (session == null || session.trim().isEmpty) {
+      return Future<CallOutcome?>.value(null);
+    }
+    return api.submitCrowdReport(
+      session,
+      carparkId,
+      reportType,
+      nowMs() ~/ 1000,
+      configVersion: activeConfigVersion,
+      experimentArm: activeExperimentArm,
+    );
+  }
+
+  /// Applies a freshly synced remote config version/arm when this session has
+  /// not already received one from `/v1/recommend-and-route`.
+  void applySyncedScoringMetadata(ScoringConfig config) {
+    if (_disposed || tsm.sessionId == null) return;
+    if (activeConfigVersion == null || activeConfigVersion == ScoringConfig.defaultConfigVersion) {
+      activeConfigVersion = config.configVersion;
+      activeExperimentArm = config.experimentArm;
+      _emit();
+    }
+  }
+
+  void _recordInteractionSignal({
+    required int? selectedRankIndex,
+    required bool isRerouteOrAbandon,
+    String? carparkId,
+    String? eventType,
+  }) {
+    final session = tsm.sessionId;
+    if (session == null || session.trim().isEmpty) return;
+    final signal = ScoringInteractionSignal(
+      sessionId: session,
+      configVersion: effectiveConfigVersion,
+      experimentArm: effectiveExperimentArm,
+      selectedRankIndex: selectedRankIndex,
+      isRerouteOrAbandon: isRerouteOrAbandon,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(nowMs(), isUtc: true),
+      carparkId: carparkId,
+      eventType: eventType,
+    );
+    interactionSignalBuffer.record(signal);
+    onInteractionSignal?.call(signal);
   }
 
   void _resetScoringState() {

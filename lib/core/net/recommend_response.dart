@@ -15,6 +15,8 @@ class RecommendResponse {
     this.cards = const [],
     this.awaitVoiceReply = false,
     this.spokenCue,
+    this.configVersion,
+    this.experimentArm,
   });
 
   final String status;
@@ -30,6 +32,12 @@ class RecommendResponse {
 
   /// 頂層 spoken_cue（例如冇 viable 卡時嘅擴大範圍提問）。
   final String? spokenCue;
+
+  /// 後端回傳嘅評分設定版本（向下相容，舊後端未回傳時為 null）。
+  final String? configVersion;
+
+  /// 後端回傳嘅實驗分組（`'active'` / `'canary'`；舊後端未回傳時為 null）。
+  final String? experimentArm;
 
   List<RecommendationCard> sanitizedCards() {
     return cards.map((card) {
@@ -53,6 +61,8 @@ class RecommendResponse {
       cards: next,
       awaitVoiceReply: awaitVoiceReply,
       spokenCue: spokenCue,
+      configVersion: configVersion,
+      experimentArm: experimentArm,
     );
   }
 }

@@ -12,6 +12,8 @@ class TodayTripRecord {
     this.destinationEpoch,
     this.syncRejected,
     this.confirmSyncSent = false,
+    this.configVersion,
+    this.experimentArm,
   });
 
   /// 泊車事件建立嗰刻（engine-off）鎖低嘅身份；之後重播原封不動。
@@ -28,6 +30,12 @@ class TodayTripRecord {
 
   /// 確認同步收到 HTTP 2xx 先為 true。舊紀錄冇呢個欄 → false，唔當成功。
   final bool confirmSyncSent;
+
+  /// 本行程生效嘅評分設定版本（可選，向下相容）。
+  final String? configVersion;
+
+  /// 本行程生效嘅實驗分組（`'active'` / `'canary'`，可選，向下相容）。
+  final String? experimentArm;
 
   final String sessionId;
   final String carparkId;
@@ -47,6 +55,8 @@ class TodayTripRecord {
     String? syncRejected,
     bool clearSyncRejected = false,
     bool? confirmSyncSent,
+    String? configVersion,
+    String? experimentArm,
   }) {
     return TodayTripRecord(
       sessionId: sessionId,
@@ -61,6 +71,8 @@ class TodayTripRecord {
       destinationEpoch: destinationEpoch,
       syncRejected: clearSyncRejected ? null : (syncRejected ?? this.syncRejected),
       confirmSyncSent: confirmSyncSent ?? this.confirmSyncSent,
+      configVersion: configVersion ?? this.configVersion,
+      experimentArm: experimentArm ?? this.experimentArm,
     );
   }
 
@@ -77,6 +89,8 @@ class TodayTripRecord {
         'destinationEpoch': destinationEpoch,
         'syncRejected': syncRejected,
         'confirmSyncSent': confirmSyncSent,
+        'configVersion': configVersion,
+        'experimentArm': experimentArm,
       };
 
   static TodayTripRecord? fromJson(Object? raw) {
@@ -96,6 +110,8 @@ class TodayTripRecord {
       destinationEpoch: raw['destinationEpoch'] is int ? raw['destinationEpoch'] as int : null,
       syncRejected: raw['syncRejected'] is String ? raw['syncRejected'] as String : null,
       confirmSyncSent: raw['confirmSyncSent'] == true,
+      configVersion: raw['configVersion'] is String ? raw['configVersion'] as String : null,
+      experimentArm: raw['experimentArm'] is String ? raw['experimentArm'] as String : null,
     );
   }
 }

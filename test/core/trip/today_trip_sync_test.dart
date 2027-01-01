@@ -52,6 +52,8 @@ class _RecordingApi implements SyncApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) async {
     tripPosts.add(sessionId);
     order.add('trip');
@@ -133,6 +135,8 @@ class _StatusApi extends _RecordingApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) async {
     tripPosts.add(sessionId);
     order.add('trip');
@@ -422,5 +426,32 @@ void main() {
     final sent = jsonDecode(demoTransport.calls.single.body) as Map<String, Object?>;
     expect(sent['issue_tags'], ['TIGHT_BAYS']);
     expect(sent['scenario_id'], 'default');
+  });
+
+  test('ApiClientSyncApi forwards stored configVersion and experimentArm into trip-report body', () async {
+    final transport = FakeApiTransport([
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+    ]);
+    final client = ApiClient(transport, sleeper: (_) async {});
+    final api = ApiClientSyncApi(client);
+    final store = TodayTripStore(MemoryPrefsPort(), hktDateOf: (_) => '2026-10-26', nowMs: () => 2000);
+    store.upsertCandidate(
+      's-meta',
+      'cp1',
+      '甲場',
+      2000,
+      configVersion: 'v10',
+      experimentArm: 'canary',
+    );
+    final sync = TodayTripSync(store, api, _Net(true), nowMs: () => 2000);
+    await sync.confirm('s-meta');
+    final out = await sync.submitReport(
+      '{"session_id":"s-meta","rating_tag":"GOOD","perk_status_tag":"VALID","perk_notes":""}',
+    );
+    expect(out.posted, isTrue);
+    final body = jsonDecode(transport.calls.last.body) as Map<String, Object?>;
+    expect(body['config_version'], 'v10');
+    expect(body['experiment_arm'], 'canary');
   });
 }

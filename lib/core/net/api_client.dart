@@ -46,7 +46,20 @@ String truncatePerkNotes(String value, int maxChars) {
   return value.substring(0, end);
 }
 
-/// 雲端 TripReportRequest 只收這三個頂層欄；`issue_tags` 只有非空先放入 `feedback`。枚舉不合法就回 null，呼叫方不得送出。
+String? _normalizeConfigVersion(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+String? _normalizeExperimentArm(String? raw) {
+  if (raw == null) return null;
+  final normalized = raw.trim().toLowerCase();
+  if (normalized == 'active' || normalized == 'canary') return normalized;
+  return null;
+}
+
+/// 雲端 TripReportRequest 只收這三個必選頂層欄（另可選帶 `config_version`／`experiment_arm`）；`issue_tags` 只有非空先放入 `feedback`。枚舉不合法就回 null，呼叫方不得送出。
 Map<String, Object?>? tripReportWirePayload({
   required String sessionId,
   required String ratingTag,
@@ -54,11 +67,15 @@ Map<String, Object?>? tripReportWirePayload({
   required String perkNotes,
   required int tripTimestampSec,
   List<String> issueTags = const [],
+  String? configVersion,
+  String? experimentArm,
 }) {
   if (!AppConfig.tripRatingTags.contains(ratingTag)) return null;
   if (!AppConfig.tripPerkStatusTags.contains(perkStatusTag)) return null;
   final cleanTags = sanitizeIssueTags(issueTags);
   if (cleanTags == null) return null;
+  final cleanConfigVersion = _normalizeConfigVersion(configVersion);
+  final cleanExperimentArm = _normalizeExperimentArm(experimentArm);
   return {
     'session_id': sessionId,
     'trip_timestamp': tripTimestampSec,
@@ -68,6 +85,8 @@ Map<String, Object?>? tripReportWirePayload({
       'perk_notes': truncatePerkNotes(perkNotes, NativeConfig.TODAY_TRIP_NOTES_MAX_CHARS),
       if (cleanTags.isNotEmpty) 'issue_tags': cleanTags,
     },
+    'config_version': ?cleanConfigVersion,
+    'experiment_arm': ?cleanExperimentArm,
   };
 }
 
@@ -237,6 +256,7 @@ class ApiClient {
   static const String DEMO_SCENARIOS = '/v1/demo/scenarios';
   static const String DEMO_REPORT = '/v1/demo/reports';
   static const String VOICE_INTENT = '/v1/voice/intent';
+  static const String SCORING_CONFIG = '/v1/scoring/config';
   static const List<String> ENDPOINTS = [RECOMMEND, COMMIT, RELEASE, SYNC, CROWD, TRIP];
 
   static const int _httpOk = 200;
@@ -352,7 +372,16 @@ class ApiClient {
     );
   }
 
-  Future<CallOutcome> submitCrowdReport(String sessionId, String carparkId, String reportType, int clientTimestampSec) {
+  Future<CallOutcome> submitCrowdReport(
+    String sessionId,
+    String carparkId,
+    String reportType,
+    int clientTimestampSec, {
+    String? configVersion,
+    String? experimentArm,
+  }) {
+    final cleanConfigVersion = _normalizeConfigVersion(configVersion);
+    final cleanExperimentArm = _normalizeExperimentArm(experimentArm);
     return _dispatch(
       CROWD,
       {
@@ -360,6 +389,8 @@ class ApiClient {
         'carpark_id': carparkId,
         'report_type': reportType,
         'client_timestamp': clientTimestampSec,
+        'config_version': ?cleanConfigVersion,
+        'experiment_arm': ?cleanExperimentArm,
       },
       null,
       graded: true,
@@ -376,6 +407,8 @@ class ApiClient {
     required int tripTimestampSec,
     List<String> issueTags = const [],
     String? photoUrl,
+    String? configVersion,
+    String? experimentArm,
   }) {
     // carparkId 只留喺呼叫簽名。雲端 trip-report 唔核對車場，所以唔放入 body。
     // photoUrl 本版冇呼叫方傳入。有值就拒絕送出，避免靜默丟掉未定義欄位。
@@ -387,6 +420,8 @@ class ApiClient {
       perkNotes: perkNotes,
       tripTimestampSec: tripTimestampSec,
       issueTags: issueTags,
+      configVersion: configVersion,
+      experimentArm: experimentArm,
     );
     if (payload == null) return Future.value(_localReject());
     return _dispatch(TRIP, payload, null, graded: true, ready: false, silentConflict: true);

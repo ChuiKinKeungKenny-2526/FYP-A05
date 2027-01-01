@@ -182,6 +182,8 @@ class _NoSync implements SyncApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) async => const CallOutcome(succeeded: false, httpStatus: 500, spokenCues: [], attempts: 1, waitIntervalsMs: [], shouldTurnGrey: false, shouldTurnReady: false);
 
   @override
@@ -1155,7 +1157,9 @@ class _RecordingFail implements SyncApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
-  }) => api.submitTripReport(sessionId: sessionId, carparkId: carparkId, ratingTag: ratingTag, perkStatusTag: perkStatusTag, perkNotes: perkNotes, tripTimestampSec: tripTimestampSec, issueTags: issueTags);
+    String? configVersion,
+    String? experimentArm,
+  }) => api.submitTripReport(sessionId: sessionId, carparkId: carparkId, ratingTag: ratingTag, perkStatusTag: perkStatusTag, perkNotes: perkNotes, tripTimestampSec: tripTimestampSec, issueTags: issueTags, configVersion: configVersion, experimentArm: experimentArm);
 
   @override
   Future<CallOutcome> submitDemoReport({

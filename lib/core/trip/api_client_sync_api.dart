@@ -21,6 +21,8 @@ class ApiClientSyncApi implements SyncApi {
     required String perkNotes,
     required int tripTimestampSec,
     List<String> issueTags = const [],
+    String? configVersion,
+    String? experimentArm,
   }) {
     return client.submitTripReport(
       sessionId: sessionId,
@@ -30,6 +32,8 @@ class ApiClientSyncApi implements SyncApi {
       perkNotes: perkNotes,
       tripTimestampSec: tripTimestampSec,
       issueTags: issueTags,
+      configVersion: configVersion,
+      experimentArm: experimentArm,
     );
   }
 

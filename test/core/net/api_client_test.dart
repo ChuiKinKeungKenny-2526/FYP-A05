@@ -355,4 +355,57 @@ void main() {
     expect(okEvents, isEmpty);
     expect(okClient.isRetrying, isFalse);
   });
+
+  test('submitTripReport and submitCrowdReport include config_version and experiment_arm when supplied', () async {
+    final transport = FakeApiTransport([
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+      const HttpResult(statusCode: 200, bodyJson: '{}'),
+    ]);
+    final client = ApiClient(transport, sleeper: (_) async {});
+
+    await client.submitTripReport(
+      sessionId: 's1',
+      carparkId: 'CP1',
+      ratingTag: 'GOOD',
+      perkStatusTag: 'VALID',
+      tripTimestampSec: 1700000000,
+      configVersion: 'v12',
+      experimentArm: 'canary',
+    );
+    final tripWithMeta = jsonDecode(transport.calls[0].body) as Map<String, Object?>;
+    expect(tripWithMeta['config_version'], 'v12');
+    expect(tripWithMeta['experiment_arm'], 'canary');
+
+    await client.submitTripReport(
+      sessionId: 's2',
+      carparkId: 'CP1',
+      ratingTag: 'OK',
+      perkStatusTag: 'NONE',
+      tripTimestampSec: 1700000001,
+      configVersion: '   ',
+      experimentArm: 'invalid_arm',
+    );
+    final tripOmitted = jsonDecode(transport.calls[1].body) as Map<String, Object?>;
+    expect(tripOmitted.containsKey('config_version'), isFalse);
+    expect(tripOmitted.containsKey('experiment_arm'), isFalse);
+
+    await client.submitCrowdReport(
+      's3',
+      'CP2',
+      'BLOCKED',
+      1700000002,
+      configVersion: 'v13',
+      experimentArm: 'ACTIVE',
+    );
+    final crowdWithMeta = jsonDecode(transport.calls[2].body) as Map<String, Object?>;
+    expect(crowdWithMeta['config_version'], 'v13');
+    expect(crowdWithMeta['experiment_arm'], 'active');
+
+    await client.submitCrowdReport('s4', 'CP2', 'BLOCKED', 1700000003);
+    final crowdOmitted = jsonDecode(transport.calls[3].body) as Map<String, Object?>;
+    expect(crowdOmitted.containsKey('config_version'), isFalse);
+    expect(crowdOmitted.containsKey('experiment_arm'), isFalse);
+  });
 }

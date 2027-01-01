@@ -69,4 +69,24 @@ void main() {
       expect(meter.single.vacancies, -1);
     }
   });
+
+  test('parses optional config_version and experiment_arm on recommend response', () {
+    final withMeta = ApiResponses.parseRecommend(
+      '{"status":"SUCCESS","config_version":"v7","experiment_arm":"CANARY","cards":[]}',
+    )!;
+    expect(withMeta.configVersion, 'v7');
+    expect(withMeta.experimentArm, 'canary');
+    expect(withMeta.copyWithCards(const []).configVersion, 'v7');
+    expect(withMeta.copyWithCards(const []).experimentArm, 'canary');
+
+    final legacy = ApiResponses.parseRecommend('{"status":"SUCCESS","cards":[]}')!;
+    expect(legacy.configVersion, isNull);
+    expect(legacy.experimentArm, isNull);
+
+    final invalidArm = ApiResponses.parseRecommend(
+      '{"status":"SUCCESS","config_version":"  ","experiment_arm":"unknown","cards":[]}',
+    )!;
+    expect(invalidArm.configVersion, isNull);
+    expect(invalidArm.experimentArm, isNull);
+  });
 }

@@ -54,6 +54,8 @@ class TodayTripStore {
     int parkedAtEpochMs, {
     int? lockRevision,
     int? destinationEpoch,
+    String? configVersion,
+    String? experimentArm,
   }) {
     purgeIfNewHktDay(parkedAtEpochMs);
     final records = _load();
@@ -64,6 +66,8 @@ class TodayTripStore {
         records[idx] = existing.copyWith(
           carparkId: carparkId.trim().isEmpty ? existing.carparkId : carparkId,
           carparkName: carparkName.trim().isEmpty ? existing.carparkName : carparkName,
+          configVersion: configVersion,
+          experimentArm: experimentArm,
         );
       } else {
         final updated = TodayTripRecord(
@@ -77,6 +81,8 @@ class TodayTripStore {
           contractVersion: 2,
           lockRevision: lockRevision,
           destinationEpoch: destinationEpoch,
+          configVersion: configVersion ?? existing.configVersion,
+          experimentArm: experimentArm ?? existing.experimentArm,
         );
         records.removeAt(idx);
         records.insert(0, updated);
@@ -95,6 +101,8 @@ class TodayTripStore {
           contractVersion: 2,
           lockRevision: lockRevision,
           destinationEpoch: destinationEpoch,
+          configVersion: configVersion,
+          experimentArm: experimentArm,
         ),
       );
     }
