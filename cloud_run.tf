@@ -64,6 +64,14 @@ resource "google_secret_manager_secret" "crowd_ip_hash_secret" {
   depends_on = [google_project_service.required_apis]
 }
 
+# Pre-existing Secret Manager secret created out-of-band with serverless-app-sa
+# granted roles/secretmanager.secretAccessor. Referenced read-only here so
+# Terraform does not try to recreate it or overwrite ADMIN_API_KEY on apply.
+data "google_secret_manager_secret" "admin_api_key" {
+  project   = var.project_id
+  secret_id = "hkparking-admin-api-key"
+}
+
 resource "google_storage_bucket" "state_snapshots" {
   name                        = var.state_snapshot_bucket_name
   location                    = var.region
@@ -210,6 +218,16 @@ resource "google_cloud_run_v2_service" "backend" {
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.internal_api_key.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "ADMIN_API_KEY"
+
+        value_source {
+          secret_key_ref {
+            secret  = data.google_secret_manager_secret.admin_api_key.secret_id
             version = "latest"
           }
         }
