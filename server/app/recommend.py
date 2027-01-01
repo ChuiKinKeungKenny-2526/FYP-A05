@@ -11,6 +11,11 @@ from .config import Settings
 from .models import VacancyStatus, CarparkSnapshot, Preference, RecommendRequest, RegionSnapshot
 from .osrm_client import DISTANCE_SOURCE_HAVERSINE, DISTANCE_SOURCE_OSRM, OsrmClient
 from .poi import PoiCatalog
+from .scoring_config import (
+    InMemoryScoringConfigBackend,
+    ScoringConfigStore,
+    ScoringContext,
+)
 from .snapshots import SnapshotSource, snapshot_age_seconds
 
 
@@ -24,14 +29,21 @@ class RecommendationService:
         jitter: scoring.Jitter | None = None,
         clock=None,
         osrm_client: OsrmClient | None = None,
+        scoring_config_store: ScoringConfigStore | None = None,
     ) -> None:
         self._settings = settings
         self._poi_catalog = poi_catalog
         self._snapshots = snapshots
         self._repository = repository
+        self._custom_jitter = jitter
         self._jitter = jitter or scoring.default_jitter(settings)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._osrm_client = osrm_client if osrm_client is not None else OsrmClient(settings)
+        self._scoring_config_store = (
+            scoring_config_store
+            if scoring_config_store is not None
+            else ScoringConfigStore(settings, backend=InMemoryScoringConfigBackend())
+        )
         self._count_semaphore = asyncio.Semaphore(
             settings.firestore_max_concurrent_lock_counts
         )
@@ -136,15 +148,39 @@ class RecommendationService:
         ]
         if request.preference == Preference.INDOOR_ONLY:
             nearby = [entry for entry in nearby if not scoring.is_meter(entry[1].type)]
+
+        resolved_poi_id = (
+            clarification["resolved_destination"]["poi_id"]
+            if "resolved_destination" in clarification
+            else None
+        )
+        scoring_context = ScoringContext(
+            district=request.district or (nearby[0][0].region_id if nearby else None),
+            grid_id=request.grid_id or resolved_poi_id,
+            weather_tag=request.weather_tag,
+            perk_mode=request.preference.value,
+            now=now,
+        )
+        effective_config = await self._scoring_config_store.resolve_effective_config(
+            request.session_id,
+            context=scoring_context,
+        )
+        effective_settings = effective_config.weights.to_effective_settings(self._settings)
+        effective_jitter = (
+            self._custom_jitter
+            if self._custom_jitter is not None
+            else scoring.default_jitter(effective_settings)
+        )
+
         def build_pool(scarcity: bool):
             pool, zeros = [], []
             for region, carpark in nearby:
                 age = scoring.record_age_seconds(
                     snapshot_age_seconds(region.source_snapshot_ts, now), carpark.source_updated_at, now
                 )
-                stale = scoring.is_stale(age, self._settings)
+                stale = scoring.is_stale(age, effective_settings)
                 degraded = region.source_status == "degraded"
-                decision = scoring.pool_decision(carpark, stale, degraded, self._settings, scarcity)
+                decision = scoring.pool_decision(carpark, stale, degraded, effective_settings, scarcity)
                 if decision == scoring.VALID:
                     pool.append((region, carpark, age, stale, degraded))
                 elif decision == scoring.REFERENCE_ONLY:
@@ -153,7 +189,7 @@ class RecommendationService:
 
         candidates, fresh_zero = build_pool(False)
         # §9.7: scarcity is decided on the valid pool; it never re-admits excluded records.
-        scarcity_mode = len(candidates) < self._settings.scarcity_pool_min_count
+        scarcity_mode = len(candidates) < effective_settings.scarcity_pool_min_count
         if scarcity_mode:
             candidates, fresh_zero = build_pool(True)  # only relaxes the meter >=2 -> >=1 rule
 
@@ -163,14 +199,14 @@ class RecommendationService:
             # Preliminary Top-K: distance + snapshot vacancies only (no remote reads).
             preliminary = scoring.score(
                 vacancies=carpark.vacancies, locks=0, distance_m=distance,
-                age_seconds=age, settings=self._settings,
+                age_seconds=age, settings=effective_settings,
             ).total
             candidate_scores.append(
                 (preliminary, distance, region, carpark, age, stale, degraded, None, DISTANCE_SOURCE_HAVERSINE)
             )
         candidate_scores.sort(key=lambda entry: entry[0], reverse=True)
 
-        k = self._settings.lock_count_top_k_candidates
+        k = effective_settings.lock_count_top_k_candidates
         if self._osrm_client.is_enabled and candidate_scores:
             shortlist_n = min(len(candidate_scores), max(k * 3, 15))
             shortlist = candidate_scores[:shortlist_n]
@@ -183,7 +219,7 @@ class RecommendationService:
                 _, _old_dist, region, carpark, age, stale, degraded, _, _ = entry
                 preliminary = scoring.score(
                     vacancies=carpark.vacancies, locks=0, distance_m=est.distance_m,
-                    age_seconds=age, settings=self._settings,
+                    age_seconds=age, settings=effective_settings,
                 ).total
                 enriched.append(
                     (
@@ -229,8 +265,8 @@ class RecommendationService:
             meter = scoring.is_meter(carpark.type)
             breakdown = scoring.score(
                 vacancies=carpark.vacancies, locks=lock_count, distance_m=distance,
-                age_seconds=age, settings=self._settings, scarcity=scarcity_mode,
-                perk=perk, pain=pain, now=now, jitter=self._jitter(),
+                age_seconds=age, settings=effective_settings, scarcity=scarcity_mode,
+                perk=perk, pain=pain, now=now, jitter=effective_jitter(),
             )
             availability = scoring.classify(
                 vacancies=carpark.vacancies, locks=lock_count, stale=stale,
@@ -253,7 +289,7 @@ class RecommendationService:
                 "spoken_cue": "",
                 "is_stale": stale,
                 "crowd_warning": scoring.crowd_active(pain, now),
-                "rank_capped": scoring.crowd_rank_capped(pain, now, self._settings),
+                "rank_capped": scoring.crowd_rank_capped(pain, now, effective_settings),
                 "_score": breakdown.total,
                 "availability": availability,
                 "vacancy_status": str(carpark.effective_status()),
@@ -277,7 +313,7 @@ class RecommendationService:
             for region, carpark, age in fresh_zero[: max(k - len(cards), 0)]:
                 cards.append(self._reference_card(region, carpark, age, destination))
         cards = scoring.arrange(cards, request.preference.value)
-        scoring.compose_cues(cards, self._settings)
+        scoring.compose_cues(cards, effective_settings)
         for card in cards:
             for key in [key for key in card if key.startswith("_")]:
                 card.pop(key)
@@ -326,6 +362,8 @@ class RecommendationService:
                 if any(card.get("distance_source") == DISTANCE_SOURCE_OSRM for card in cards)
                 else DISTANCE_SOURCE_HAVERSINE
             ),
+            "config_version": effective_config.config_version,
+            "experiment_arm": effective_config.experiment_arm,
             "cards": cards,
         }
         if speech_locale != request.speech_locale:
